@@ -27,6 +27,8 @@ var file_path: String = ""
 var text: String = ""
 var version: int = 0
 var dirty: bool = false
+## A named untitled document requires Save As before its first disk write.
+var untitled_title: String = ""
 
 ## Filesystem snapshot at the moment the buffer last knew it was in sync with
 ## disk (construct, save, reload). DocumentRegistry's external-change watcher
@@ -86,8 +88,8 @@ func apply_edit(new_text: String) -> void:
 ##
 ## Returns {ok: true} or {ok: false, error: String}.
 func save_to_disk() -> Dictionary:
-	if DocumentRegistry.is_unbacked_path(file_path):
-		return {"ok": false, "error": "This document needs a destination. Use Save As."}
+	if not untitled_title.is_empty() and DocumentRegistry.is_unbacked_path(file_path):
+		return {"ok": false, "error": "'%s' needs a destination. Use Save As." % untitled_title}
 	var result := DiskAccess.write(file_path, text)
 	if not result.ok:
 		return result

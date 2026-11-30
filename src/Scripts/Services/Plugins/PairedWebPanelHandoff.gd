@@ -30,7 +30,7 @@ static func create_untitled(pane: EditorPane, documents: DocumentRegistry, def: 
 	var source := pane.add(Editor.Type.TEXT, null, "%s (source)" % title)
 	if source == null:
 		return {"ok": false, "errors": ["Could not create the source text tab."]}
-	var minted := documents.create_unbacked_buffer()
+	var minted := documents.create_unbacked_buffer("", source.tab_title)
 	var buffer: DocumentBuffer = minted.buffer
 	source.declared_source_extension = extension
 	source.bind_to_buffer_path(buffer.file_path)

@@ -64,7 +64,7 @@ func preview_text(source: Editor) -> Dictionary:
 	var database: PluginDB = manager.get_db()
 	if source.get_document_buffer() == null:
 		var document_registry: DocumentRegistry = documents.call()
-		var minted := document_registry.create_unbacked_buffer(source.code_edit.text)
+		var minted := document_registry.create_unbacked_buffer(source.code_edit.text, source.tab_title)
 		var buffer: DocumentBuffer = minted.buffer
 		source.bind_to_buffer_path(buffer.file_path)
 	return PairedWeb.open_source(pane, database.get_by_id(owner), webview_broker, claim, source)

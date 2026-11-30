@@ -1494,8 +1494,8 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 		if source == null:
 			return false
 		return await source.prompt_close(show_save_file_dialog, new_entry, open_in_this_path)
-	var extension := source_extension() if type == Type.TEXT and file.is_empty() and _document_buffer != null else ""
-	var guarded_save := type == Type.PLUGIN_SCENE or not extension.is_empty()
+	var untitled_extension := source_extension() if type == Type.TEXT and file.is_empty() and _document_buffer != null else ""
+	var guarded_save := type == Type.PLUGIN_SCENE or not untitled_extension.is_empty()
 	if guarded_save:
 		if _plugin_save_prompt_busy:
 			return false
@@ -1540,9 +1540,10 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 		($FileDialog as FileDialog).title = "Save \"%s\" editor" % tab_title
 		var line_edit: LineEdit = $FileDialog.get_line_edit()
 		if type == Type.TEXT:
-			if not extension.is_empty():
-				$FileDialog.filters = PackedStringArray(["*" + extension + " ; Plugin file"])
-			line_edit.text = tab_title.trim_suffix(" (source)").trim_suffix(extension) + extension if not extension.is_empty() else tab_title
+			line_edit.text = tab_title
+			if not untitled_extension.is_empty():
+				$FileDialog.filters = PackedStringArray(["*" + untitled_extension + " ; Plugin file"])
+				line_edit.text = tab_title.trim_suffix(" (source)").trim_suffix(untitled_extension) + untitled_extension
 		elif type != Type.PLUGIN_SCENE or plugin_native_save_extensions.is_empty():
 			line_edit.text = tab_title
 		$FileDialog.popup_centered(Vector2i(700, 500))

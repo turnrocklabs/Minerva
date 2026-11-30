@@ -134,7 +134,7 @@ func get_or_create_buffer(path: String) -> Dictionary:
 ## file_path is "unbacked://<uid>" until Save-As re-keys it via rebind_buffer.
 ##
 ## Returns {ok: true, buffer: DocumentBuffer}.
-func create_unbacked_buffer(initial_text: String = "") -> Dictionary:
+func create_unbacked_buffer(initial_text: String = "", untitled_title: String = "") -> Dictionary:
 	var uid: String = "%d-%d" % [Time.get_ticks_usec(), randi()]
 	var synthetic: String = _UNBACKED_PREFIX + uid
 	# Collision is extremely unlikely but cheap to guard against.
@@ -142,6 +142,7 @@ func create_unbacked_buffer(initial_text: String = "") -> Dictionary:
 		uid = "%d-%d" % [Time.get_ticks_usec(), randi()]
 		synthetic = _UNBACKED_PREFIX + uid
 	var buf := DocumentBuffer.new(synthetic, initial_text)
+	buf.untitled_title = untitled_title
 	_buffers[synthetic] = buf
 	_buffers_by_id[buf.document_id] = buf
 	# Intentionally NOT subscribed to FileWatcherService — no real file.
