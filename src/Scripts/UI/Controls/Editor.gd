@@ -1475,6 +1475,13 @@ func override_save(save_function: Callable) -> void:
 ## show_save_file_dialog determines if user should be asked wether he wants to save the editor first
 ## otherwise if shows save file dialog straight away
 func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_this_path: String = "") -> bool:	
+	if is_paired_web_view():
+		if not show_save_file_dialog:
+			return true  # Closing the renderer leaves the source editor open.
+		var source := paired_web_source()
+		if source == null:
+			return false
+		return await source.prompt_close(show_save_file_dialog, new_entry, open_in_this_path)
 	if type == Type.PLUGIN_SCENE:
 		if _plugin_save_prompt_busy:
 			return false
@@ -1727,6 +1734,11 @@ func _show_pending_sheet_restore() -> void:
 
 
 func save_file_to_disc(path: String) -> bool:
+	if is_paired_web_view():
+		var source := paired_web_source()
+		if source == null:
+			return false
+		return await source.save_file_to_disc(path)
 	if not pending_plugin_entry.is_empty():
 		_show_pending_sheet_restore()
 		return false

@@ -702,6 +702,12 @@ func _doc_save(args: Dictionary) -> Dictionary:
 	var editor: Variant = MCPToolUtils.find_editor_by_name(editor_name)
 	if editor == null:
 		return _err("editor_not_found_or_ambiguous: %s (use view_id from minerva_list_editors)" % editor_name)
+	if editor is Editor:
+		var view: Editor = editor
+		if view.is_paired_web_view():
+			editor = view.paired_web_source()
+			if editor == null:
+				return _err("The paired source editor is no longer open.")
 
 	var ed_type: int = int(editor.type) if "type" in editor else -1
 	var ed_file: String = str(editor.file) if "file" in editor else ""

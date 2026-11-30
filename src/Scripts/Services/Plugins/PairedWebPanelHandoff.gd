@@ -55,12 +55,9 @@ static func _read_panel(def: PluginDefinition, panel_name: String) -> String:
 		if panel.get("name") != panel_name or panel.get("kind") != "html":
 			continue
 		var entry := str(panel.get("entry", ""))
+		# HTML and scene entries must obey the same plugin-root containment rule.
 		var path := PluginScenePanelHost._resolve_plugin_relative_path(def.data_directory, entry)
-		if path.is_empty():
-			return ""
-		if not FileAccess.file_exists(path) and entry == "ui/%s.html" % panel_name:
-			path = def.data_directory.path_join("ui/panel.html")
-		return FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+		return FileAccess.get_file_as_string(path) if not path.is_empty() and FileAccess.file_exists(path) else ""
 	return ""
 
 
