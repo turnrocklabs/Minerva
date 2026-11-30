@@ -589,9 +589,9 @@ func _handle_plugin_ipc(ipc_id: String, message_type: String, payload: Dictionar
 		_send_ipc_reply(ipc_id, {"success": false, "error_message": "Webview broker not available"})
 		return
 
-	var result: Dictionary = await broker.handle_ipc_message(
-		_document_panel_name, message_type, payload, context, _document_plugin_id)
-	_send_ipc_reply(ipc_id, result, generation)
+	var reply := await broker.handle_page_ipc_message(
+		_document_panel_name, message_type, payload, context, _document_plugin_id, paired_source() != null)
+	_send_ipc_reply(ipc_id, reply.payload, generation, reply.limit)
 
 
 func _handle_minerva_call(ipc_id: String, payload: Dictionary, generation: int, context: MCPExecutionContext) -> void:

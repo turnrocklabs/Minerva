@@ -42,6 +42,11 @@ const FOLDER_PICKER_MESSAGE := "minerva.pickFolder"
 ## Maximum byte size of a serialised payload Dictionary (JSON form).
 const MAX_PAYLOAD_BYTES := PluginPayloadLimits.CONTROL_BYTES
 
+## Host reply metadata kept outside the payload returned by the backend.
+class PageReply extends RefCounted:
+	var payload: Dictionary
+	var limit := PluginPayloadLimits.CONTROL_BYTES
+
 
 # ---------------------------------------------------------------------------
 # Dependencies (set before using — constructor accepts them)
@@ -354,6 +359,26 @@ func handle_ipc_message(
 		context = null,
 		expected_plugin_id: String = ""
 ) -> Dictionary:
+	return await _handle_ipc_message(panel_name, message_type, payload, context, expected_plugin_id)
+
+
+## Only the host view can grant the bulk budget for a live paired source.
+func handle_page_ipc_message(panel_name: String, message_type: String, payload: Dictionary,
+		context: MCPExecutionContext, expected_plugin_id: String, has_paired_source: bool = false) -> PageReply:
+	var reply := PageReply.new()
+	reply.payload = await _handle_ipc_message(panel_name, message_type, payload, context,
+		expected_plugin_id, reply if has_paired_source else null)
+	return reply
+
+
+func _handle_ipc_message(
+		panel_name: String,
+		message_type: String,
+		payload: Dictionary,
+		context,
+		expected_plugin_id: String,
+		paired_reply: PageReply = null
+) -> Dictionary:
 
 	# --- 1. Basic input validation -------------------------------------------
 	if panel_name.is_empty():
@@ -423,11 +448,13 @@ func handle_ipc_message(
 	})
 
 	var result: Dictionary
+	var backend_reply := true
 	if message_type.begins_with("mcp.proxy:") and _is_exact_owned_tool(plugin_id,
 			message_type.substr("mcp.proxy:".length())):
 		result = await _dispatch_owned_tool(plugin_id,
 			message_type.substr("mcp.proxy:".length()), payload, context)
 	elif message_type.begins_with("capability:") or message_type.begins_with("mcp.proxy:"):
+		backend_reply = false
 		result = await _dispatch_to_capability_broker(plugin_id, message_type, payload, context)
 	else:
 		result = await _dispatch_to_plugin_backend(plugin_id, message_type, payload, context)
@@ -437,7 +464,11 @@ func handle_ipc_message(
 	if context != null and context.is_stopped():
 		return context.stopped_result()
 
-	result = PluginPayloadLimits.bound_reply(result, plugin_id)
+	var reply_limit := PluginPayloadLimits.CONTROL_BYTES
+	if backend_reply and paired_reply != null:
+		reply_limit = PluginPayloadLimits.BULK_BYTES
+		paired_reply.limit = reply_limit
+	result = PluginPayloadLimits.bound_reply(result, plugin_id, reply_limit)
 	_audit(plugin_id, EVENT_IPC_DISPATCHED, {
 		"panel_name": panel_name,
 		"message_type": message_type,
