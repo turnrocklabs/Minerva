@@ -118,8 +118,8 @@ func _on_close_tab(tab: int, container: TabContainer):
 		if editor.is_paired_web_view():
 			editor.queue_free()
 			return
-		if not (control.is_content_saved() or control.is_content_saved(false)): # if its not saved in file nor a note
-			var should_close = await control.prompt_close()
+		if not (editor.is_content_saved() or editor.is_content_saved(false)): # if its not saved in file nor a note
+			var should_close = await editor.prompt_close()
 			if should_close:
 				# Use call_deferred to avoid removing during input processing
 				container.call_deferred("remove_child", control)
