@@ -356,7 +356,7 @@ func handle_ipc_message(
 		panel_name: String,
 		message_type: String,
 		payload: Dictionary,
-		context = null,
+		context: MCPExecutionContext = null,
 		expected_plugin_id: String = ""
 ) -> Dictionary:
 	return await _handle_ipc_message(panel_name, message_type, payload, context, expected_plugin_id)
@@ -375,7 +375,7 @@ func _handle_ipc_message(
 		panel_name: String,
 		message_type: String,
 		payload: Dictionary,
-		context,
+		context: MCPExecutionContext,
 		expected_plugin_id: String,
 		paired_reply: PageReply = null
 ) -> Dictionary:
@@ -449,11 +449,13 @@ func _handle_ipc_message(
 
 	var result: Dictionary
 	var backend_reply := true
-	if message_type.begins_with("mcp.proxy:") and _is_exact_owned_tool(plugin_id,
-			message_type.substr("mcp.proxy:".length())):
-		result = await _dispatch_owned_tool(plugin_id,
-			message_type.substr("mcp.proxy:".length()), payload, context)
-	elif message_type.begins_with("capability:") or message_type.begins_with("mcp.proxy:"):
+	var is_proxy := message_type.begins_with("mcp.proxy:")
+	var tool_name := message_type.trim_prefix("mcp.proxy:")
+	var executor := _exact_owned_tool_executor(plugin_id, tool_name) if is_proxy else ""
+	if not executor.is_empty():
+		backend_reply = executor == "backend"
+		result = await _dispatch_owned_tool(plugin_id, tool_name, payload, context)
+	elif message_type.begins_with("capability:") or is_proxy:
 		backend_reply = false
 		result = await _dispatch_to_capability_broker(plugin_id, message_type, payload, context)
 	else:
@@ -504,11 +506,12 @@ func _validate_message_declared(plugin_id: String, message_type: String) -> bool
 		or message_type in def.ui_ipc_messages
 
 
-func _is_exact_owned_tool(plugin_id: String, tool_name: String) -> bool:
+func _exact_owned_tool_executor(plugin_id: String, tool_name: String) -> String:
 	var singleton = Engine.get_main_loop().root.get_node_or_null("SingletonObject")
-	if singleton == null or singleton.get("plugin_tool_registry") == null:
-		return false
-	return singleton.plugin_tool_registry.get_tool_owner(tool_name) == plugin_id
+	var registry: PluginToolRegistry = singleton.get("plugin_tool_registry") if singleton != null else null
+	if registry == null or registry.get_tool_owner(tool_name) != plugin_id:
+		return ""
+	return str(registry.find_tool(tool_name).get("executor", "backend"))
 
 
 func _dispatch_owned_tool(plugin_id: String, tool_name: String, payload: Dictionary,
