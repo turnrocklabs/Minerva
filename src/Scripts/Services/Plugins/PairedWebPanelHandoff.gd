@@ -64,19 +64,21 @@ static func create_untitled(pane: EditorPane, documents: DocumentRegistry, def: 
 
 static func open_source(pane: EditorPane, def: PluginDefinition, broker: PluginWebviewBroker,
 		claim: Dictionary, source: Editor, title: String = "") -> Dictionary:
+	var source_tabs := source.get_parent() as TabContainer
+	if source_tabs == null or not pane.is_ancestor_of(source_tabs):
+		return {"ok": false, "errors": ["The source editor is not in an editor tab strip."]}
 	var buffer := source.get_document_buffer()
 	var plugin_id := str(claim.plugin_id)
 	var panel_name := str(claim.panel_name)
-	for editor: Editor in pane.get_open_editors():
+	for editor: Editor in pane.get_open_editors(source_tabs):
 		if editor.is_queued_for_deletion() or not editor.is_paired_web_view() or editor.get_document_buffer() != buffer:
 			continue
-		var origin := editor.paired_web_source()
-		if origin == null:
+		if editor.paired_web_source() != source:
 			continue
 		if editor.plugin_id != plugin_id or editor.panel_name != panel_name:
 			return {"ok": false, "errors": ["Close the existing preview before opening it with another plugin."]}
 		pane.focus_editor(editor)
-		return _opened(origin, editor)
+		return _opened(source, editor)
 
 	var html := _read_panel(def, panel_name)
 	if broker != null and not html.is_empty():

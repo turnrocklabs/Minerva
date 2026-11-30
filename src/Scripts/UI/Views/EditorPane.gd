@@ -202,14 +202,13 @@ func add(type: Editor.Type, file = null, name_ = null, associated_object = null,
 			Tabs.current_tab = Tabs.get_tab_idx_from_control(editor)
 			return editor
 	
+	if name_:
+		return _add_named_editor(type, file, name_, associated_object, initial_setup, Tabs)
+
 	var editor_node = Editor.create(type, file, name_, associated_object, initial_setup)
 	adopt_editor(editor_node)
 	Tabs.current_tab = Tabs.get_tab_count()-1
-	if name_: 
-		var tab_name = editor_name_to_use(name_)
-		Tabs.set_tab_title(Tabs.current_tab, tab_name)
-		editor_node.tab_title = tab_name
-	elif file:
+	if file:
 		var tab_name: String
 		if !is_named_being_used(file.get_file()):
 			tab_name = editor_name_to_use(file.get_file())
@@ -268,6 +267,17 @@ func add(type: Editor.Type, file = null, name_ = null, associated_object = null,
 	return editor_node
 
 
+func _add_named_editor(type: Editor.Type, file: Variant, title: String, associated_object: Variant,
+		initial_setup: bool, tabs: TabContainer) -> Editor:
+	var editor := Editor.create(type, file, title, associated_object, initial_setup)
+	adopt_editor(editor, tabs)
+	tabs.current_tab = tabs.get_tab_count() - 1
+	var name_to_use := editor_name_to_use(title, tabs)
+	tabs.set_tab_title(tabs.current_tab, name_to_use)
+	editor.tab_title = name_to_use
+	return editor
+
+
 ## Convenience function to add a plugin Godot-scene editor.
 ## Sets plugin_id and panel_name on the Editor BEFORE instantiation so that
 ## Editor.create_plugin_scene() can pass them to PluginScenePanelHost.
@@ -278,7 +288,8 @@ func add(type: Editor.Type, file = null, name_ = null, associated_object = null,
 ## undo re-evaluation. A tab added straight to Tabs never showed the marker
 ## (bug 01a04bf44dc5). Idempotent on the connections, so a tab that leaves and
 ## returns (Undo restore) is not double-wired.
-func adopt_editor(editor_node: Editor) -> void:
+func adopt_editor(editor_node: Editor, tab_container: TabContainer = null) -> void:
+	var tabs := tab_container if tab_container != null else Tabs
 	var on_changed := _on_editor_content_changed.bind(editor_node)
 	if not editor_node.activity_changed.is_connected(on_changed):
 		editor_node.activity_changed.connect(on_changed)
@@ -286,8 +297,8 @@ func adopt_editor(editor_node: Editor) -> void:
 		editor_node.content_changed.connect(on_changed)
 	if not editor_node.undo_capability_changed.is_connected(_on_editor_undo_capability_changed):
 		editor_node.undo_capability_changed.connect(_on_editor_undo_capability_changed)
-	Tabs.add_child(editor_node)
-	if Tabs.get_tab_count() > 0:
+	tabs.add_child(editor_node)
+	if tabs == Tabs and tabs.get_tab_count() > 0:
 		buffer_control_editor.hide()
 
 
@@ -385,8 +396,13 @@ func preview_html(html: String, title: String, source: Object,
 
 func add_plugin_panel_editor(plugin_id: String, panel_name: String, panel_html: String,
 		tab_title: String = "", broker: PluginWebviewBroker = null, source: Editor = null) -> Editor:
+	var tabs: TabContainer = Tabs
+	if source != null:
+		tabs = source.get_parent() as TabContainer
+		if tabs == null:
+			return null
 	var title := tab_title if not tab_title.is_empty() else panel_name
-	var editor := add(Editor.Type.WEBVIEW, null, title, null, true)
+	var editor := _add_named_editor(Editor.Type.WEBVIEW, null, title, null, true, tabs)
 	if editor and editor.webview_editor:
 		var panel: CefWebViewEditor = editor.webview_editor
 		panel.configure_plugin_panel(plugin_id, panel_name, broker)
@@ -400,7 +416,7 @@ func add_plugin_panel_editor(plugin_id: String, panel_name: String, panel_html: 
 					source.undo_action(false)
 			panel.bind_paired_source(source, source.get_document_buffer(), history)
 			source.tree_exiting.connect(editor.queue_free, CONNECT_ONE_SHOT)
-			Tabs.move_child(editor, source.get_index() + 1)
+			tabs.move_child(editor, source.get_index() + 1)
 			focus_editor(editor)
 		panel.set_html(panel_html)
 		editor.undo_capability_changed.emit()
@@ -410,9 +426,10 @@ func add_plugin_manager_editor() -> Editor:
 	return add(Editor.Type.PLUGIN_MANAGER, null, "Plugin Manager", null, true)
 
 
-func get_open_editors() -> Array[Editor]:
+func get_open_editors(tab_container: TabContainer = null) -> Array[Editor]:
+	var tabs := tab_container if tab_container != null else Tabs
 	var editors: Array[Editor] = []
-	for child in self.Tabs.get_children():
+	for child in tabs.get_children():
 		if not child is Editor: continue
 		editors.append(child)
 
@@ -424,25 +441,29 @@ func get_open_editors() -> Array[Editor]:
 func focus_editor(editor: Editor) -> bool:
 	if editor == null:
 		return false
-	var idx := Tabs.get_tab_idx_from_control(editor)
+	var tabs := editor.get_parent() as TabContainer
+	if tabs == null or not is_ancestor_of(tabs):
+		return false
+	var idx := tabs.get_tab_idx_from_control(editor)
 	if idx < 0:
 		return false
-	Tabs.current_tab = idx
+	tabs.current_tab = idx
 	return true
 
 
-func is_named_being_used(proposed_name: String) -> bool:
-	for i in range(Tabs.get_tab_count()):
-		if Tabs.get_tab_title(i) == proposed_name:
+func is_named_being_used(proposed_name: String, tab_container: TabContainer = null) -> bool:
+	var tabs := tab_container if tab_container != null else Tabs
+	for i in range(tabs.get_tab_count()):
+		if tabs.get_tab_title(i) == proposed_name:
 			print("tab name baing used already")
 			return true
 	return false
 
 
-func editor_name_to_use(proposed_name: String) -> String:
+func editor_name_to_use(proposed_name: String, tab_container: TabContainer = null) -> String:
 	var candidate: String = proposed_name
 	var suffix: int = 1
-	while is_named_being_used(candidate):
+	while is_named_being_used(candidate, tab_container):
 		candidate = "%s (%d)" % [proposed_name, suffix]
 		suffix += 1
 	return candidate
@@ -607,10 +628,13 @@ func _on_editor_content_changed(editor: Editor):
 				_activity_icon = ImageTexture.create_from_image(pixels)
 			icon = _activity_icon
 
-	var tab_idx: = Tabs.get_tab_idx_from_control(editor)
-	if tab_idx >= 0 and tab_idx < Tabs.get_tab_count():
-		Tabs.set_tab_icon(tab_idx, icon)
-		Tabs.set_tab_tooltip(tab_idx, tooltip)
+	var tabs := editor.get_parent() as TabContainer
+	if tabs == null or not is_ancestor_of(tabs):
+		return
+	var tab_idx := tabs.get_tab_idx_from_control(editor)
+	if tab_idx >= 0 and tab_idx < tabs.get_tab_count():
+		tabs.set_tab_icon(tab_idx, icon)
+		tabs.set_tab_tooltip(tab_idx, tooltip)
 
 #region  Enable Editor Buttons
 signal enable_editor_action_buttons(enable)
