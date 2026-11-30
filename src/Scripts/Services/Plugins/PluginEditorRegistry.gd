@@ -123,9 +123,10 @@ func register_plugin(def) -> Array[String]:
 
 	# --- 1. File extensions from scene and paired HTML panels ---
 	var ui_panels: Array = def.ui_panels if "ui_panels" in def else []
-	for panel_dict in ui_panels:
-		if not panel_dict is Dictionary:
+	for panel_value: Variant in ui_panels:
+		if not panel_value is Dictionary:
 			continue
+		var panel_dict: Dictionary = panel_value
 		var kind: String = panel_dict.get("kind", "html")
 		if kind != "godot_scene" and (kind != "html" or panel_dict.get("render_mode") != "paired_dsl"):
 			continue

@@ -1128,19 +1128,19 @@ func bind_to_buffer_path(path: String) -> void:
 ## or null if none. Lets MCPDocTools route writes through the buffer for
 ## anonymous (no editor.file) editors that were bind_to_buffer_path()'d.
 func get_document_buffer() -> DocumentBuffer:
-	var panel := webview_editor as CefWebViewEditor
+	var panel: CefWebViewEditor = webview_editor
 	if panel != null and panel.is_paired_document():
 		return panel.paired_buffer()
 	return _document_buffer
 
 
 func is_paired_web_view() -> bool:
-	var panel := webview_editor as CefWebViewEditor
+	var panel: CefWebViewEditor = webview_editor
 	return panel != null and panel.is_paired_document()
 
 
 func paired_web_source() -> Editor:
-	var panel := webview_editor as CefWebViewEditor
+	var panel: CefWebViewEditor = webview_editor
 	return panel.paired_source() as Editor if panel != null else null
 
 
@@ -2222,7 +2222,7 @@ func undo_action(restore_focus: bool = true) -> void:
 			if PluginScenePanelHost.invoke_undo(plugin_scene_root):
 				_plugin_scene_modified = true
 		Type.WEBVIEW:
-			var panel := webview_editor as CefWebViewEditor
+			var panel: CefWebViewEditor = webview_editor
 			if is_paired_web_view():
 				var source := paired_web_source()
 				if source != null:
@@ -2244,7 +2244,7 @@ func redo_action(restore_focus: bool = true) -> void:
 			if PluginScenePanelHost.invoke_redo(plugin_scene_root):
 				_plugin_scene_modified = true
 		Type.WEBVIEW:
-			var panel := webview_editor as CefWebViewEditor
+			var panel: CefWebViewEditor = webview_editor
 			if is_paired_web_view():
 				var source := paired_web_source()
 				if source != null:

@@ -114,8 +114,9 @@ func _shortcut_input(event: InputEvent):
 func _on_close_tab(tab: int, container: TabContainer):
 	var control = container.get_tab_control(tab)
 	if control is Editor:
-		if control.is_paired_web_view():
-			control.queue_free()
+		var editor: Editor = control
+		if editor.is_paired_web_view():
+			editor.queue_free()
 			return
 		if not (control.is_content_saved() or control.is_content_saved(false)): # if its not saved in file nor a note
 			var should_close = await control.prompt_close()

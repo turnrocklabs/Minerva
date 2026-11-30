@@ -76,8 +76,9 @@ func open_file_at_path(path: String, action: String = "open") -> Dictionary:
 			return _failure("Plugin '%s' does not support '%s' for '%s'" % [owner, action, ext])
 		if panel_info.get("panel_kind") == "html":
 			var document_registry: DocumentRegistry = documents.call()
+			var database: PluginDB = manager.get_db()
 			return preload("res://Scripts/Services/Plugins/PairedWebPanelHandoff.gd").open_file(
-				pane, document_registry, manager.get_db().get_by_id(owner), webview_broker, panel_info, abs_path)
+				pane, document_registry, database.get_by_id(owner), webview_broker, panel_info, abs_path)
 	elif action == "import":
 		return _failure("no_import_handler_for_extension: " + ext)
 

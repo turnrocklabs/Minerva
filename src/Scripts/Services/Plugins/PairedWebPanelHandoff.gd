@@ -34,7 +34,7 @@ static func open_file(pane: EditorPane, documents: DocumentRegistry, def: Plugin
 		broker.register_plugin_panel(plugin_id, panel_name)
 		var title := "%s · %s" % [source.tab_title, panel_name]
 		var renderer := pane.add_plugin_panel_editor(plugin_id, panel_name, html, title, broker, source)
-		var view := renderer.webview_editor as CefWebViewEditor if renderer != null else null
+		var view: CefWebViewEditor = renderer.webview_editor if renderer != null else null
 		if view != null and view.has_loaded_document():
 			return _opened(source, plugin_id, panel_name)
 		if renderer != null:
