@@ -57,6 +57,11 @@ static var _file_ext_map: = {
 
 var type: Type
 
+## Optional original text type for Preview after the note is reopened.
+var source_extension: String:
+	set(value):
+		source_extension = PluginEditorRegistry.normalize_extension(value)
+
 var uuid: String:
 	set(value):
 		if uuid.is_empty():
@@ -1050,6 +1055,8 @@ func serialize() -> Dictionary:
 		"ExpandedHeight": expanded_height,
 		"ContentType": content_type,
 	}
+	if not source_extension.is_empty():
+		note_data["SourceExtension"] = source_extension
 
 	# Add linked spreadsheet if set
 	if not linked_spreadsheet.is_empty():
@@ -1255,6 +1262,9 @@ static func deserialize(note_data: Dictionary, register = true) -> Note:
 	# Text notes saved with an entry index get their entry ids and revision
 	# back; without one the body stays a single entry (see NoteEntryLog).
 	var entries_v: Variant = note_data.get("Entries")
+	var extension: Variant = note_data.get("SourceExtension")
+	if note.type == Type.TEXT and extension is String:
+		note.source_extension = extension
 	if note.type == Type.TEXT and entries_v is Array and not note_data.get("File"):
 		var text_controls: = note.get_controls_container() as NoteTextControls
 		if text_controls:

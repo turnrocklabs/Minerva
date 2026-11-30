@@ -86,6 +86,8 @@ func apply_edit(new_text: String) -> void:
 ##
 ## Returns {ok: true} or {ok: false, error: String}.
 func save_to_disk() -> Dictionary:
+	if DocumentRegistry.is_unbacked_path(file_path):
+		return {"ok": false, "error": "This document needs a destination. Use Save As."}
 	var result := DiskAccess.write(file_path, text)
 	if not result.ok:
 		return result

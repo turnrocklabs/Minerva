@@ -1,5 +1,5 @@
 extends RefCounted
-## Mounts a claimed file's HTML renderer beside its canonical text editor.
+## Mounts or focuses a claimed HTML renderer beside its canonical text editor.
 
 
 static func open_file(pane: EditorPane, documents: DocumentRegistry, def: PluginDefinition,
@@ -8,35 +8,68 @@ static func open_file(pane: EditorPane, documents: DocumentRegistry, def: Plugin
 	if not resolved.ok:
 		return {"ok": false, "errors": [str(resolved.error)]}
 	var buffer: DocumentBuffer = resolved.buffer
-	var plugin_id := str(claim.plugin_id)
-	var panel_name := str(claim.panel_name)
 	var source: Editor
 	for editor: Editor in pane.get_open_editors():
+		if editor.is_queued_for_deletion():
+			continue
 		if editor.file == buffer.file_path and editor.type != Editor.Type.TEXT:
 			return {"ok": false, "errors": ["Close the existing editor before opening this file with another plugin."]}
-		if editor.get_document_buffer() != buffer or editor.is_queued_for_deletion():
-			continue
-		if editor.type == Editor.Type.TEXT:
+		if editor.type == Editor.Type.TEXT and editor.get_document_buffer() == buffer:
 			source = editor
-		elif editor.is_paired_web_view():
-			if editor.plugin_id != plugin_id or editor.panel_name != panel_name:
-				return {"ok": false, "errors": ["Close the existing preview before opening it with another plugin."]}
-			var origin := editor.paired_web_source()
-			if origin != null:
-				pane.focus_editor(editor)
-				return _opened(origin, plugin_id, panel_name)
 	if source == null:
 		source = pane.add(Editor.Type.TEXT, buffer.file_path)
 	if source == null or source.type != Editor.Type.TEXT or source.get_document_buffer() != buffer:
 		return {"ok": false, "errors": ["Could not bind the source text tab for %s." % path]}
+	var result := open_source(pane, def, broker, claim, source)
+	result.erase("renderer_name")
+	return result
+
+
+static func create_untitled(pane: EditorPane, documents: DocumentRegistry, def: PluginDefinition,
+		broker: PluginWebviewBroker, claim: Dictionary, extension: String, title: String) -> Dictionary:
+	var source := pane.add(Editor.Type.TEXT, null, "%s (source)" % title)
+	if source == null:
+		return {"ok": false, "errors": ["Could not create the source text tab."]}
+	var minted := documents.create_unbacked_buffer()
+	var buffer: DocumentBuffer = minted.buffer
+	source.declared_source_extension = extension
+	source.bind_to_buffer_path(buffer.file_path)
+	var mounted := open_source(pane, def, broker, claim, source, title)
+	if not mounted.ok:
+		source.queue_free()
+		return mounted
+	return {
+		"ok": true, "editor_name": mounted.renderer_name, "text_editor_name": source.tab_title,
+		"plugin_id": claim.plugin_id, "panel_name": claim.panel_name,
+		"panel_kind": "html", "render_mode": "paired_dsl", "buffer_path": buffer.file_path,
+	}
+
+
+static func open_source(pane: EditorPane, def: PluginDefinition, broker: PluginWebviewBroker,
+		claim: Dictionary, source: Editor, title: String = "") -> Dictionary:
+	var buffer := source.get_document_buffer()
+	var plugin_id := str(claim.plugin_id)
+	var panel_name := str(claim.panel_name)
+	for editor: Editor in pane.get_open_editors():
+		if editor.is_queued_for_deletion() or not editor.is_paired_web_view() or editor.get_document_buffer() != buffer:
+			continue
+		var origin := editor.paired_web_source()
+		if origin == null:
+			continue
+		if editor.plugin_id != plugin_id or editor.panel_name != panel_name:
+			return {"ok": false, "errors": ["Close the existing preview before opening it with another plugin."]}
+		pane.focus_editor(editor)
+		return _opened(origin, editor)
+
 	var html := _read_panel(def, panel_name)
 	if broker != null and not html.is_empty():
 		broker.register_plugin_panel(plugin_id, panel_name)
-		var title := "%s · %s" % [source.tab_title, panel_name]
+		if title.is_empty():
+			title = "%s · %s" % [source.tab_title, panel_name]
 		var renderer := pane.add_plugin_panel_editor(plugin_id, panel_name, html, title, broker, source)
 		var view: CefWebViewEditor = renderer.webview_editor if renderer != null else null
 		if view != null and view.has_loaded_document():
-			return _opened(source, plugin_id, panel_name)
+			return _opened(source, renderer)
 		if renderer != null:
 			renderer.queue_free()
 	pane.focus_editor(source)
@@ -45,7 +78,7 @@ static func open_file(pane: EditorPane, documents: DocumentRegistry, def: Plugin
 		reason = "the manifest's HTML entry is unavailable or empty"
 	elif broker == null:
 		reason = "the plugin webview broker is unavailable"
-	return {"ok": false, "errors": ["Could not open paired HTML panel '%s' (%s). The source tab is still open." % [panel_name, reason]]}
+	return {"ok": false, "errors": ["Could not open paired HTML panel '%s' (%s)." % [panel_name, reason]]}
 
 
 static func _read_panel(def: PluginDefinition, panel_name: String) -> String:
@@ -61,8 +94,8 @@ static func _read_panel(def: PluginDefinition, panel_name: String) -> String:
 	return ""
 
 
-static func _opened(source: Editor, plugin_id: String, panel_name: String) -> Dictionary:
+static func _opened(source: Editor, renderer: Editor) -> Dictionary:
 	return {
 		"ok": true, "editor_kind": "PLUGIN_HTML_PAIRED_DSL", "editor_name": source.tab_title,
-		"plugin_id": plugin_id, "panel_name": panel_name,
+		"renderer_name": renderer.tab_title, "plugin_id": renderer.plugin_id, "panel_name": renderer.panel_name,
 	}

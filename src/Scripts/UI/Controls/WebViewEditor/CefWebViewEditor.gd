@@ -43,6 +43,7 @@ func configure_plugin_panel(owner_plugin_id: String, panel_name: String, broker:
 func bind_paired_source(source: Control, buffer: DocumentBuffer, history: Callable) -> void:
 	_paired_document = PairedDocument.new(source, buffer, history)
 	buffer.text_changed.connect(_on_paired_text_changed)
+	buffer.saved.connect(_publish_paired_snapshot)
 
 
 func is_paired_document() -> bool:
@@ -185,6 +186,7 @@ func _exit_tree() -> void:
 	_revoke_document()
 	if _paired_document != null:
 		_paired_document.buffer.text_changed.disconnect(_on_paired_text_changed)
+		_paired_document.buffer.saved.disconnect(_publish_paired_snapshot)
 		_paired_document = null
 
 
@@ -640,6 +642,10 @@ func _handle_paired_document_ipc(ipc_id: String, message_type: String, payload: 
 
 
 func _on_paired_text_changed(_text: String, _version: int) -> void:
+	_publish_paired_snapshot()
+
+
+func _publish_paired_snapshot() -> void:
 	if _paired_delivery_generation != _document_generation or paired_source() == null:
 		return
 	var snapshot := _paired_document.snapshot()

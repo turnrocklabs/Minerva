@@ -188,6 +188,8 @@ var tab_title: String = "":
 			if code_syntax_enabled:
 				code_edit.syntax_highlighter = update_code_hightlighter(tab_title)
 
+var declared_source_extension := ""
+
 var file: String:
 	set(value):
 		var replaced := value != file
@@ -644,7 +646,7 @@ func _ready():
 		mic_button.show()
 		autowrap_button.show()
 		%PreviewHTMLButton.show()
-		%PreviewHTMLButton.pressed.connect(_preview_html_buffer)
+		%PreviewHTMLButton.pressed.connect(_preview_text)
 		export_area_button.hide()
 		toggle_autowrap()
 		_init_annotation_host()
@@ -1341,9 +1343,19 @@ func _load_webview_file(path: String) -> void:
 		webview_editor.set_html(html)
 		webview_editor.mark_saved()
 
-func _preview_html_buffer() -> void:
+func source_extension() -> String:
+	var extension := PluginEditorRegistry.normalize_extension(file.get_extension())
+	if not extension.is_empty():
+		return extension
+	if not declared_source_extension.is_empty():
+		return declared_source_extension
+	var note: Note = associated_object if associated_object is Note else null
+	return note.source_extension if is_instance_valid(note) else ""
+
+
+func _preview_text() -> void:
 	if code_edit != null:
-		EditorPane.request_html_preview(code_edit.text, "%s · HTML Preview" % tab_title, self)
+		SingletonObject.preview_text_editor(self)
 
 
 ## Load a file into a PLUGIN_SCENE editor by calling invoke_load on the scene root.
@@ -1482,11 +1494,14 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 		if source == null:
 			return false
 		return await source.prompt_close(show_save_file_dialog, new_entry, open_in_this_path)
-	if type == Type.PLUGIN_SCENE:
+	var extension := source_extension() if type == Type.TEXT and file.is_empty() and _document_buffer != null else ""
+	var guarded_save := type == Type.PLUGIN_SCENE or not extension.is_empty()
+	if guarded_save:
 		if _plugin_save_prompt_busy:
 			return false
 		_plugin_save_prompt_busy = true
 		_file_saved = false
+	if type == Type.PLUGIN_SCENE:
 		if not file.is_empty() and not PluginScenePanelHost.accepts_save_path(file, plugin_native_save_extensions):
 			new_entry = true
 	#var dialog_filters: = ($FileDialog as FileDialog).filters # we may need to temporarily alter file dialog filters
@@ -1525,7 +1540,9 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 		($FileDialog as FileDialog).title = "Save \"%s\" editor" % tab_title
 		var line_edit: LineEdit = $FileDialog.get_line_edit()
 		if type == Type.TEXT:
-			line_edit.text = tab_title# + "." + SingletonObject.supported_text_formats[0]
+			if not extension.is_empty():
+				$FileDialog.filters = PackedStringArray(["*" + extension + " ; Plugin file"])
+			line_edit.text = tab_title.trim_suffix(" (source)").trim_suffix(extension) + extension if not extension.is_empty() else tab_title
 		elif type != Type.PLUGIN_SCENE or plugin_native_save_extensions.is_empty():
 			line_edit.text = tab_title
 		$FileDialog.popup_centered(Vector2i(700, 500))
@@ -1546,7 +1563,7 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 	
 	# FileDialog hides before emitting file_selected; let its synchronous host-owned
 	# save finish before reading the result. Keep overlapping prompts refused.
-	if type == Type.PLUGIN_SCENE:
+	if guarded_save:
 		await get_tree().process_frame
 
 	# _file_saved is set when user select a save file in `_on_file_dialog_file_selected`
@@ -1892,6 +1909,8 @@ func _on_create_note_button_pressed() -> void:
 	match type:
 		Type.TEXT:
 			new_note = Note.create_text_note(tab_title, code_edit.text)
+			if new_note != null:
+				new_note.source_extension = source_extension()
 		Type.GRAPHICS:
 			new_note = Note.create_image_note(tab_title, await graphics_editor.compose_final_image())
 		Type.WEBVIEW:
@@ -2491,6 +2510,8 @@ func _notify_plugin_chrome_error(message: String) -> void:
 
 func _update_note(note: Note) -> void:
 	if type == Type.TEXT:
+		if note.source_extension.is_empty():
+			note.source_extension = source_extension()
 		var controls_container = note.get_controls_container() as NoteTextControls
 		controls_container.content = code_edit.text
 

@@ -1266,10 +1266,10 @@ static func _parse_panel_entry(panel: Dictionary, ipc_allowlist: Array[String]) 
 
 	if kind == "html" and result["render_mode"] == "paired_dsl":
 		var html_actions: Variant = panel.get("file_actions", ["open"])
-		if not html_actions is Array or html_actions != ["open"]:
+		if not html_actions is Array or html_actions not in [["open"], ["open", "create"], ["create", "open"]]:
 			return {
 				"error": "panel_file_actions_invalid",
-				"detail": {"name": panel_name, "allowed": ["open"]},
+				"detail": {"name": panel_name, "allowed": ["open", "create"]},
 			}
 		result["file_actions"] = html_actions
 

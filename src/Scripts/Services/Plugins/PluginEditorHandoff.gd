@@ -2,6 +2,8 @@ class_name PluginEditorHandoff
 extends RefCounted
 ## File opening and anonymous document creation share this orchestration owner.
 ## The host supplies live UI/services; this object owns no global lifecycle.
+const PairedWeb := preload("res://Scripts/Services/Plugins/PairedWebPanelHandoff.gd")
+
 var pane: EditorPane
 var manager: PluginManager
 var registry: PluginEditorRegistry
@@ -47,6 +49,36 @@ func _created(data: Dictionary) -> Dictionary:
 	return result
 
 
+func preview_text(source: Editor) -> Dictionary:
+	var claim := registry.resolve_file(source.source_extension()) if registry != null else {}
+	if claim.get("panel_kind") != "html" or claim.get("render_mode") != "paired_dsl":
+		var preview := EditorPane.request_html_preview(source.code_edit.text,
+			"%s · HTML Preview" % source.tab_title, source)
+		return {"ok": preview.success}
+	if pane == null:
+		return _failure("Editor pane is unavailable.")
+	var owner := str(claim.plugin_id)
+	var readiness_error := _provider_error(owner)
+	if not readiness_error.is_empty():
+		return _failure(readiness_error)
+	var database: PluginDB = manager.get_db()
+	if source.get_document_buffer() == null:
+		var document_registry: DocumentRegistry = documents.call()
+		var minted := document_registry.create_unbacked_buffer(source.code_edit.text)
+		var buffer: DocumentBuffer = minted.buffer
+		source.bind_to_buffer_path(buffer.file_path)
+	return PairedWeb.open_source(pane, database.get_by_id(owner), webview_broker, claim, source)
+
+
+func _provider_error(owner: String) -> String:
+	var status := manager.get_plugin_status(owner) if manager != null else {}
+	if not status.get("running", false):
+		return "plugin_not_running: " + owner
+	if not status.get("ready", false):
+		return "provider_not_ready: " + owner + ". " + str(status.get("notice", ""))
+	return ""
+
+
 func open_file_at_path(path: String, action: String = "open") -> Dictionary:
 	# --- Path validation ---
 	var abs_path: String = path
@@ -68,16 +100,15 @@ func open_file_at_path(path: String, action: String = "open") -> Dictionary:
 	var panel_info := registry.resolve_file(ext) if registry != null else {}
 	if panel_info.has("plugin_id"):
 		var owner := str(panel_info.plugin_id)
-		if manager == null or not manager.get_plugin_status(owner).get("running", false):
-			return _failure("plugin_not_running: " + owner)
-		if not manager.get_plugin_status(owner).get("ready", false):
-			return _failure("provider_not_ready: " + owner + ". " + str(manager.get_plugin_status(owner).get("notice", "")))
+		var readiness_error := _provider_error(owner)
+		if not readiness_error.is_empty():
+			return _failure(readiness_error)
 		if action not in panel_info.get("file_actions", ["open", "create"]):
 			return _failure("Plugin '%s' does not support '%s' for '%s'" % [owner, action, ext])
 		if panel_info.get("panel_kind") == "html":
 			var document_registry: DocumentRegistry = documents.call()
 			var database: PluginDB = manager.get_db()
-			return preload("res://Scripts/Services/Plugins/PairedWebPanelHandoff.gd").open_file(
+			return PairedWeb.open_file(
 				pane, document_registry, database.get_by_id(owner), webview_broker, panel_info, abs_path)
 	elif action == "import":
 		return _failure("no_import_handler_for_extension: " + ext)
@@ -207,7 +238,8 @@ func create_plugin_editor(args: Dictionary) -> Dictionary:
 	var pm: PluginManager = manager
 	if pm == null:
 		return _failure("plugin_manager_not_available")
-	var def: PluginDefinition = pm.get_db().get_by_id(plugin_id)
+	var database: PluginDB = pm.get_db()
+	var def := database.get_by_id(plugin_id)
 	if def == null:
 		return _failure("plugin_not_found: %s" % plugin_id)
 
@@ -233,34 +265,33 @@ func create_plugin_editor(args: Dictionary) -> Dictionary:
 	if tab_title.is_empty():
 		tab_title = str(editor_item.get("name", editor_item_id))
 
-	# Resolve panel kind + render_mode from ui_panels.
-	var panel_kind: String = "html"
-	var render_mode: String = "single"
-	for pd: Dictionary in def.ui_panels:
-		if pd is Dictionary and pd.get("name", "") == panel_name:
-			panel_kind = str(pd.get("kind", "html"))
-			render_mode = str(pd.get("render_mode", "single"))
-			break
+	var panel := PluginEditorRegistry.editor_item_panel(def.ui_panels, panel_name)
+	var panel_kind: String = panel.get("kind", "html")
+	var render_mode: String = panel.get("render_mode", "single")
 
 	var editor_pane: EditorPane = pane
 	if editor_pane == null:
 		return _failure("editor_pane_not_available")
 
-	# Anonymous create currently only supports godot_scene panels — html panels
-	# expect an HTML payload at construction time. Filing this gap as a
-	# follow-up since no current plugin uses html-anonymous.
-	if panel_kind != "godot_scene":
+	if panel_kind != "godot_scene" and (panel_kind != "html" or render_mode != "paired_dsl"):
 		return _failure("html_panel_anonymous_create_unsupported: kind=%s" % panel_kind)
 
 	var claim := registry.resolve_editor_kind(editor_item_id) if registry != null else {}
-	if claim.get("plugin_id") != plugin_id:
+	if claim.get("plugin_id") != plugin_id or claim.get("panel_name") != panel_name:
 		return _failure("editor_item_not_owned: " + editor_item_id)
-	if not manager.get_plugin_status(plugin_id).get("running", false):
-		return _failure("plugin_not_running: " + plugin_id)
-	if not manager.get_plugin_status(plugin_id).get("ready", false):
-		return _failure("provider_not_ready: " + plugin_id + ". " + str(manager.get_plugin_status(plugin_id).get("notice", "")))
+	var readiness_error := _provider_error(plugin_id)
+	if not readiness_error.is_empty():
+		return _failure(readiness_error)
 	if "create" not in claim.get("file_actions", ["open", "create"]):
 		return _failure("Plugin '%s' does not support 'create'" % plugin_id)
+	if panel_kind == "html":
+		var extension: String = claim.get("source_extension", "")
+		var file_claim := registry.resolve_file(extension)
+		if file_claim.get("plugin_id") != plugin_id or file_claim.get("panel_name") != panel_name:
+			return _failure("Plugin '%s' does not own the source extension '%s'." % [plugin_id, extension])
+		var document_registry: DocumentRegistry = documents.call()
+		return PairedWeb.create_untitled(editor_pane, document_registry, def, webview_broker,
+			file_claim, extension, tab_title)
 
 	# paired_dsl panels (e.g. cad) expect a sibling TEXT editor sharing a
 	# DocumentBuffer with the render panel. The file-open path

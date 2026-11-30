@@ -21,7 +21,7 @@ func source() -> Control:
 func snapshot() -> Dictionary:
 	return {
 		"document_id": buffer.document_id,
-		"path": buffer.file_path,
+		"path": "" if DocumentRegistry.is_unbacked_path(buffer.file_path) else buffer.file_path,
 		"text": buffer.text,
 		"version": buffer.version,
 	}

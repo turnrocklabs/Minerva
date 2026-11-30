@@ -99,7 +99,7 @@ var _plugin_kinds: Dictionary = {}
 # Public API
 # ---------------------------------------------------------------------------
 
-## Register scene and paired HTML file extensions, plus scene editor_items.
+## Register scene and paired HTML file extensions and editor items.
 ## `def` must have .id, .ui_panels (Array[Dictionary]), and .editor_items (Array[Dictionary]).
 ##
 ## Returns an Array[String] of warning messages (empty means clean registration).
@@ -169,7 +169,7 @@ func register_plugin(def) -> Array[String]:
 				"panel_kind":  kind,
 				"render_mode": panel_dict.get("render_mode", "single"),
 				"layout_hint": panel_dict.get("layout_hint", "tabs"),
-				"file_actions": panel_dict.get("file_actions", ["open", "create"]),
+				"file_actions": panel_dict.get("file_actions", ["open"] if kind == "html" else ["open", "create"]),
 			}
 			registered_exts.append(ext)
 
@@ -185,16 +185,18 @@ func register_plugin(def) -> Array[String]:
 		if item_id.is_empty() or panel_name.is_empty():
 			continue
 
-		# Verify the referenced panel is a godot_scene panel.
-		var panel_is_scene := false
-		for panel_dict in ui_panels:
-			if panel_dict is Dictionary \
-					and panel_dict.get("name", "") == panel_name \
-					and panel_dict.get("kind", "html") == "godot_scene":
-				panel_is_scene = true
-				break
-		if not panel_is_scene:
-			# html-kind panels are registered via the existing CreatableItemRegistry path.
+		var panel := editor_item_panel(ui_panels, panel_name)
+		var kind: String = panel.get("kind", "html")
+		var actions: Array = panel.get("file_actions", ["open"] if kind == "html" else ["open", "create"])
+		var extension := ""
+		if kind == "html" and panel.get("render_mode") == "paired_dsl" and "create" in actions:
+			var extensions: Array = panel.get("file_extensions", [])
+			if not extensions.is_empty():
+				extension = normalize_extension(str(extensions[0]))
+			var file_claim: Dictionary = staged_extensions.get(extension, {})
+			if file_claim.get("panel_name") != panel_name:
+				continue
+		elif kind != "godot_scene":
 			continue
 
 		var previous_kind: Dictionary = _kind_to_panel.get(item_id, {})
@@ -206,14 +208,6 @@ func register_plugin(def) -> Array[String]:
 			return _refused(plugin_id, kind_conflict)
 		if not previous_kind.is_empty() and previous_kind.get("plugin_id") != plugin_id:
 			warnings.append("PluginEditorRegistry: optional '%s' skips editor kind '%s', owned by required '%s'" % [previous_kind.plugin_id, item_id, plugin_id])
-		var actions: Array[String] = ["open", "create"]
-		for panel_value: Variant in ui_panels:
-			if not panel_value is Dictionary:
-				continue
-			var panel: Dictionary = panel_value
-			if panel.get("name") == panel_name:
-				var action_values: Array = panel.get("file_actions", actions)
-				actions.assign(action_values)
 		staged_kinds[item_id] = {
 			"plugin_id":        plugin_id,
 			"panel_name":       panel_name,
@@ -221,6 +215,8 @@ func register_plugin(def) -> Array[String]:
 			"item_name":        item_name,
 			"file_actions":     actions,
 		}
+		if kind == "html":
+			staged_kinds[item_id]["source_extension"] = extension
 		registered_kinds.append(item_id)
 
 	unregister_plugin(plugin_id)
@@ -230,6 +226,22 @@ func register_plugin(def) -> Array[String]:
 	_plugin_kinds[plugin_id] = registered_kinds
 
 	return warnings
+
+
+static func editor_item_panel(panels: Array, panel_name: String) -> Dictionary:
+	for value: Variant in panels:
+		if value is Dictionary:
+			var panel: Dictionary = value
+			if panel.get("name") == panel_name:
+				return panel
+	return {}
+
+
+static func normalize_extension(value: String) -> String:
+	var extension := value.strip_edges().to_lower().trim_prefix(".")
+	if extension.is_empty() or not extension.is_valid_filename() or extension.begins_with("."):
+		return ""
+	return "." + extension
 
 
 func _skip_required_claim(plugin_id: String, existing: Dictionary) -> bool:

@@ -982,12 +982,10 @@ func _register_plugin_editor_items(id: String) -> void:
 		if seen_item_ids.has(item_id):
 			continue
 		seen_item_ids[item_id] = true
-		var native_item := false
-		for panel: Dictionary in def.ui_panels:
-			if panel.get("name") == panel_name and panel.get("kind") == "godot_scene":
-				native_item = true
+		var panel := PluginEditorRegistry.editor_item_panel(def.ui_panels, panel_name)
+		var document_item := panel.get("kind") == "godot_scene" or panel.get("render_mode") == "paired_dsl"
 		var claim := plugin_editor_registry.resolve_editor_kind(item_id)
-		if native_item and claim.get("plugin_id") != id:
+		if document_item and claim.get("plugin_id") != id:
 			# The registry owns the collision notice; do not repeat it here.
 			continue
 		if id == "sheets" and item_id == "new_minsheet":
@@ -997,9 +995,8 @@ func _register_plugin_editor_items(id: String) -> void:
 		var panel_name_copy := panel_name
 		var item_name_copy := item_name
 		var item_id_copy := item_id
-		var scene_item: bool = native_item
 		var callback := func() -> void:
-			if scene_item:
+			if document_item:
 				var created := await create_plugin_editor_when_ready({"plugin_id": plugin_id_copy, "editor_item_id": item_id_copy, "tab_title": item_name_copy})
 				if not created.get("success", false):
 					_notify_plugin_refusal(str(created.get("error", "Editor creation refused")))
@@ -1962,6 +1959,12 @@ func _editor_handoff() -> PluginEditorHandoff:
 	var broker: PluginScenePanelBroker = plugin_scene_panel_broker
 	return PluginEditorHandoff.new(editor_pane, manager, plugin_editor_registry,
 		broker, DocumentRegistry.get_instance, _open_paired_dsl, _editor_type_to_string, plugin_webview_broker)
+
+
+func preview_text_editor(source: Editor) -> void:
+	var result := _editor_handoff().preview_text(source)
+	if not result.get("ok", false) and result.has("errors"):
+		_notify_plugin_refusal(str(result.errors[0]))
 
 
 ## Map Editor.Type enum to a human-readable string for open_file_at_path responses.
