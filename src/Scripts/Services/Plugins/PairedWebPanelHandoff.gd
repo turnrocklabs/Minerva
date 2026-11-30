@@ -56,7 +56,7 @@ static func _read_panel(def: PluginDefinition, panel_name: String) -> String:
 			continue
 		var entry := str(panel.get("entry", ""))
 		# HTML and scene entries must obey the same plugin-root containment rule.
-		var path := PluginScenePanelHost._resolve_plugin_relative_path(def.data_directory, entry)
+		var path := PluginArtifactPath.resolve_relative(def.data_directory, entry)
 		return FileAccess.get_file_as_string(path) if not path.is_empty() and FileAccess.file_exists(path) else ""
 	return ""
 
