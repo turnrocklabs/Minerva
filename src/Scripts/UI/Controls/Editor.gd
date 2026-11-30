@@ -1542,7 +1542,8 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 		if type == Type.TEXT:
 			line_edit.text = tab_title
 			if not untitled_extension.is_empty():
-				$FileDialog.filters = PackedStringArray(["*" + untitled_extension + " ; Plugin file"])
+				var destination_dialog: FileDialog = $FileDialog
+				destination_dialog.filters = PackedStringArray(["*" + untitled_extension + " ; Plugin file"])
 				line_edit.text = tab_title.trim_suffix(" (source)").trim_suffix(untitled_extension) + untitled_extension
 		elif type != Type.PLUGIN_SCENE or plugin_native_save_extensions.is_empty():
 			line_edit.text = tab_title
