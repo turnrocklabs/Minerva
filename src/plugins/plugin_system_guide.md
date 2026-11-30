@@ -210,6 +210,33 @@ minerva.onPluginState(function(state) { updateUI(state); });
 minerva.onPluginEvent(function(name, payload) { handleEvent(name, payload); });
 ```
 
+### Match Minerva's theme
+
+Paired and standalone plugin pages receive the inherited Godot theme as CSS custom properties on `:root`. Use the properties to opt in. Minerva samples the palette when the page opens or rebuilds and refreshes it when the host theme changes.
+
+| Property | Theme value |
+|---|---|
+| `--minerva-color-scheme` | `light` or `dark`, derived from the canvas color |
+| `--minerva-canvas`, `--minerva-text` | Page fill and text |
+| `--minerva-input-fill`, `--minerva-input-text` | Editable field fill and text |
+| `--minerva-button-fill`, `--minerva-button-hover-fill`, `--minerva-button-text` | Button fills and text |
+| `--minerva-border`, `--minerva-accent` | Field border and focus accent |
+
+Supply fallbacks for older hosts and for theme style boxes without a solid color. Apply `color-scheme` in CSS to theme browser controls and scrollbars.
+
+```css
+:root {
+  color-scheme: var(--minerva-color-scheme, light dark);
+  color: var(--minerva-text, CanvasText);
+  background-color: var(--minerva-canvas, Canvas);
+}
+
+textarea {
+  color: var(--minerva-input-text, FieldText);
+  background-color: var(--minerva-input-fill, Field);
+}
+```
+
 ## Help File
 
 Create `help.md` in your plugin directory. Agents call `minerva_plugin_help(id: "my_plugin")` to read it. Include:

@@ -123,7 +123,7 @@ func _ready() -> void:
 	set_process_input(_input_trace_enabled())
 	if _input_trace_enabled():
 		get_viewport().gui_focus_changed.connect(_trace_main_focus_changed)
-	SingletonObject.theme_changed.connect(func(_t): _apply_editor_style())
+	SingletonObject.theme_changed.connect(_on_theme_changed)
 	# Reapply HiDPI oversampling whenever the pane is resized (also fires when
 	# the UI scale changes, since that reflows control sizes).
 	resized.connect(_apply_oversampling)
@@ -400,9 +400,19 @@ func _show_fallback(message: String) -> void:
 
 
 func _inject_bridge(source: String) -> String:
-	var bridge_js: String = CefBridge.BRIDGE_JS + _panel_context_js() + _input_trace_js()
-	return source.insert(15, bridge_js) \
-		if source.left(15).to_lower() == "<!doctype html>" else bridge_js + source
+	var markup: String = CefBridge.BRIDGE_JS + _panel_context_js() + _input_trace_js()
+	if not plugin_id.is_empty() and not plugin_panel_name.is_empty():
+		markup += "<style id=\"%s\">%s</style>" % [CefBridge.THEME_STYLE_ID,
+			CefBridge.plugin_theme_css(get_parent_control())]
+	return source.insert(15, markup) \
+		if source.left(15).to_lower() == "<!doctype html>" else markup + source
+
+
+func _on_theme_changed(_theme_id: int) -> void:
+	_apply_editor_style()
+	if not _document_panel_name.is_empty():
+		var css := _encode_json(CefBridge.plugin_theme_css(get_parent_control()))
+		_defer_eval("document.getElementById('%s')?.replaceChildren(%s)" % [CefBridge.THEME_STYLE_ID, css])
 
 
 func _trace_console_message(_level: int, message: String, _source: String, _line: int) -> void:
