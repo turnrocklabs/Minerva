@@ -18,11 +18,29 @@ static func open_file(pane: EditorPane, documents: DocumentRegistry, def: Plugin
 			source = editor
 	if source == null:
 		source = pane.add(Editor.Type.TEXT, buffer.file_path)
-	if source == null or source.type != Editor.Type.TEXT or source.get_document_buffer() != buffer:
+	if source == null or source.type != Editor.Type.TEXT:
 		return {"ok": false, "errors": ["Could not bind the source text tab for %s." % path]}
+	var binding_error := bind_file_source(source, buffer)
+	if not binding_error.is_empty():
+		return {"ok": false, "errors": [binding_error]}
 	var result := open_source(pane, def, broker, claim, source)
 	result.erase("renderer_name")
 	return result
+
+
+## A restored text tab can still hold edits and undo history after leaving the tree.
+static func bind_file_source(source: Editor, buffer: DocumentBuffer) -> String:
+	if source.get_document_buffer() == buffer:
+		return ""
+	var current_text: String = source.code_edit.text
+	if buffer.dirty and buffer.text != current_text:
+		return "The restored tab and the open document have different unsaved text for %s." % buffer.file_path
+	source.unbind_document_buffer()
+	source.bind_to_buffer_path(buffer.file_path)
+	if source.get_document_buffer() != buffer:
+		return "Could not bind the source text tab for %s." % buffer.file_path
+	buffer.apply_edit(current_text)
+	return ""
 
 
 static func create_untitled(pane: EditorPane, documents: DocumentRegistry, def: PluginDefinition,

@@ -88,7 +88,7 @@ func apply_edit(new_text: String) -> void:
 ##
 ## Returns {ok: true} or {ok: false, error: String}.
 func save_to_disk() -> Dictionary:
-	if not untitled_title.is_empty() and DocumentRegistry.is_unbacked_path(file_path):
+	if needs_save_destination():
 		return {"ok": false, "error": "'%s' needs a destination. Use Save As." % untitled_title}
 	var result := DiskAccess.write(file_path, text)
 	if not result.ok:
@@ -97,6 +97,10 @@ func save_to_disk() -> Dictionary:
 	_snapshot_disk_state()
 	saved.emit()
 	return {"ok": true}
+
+
+func needs_save_destination() -> bool:
+	return not untitled_title.is_empty() and DocumentRegistry.is_unbacked_path(file_path)
 
 
 ## Re-read text from disk, replacing buffer contents.

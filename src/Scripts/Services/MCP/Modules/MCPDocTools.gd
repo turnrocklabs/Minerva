@@ -770,7 +770,11 @@ func _doc_save_all(_args: Dictionary) -> Dictionary:
 		if save_r.ok:
 			saved.append(path)
 		else:
-			failures.append({"path": path, "error": save_r.error})
+			var failure := {"path": path, "error": save_r.error}
+			if buf.needs_save_destination():
+				failure["editor_name"] = buf.untitled_title
+				failure["document_id"] = buf.document_id
+			failures.append(failure)
 
 	return _ok({
 		"saved_paths": saved,

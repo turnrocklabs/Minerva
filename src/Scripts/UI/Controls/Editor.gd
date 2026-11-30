@@ -1126,6 +1126,10 @@ func bind_to_buffer_path(path: String) -> void:
 	_attach_document_buffer(path)
 
 
+func unbind_document_buffer() -> void:
+	_detach_document_buffer()
+
+
 ## Public accessor for the DocumentBuffer this editor is currently bound to,
 ## or null if none. Lets MCPDocTools route writes through the buffer for
 ## anonymous (no editor.file) editors that were bind_to_buffer_path()'d.

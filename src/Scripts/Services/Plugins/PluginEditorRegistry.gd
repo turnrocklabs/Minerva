@@ -189,7 +189,10 @@ func register_plugin(def) -> Array[String]:
 		var kind: String = panel.get("kind", "html")
 		var actions: Array = panel.get("file_actions", ["open"] if kind == "html" else ["open", "create"])
 		var extension := ""
-		if kind == "html" and panel.get("render_mode") == "paired_dsl" and "create" in actions:
+		if kind == "html" and panel.get("render_mode") == "paired_dsl":
+			if "create" not in actions:
+				warnings.append("Plugin '%s' skips File New item '%s': paired HTML panel '%s' needs the 'create' action." % [plugin_id, item_id, panel_name])
+				continue
 			var extensions: Array = panel.get("file_extensions", [])
 			if not extensions.is_empty():
 				extension = normalize_extension(str(extensions[0]))

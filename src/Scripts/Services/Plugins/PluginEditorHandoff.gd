@@ -62,12 +62,25 @@ func preview_text(source: Editor) -> Dictionary:
 	if not readiness_error.is_empty():
 		return _failure(readiness_error)
 	var database: PluginDB = manager.get_db()
-	if source.get_document_buffer() == null:
-		var document_registry: DocumentRegistry = documents.call()
+	var document_registry: DocumentRegistry = documents.call()
+	var seeded := false
+	if not source.file.is_empty():
+		var resolved := document_registry.get_or_create_buffer(source.file)
+		if not resolved.ok:
+			return _failure(str(resolved.error))
+		var buffer: DocumentBuffer = resolved.buffer
+		var binding_error := PairedWeb.bind_file_source(source, buffer)
+		if not binding_error.is_empty():
+			return _failure(binding_error)
+	elif source.get_document_buffer() == null:
 		var minted := document_registry.create_unbacked_buffer(source.code_edit.text, source.tab_title)
 		var buffer: DocumentBuffer = minted.buffer
 		source.bind_to_buffer_path(buffer.file_path)
-	return PairedWeb.open_source(pane, database.get_by_id(owner), webview_broker, claim, source)
+		seeded = true
+	var mounted := PairedWeb.open_source(pane, database.get_by_id(owner), webview_broker, claim, source)
+	if seeded and not mounted.ok:
+		source.unbind_document_buffer()
+	return mounted
 
 
 func _provider_error(owner: String) -> String:
