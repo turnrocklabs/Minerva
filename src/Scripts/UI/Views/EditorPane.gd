@@ -400,6 +400,8 @@ func add_plugin_panel_editor(plugin_id: String, panel_name: String, panel_html: 
 					source.undo_action(false)
 			panel.bind_paired_source(source, source.get_document_buffer(), history)
 			source.tree_exiting.connect(editor.queue_free, CONNECT_ONE_SHOT)
+			Tabs.move_child(editor, source.get_index() + 1)
+			focus_editor(editor)
 		panel.set_html(panel_html)
 		editor.undo_capability_changed.emit()
 	return editor
