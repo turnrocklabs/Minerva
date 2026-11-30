@@ -65,12 +65,12 @@ static func create_untitled(pane: EditorPane, documents: DocumentRegistry, def: 
 static func open_source(pane: EditorPane, def: PluginDefinition, broker: PluginWebviewBroker,
 		claim: Dictionary, source: Editor, title: String = "") -> Dictionary:
 	var source_tabs := source.get_parent() as TabContainer
-	if source_tabs == null or not pane.is_ancestor_of(source_tabs):
+	if source_tabs == null:
 		return {"ok": false, "errors": ["The source editor is not in an editor tab strip."]}
 	var buffer := source.get_document_buffer()
 	var plugin_id := str(claim.plugin_id)
 	var panel_name := str(claim.panel_name)
-	for editor: Editor in pane.get_open_editors(source_tabs):
+	for editor: Editor in EditorPane.editors_in_tab_container(source_tabs):
 		if editor.is_queued_for_deletion() or not editor.is_paired_web_view() or editor.get_document_buffer() != buffer:
 			continue
 		if editor.paired_web_source() != source:

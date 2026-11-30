@@ -186,7 +186,9 @@ func add_control(item: Node, name_: String) -> Node:
 
 
 
-func add(type: Editor.Type, file = null, name_ = null, associated_object = null, initial_setup: = true) -> Editor:
+func add(type: Editor.Type, file = null, name_ = null, associated_object = null,
+		initial_setup: = true, tab_container: TabContainer = null) -> Editor:
+	var tabs := tab_container if tab_container != null else Tabs
 	#Add a scroll container to the tabs and put the item in there.
 
 	# check if we're opening a file that's already open or for the same associated_object (except null)
@@ -194,88 +196,78 @@ func add(type: Editor.Type, file = null, name_ = null, associated_object = null,
 	# NOTE: untyped loop var — the tab container can also hold non-Editor tabs
 	# (e.g. SideBySideDiff review widgets); a typed `for editor: Editor` would
 	# crash on the assignment before the `is Editor` guard could skip them.
-	for child in Tabs.get_children():
+	for child in tabs.get_children():
 		if not child is Editor:
 			continue
 		var editor: Editor = child
 		if (file and editor.file == file) or (associated_object != null and editor.associated_object == associated_object):
-			Tabs.current_tab = Tabs.get_tab_idx_from_control(editor)
+			tabs.current_tab = tabs.get_tab_idx_from_control(editor)
 			return editor
 	
-	if name_:
-		return _add_named_editor(type, file, name_, associated_object, initial_setup, Tabs)
-
 	var editor_node = Editor.create(type, file, name_, associated_object, initial_setup)
-	adopt_editor(editor_node)
-	Tabs.current_tab = Tabs.get_tab_count()-1
-	if file:
+	adopt_editor(editor_node, tabs)
+	tabs.current_tab = tabs.get_tab_count()-1
+	if name_:
+		var tab_name = editor_name_to_use(name_, tabs)
+		tabs.set_tab_title(tabs.current_tab, tab_name)
+		editor_node.tab_title = tab_name
+	elif file:
 		var tab_name: String
-		if !is_named_being_used(file.get_file()):
-			tab_name = editor_name_to_use(file.get_file())
+		if !is_named_being_used(file.get_file(), tabs):
+			tab_name = editor_name_to_use(file.get_file(), tabs)
 		else:
 			var dir: String = file.get_base_dir().split("/")[file.get_base_dir().split("/").size() -1]
 			tab_name = dir + "/" + file.get_file()
 
-		Tabs.set_tab_title(Tabs.current_tab, tab_name)
-		Tabs.set_tab_tooltip(Tabs.current_tab, file)
+		tabs.set_tab_title(tabs.current_tab, tab_name)
+		tabs.set_tab_tooltip(tabs.current_tab, file)
 		editor_node.tab_title = tab_name
 	else:
 		match type:
 			Editor.Type.TEXT:
-				var tab_name = "tab " + str(Tabs.get_tab_count() )
-				Tabs.set_tab_title(Tabs.current_tab, tab_name)
+				var tab_name = "tab " + str(tabs.get_tab_count() )
+				tabs.set_tab_title(tabs.current_tab, tab_name)
 				editor_node.tab_title = tab_name
 				editor_node.code_edit.grab_focus()
 
 			Editor.Type.GRAPHICS:
-				var tab_name = "graphics " + str(Tabs.get_tab_count() )
-				Tabs.set_tab_title(Tabs.current_tab, tab_name)
+				var tab_name = "graphics " + str(tabs.get_tab_count() )
+				tabs.set_tab_title(tabs.current_tab, tab_name)
 				editor_node.tab_title = tab_name
 
 			Editor.Type.VIDEO_EDITOR:
-				var tab_name = "video " + str(Tabs.get_tab_count() )
-				Tabs.set_tab_title(Tabs.current_tab, tab_name)
+				var tab_name = "video " + str(tabs.get_tab_count() )
+				tabs.set_tab_title(tabs.current_tab, tab_name)
 				editor_node.tab_title = tab_name
 
 			Editor.Type.ACTIVITY_LOG:
 				var tab_name = "Activity Log"
-				Tabs.set_tab_title(Tabs.current_tab, tab_name)
+				tabs.set_tab_title(tabs.current_tab, tab_name)
 				editor_node.tab_title = tab_name
 
 			Editor.Type.WEBVIEW:
-				var tab_name = "webview " + str(Tabs.get_tab_count() )
-				Tabs.set_tab_title(Tabs.current_tab, tab_name)
+				var tab_name = "webview " + str(tabs.get_tab_count() )
+				tabs.set_tab_title(tabs.current_tab, tab_name)
 				editor_node.tab_title = tab_name
 
 			Editor.Type.PLUGIN_MANAGER:
 				var tab_name = "Plugin Manager"
-				Tabs.set_tab_title(Tabs.current_tab, tab_name)
+				tabs.set_tab_title(tabs.current_tab, tab_name)
 				editor_node.tab_title = tab_name
 
 			Editor.Type.WORKER_STATUS:
 				var tab_name = "Worker Status"
-				Tabs.set_tab_title(Tabs.current_tab, tab_name)
+				tabs.set_tab_title(tabs.current_tab, tab_name)
 				editor_node.tab_title = tab_name
 
 			Editor.Type.PLUGIN_SCENE:
 				# add_plugin_scene_editor() is the preferred path; this fallback handles
 				# PLUGIN_SCENE passed through the generic add() call.
-				var tab_name: String = editor_node.panel_name if not editor_node.panel_name.is_empty() else ("plugin " + str(Tabs.get_tab_count()))
-				Tabs.set_tab_title(Tabs.current_tab, tab_name)
+				var tab_name: String = editor_node.panel_name if not editor_node.panel_name.is_empty() else ("plugin " + str(tabs.get_tab_count()))
+				tabs.set_tab_title(tabs.current_tab, tab_name)
 				editor_node.tab_title = tab_name
 
 	return editor_node
-
-
-func _add_named_editor(type: Editor.Type, file: Variant, title: String, associated_object: Variant,
-		initial_setup: bool, tabs: TabContainer) -> Editor:
-	var editor := Editor.create(type, file, title, associated_object, initial_setup)
-	adopt_editor(editor, tabs)
-	tabs.current_tab = tabs.get_tab_count() - 1
-	var name_to_use := editor_name_to_use(title, tabs)
-	tabs.set_tab_title(tabs.current_tab, name_to_use)
-	editor.tab_title = name_to_use
-	return editor
 
 
 ## Convenience function to add a plugin Godot-scene editor.
@@ -402,7 +394,7 @@ func add_plugin_panel_editor(plugin_id: String, panel_name: String, panel_html: 
 		if tabs == null:
 			return null
 	var title := tab_title if not tab_title.is_empty() else panel_name
-	var editor := _add_named_editor(Editor.Type.WEBVIEW, null, title, null, true, tabs)
+	var editor := add(Editor.Type.WEBVIEW, null, title, null, true, tabs)
 	if editor and editor.webview_editor:
 		var panel: CefWebViewEditor = editor.webview_editor
 		panel.configure_plugin_panel(plugin_id, panel_name, broker)
@@ -426,8 +418,11 @@ func add_plugin_manager_editor() -> Editor:
 	return add(Editor.Type.PLUGIN_MANAGER, null, "Plugin Manager", null, true)
 
 
-func get_open_editors(tab_container: TabContainer = null) -> Array[Editor]:
-	var tabs := tab_container if tab_container != null else Tabs
+func get_open_editors() -> Array[Editor]:
+	return editors_in_tab_container(Tabs)
+
+
+static func editors_in_tab_container(tabs: TabContainer) -> Array[Editor]:
 	var editors: Array[Editor] = []
 	for child in tabs.get_children():
 		if not child is Editor: continue
@@ -442,7 +437,7 @@ func focus_editor(editor: Editor) -> bool:
 	if editor == null:
 		return false
 	var tabs := editor.get_parent() as TabContainer
-	if tabs == null or not is_ancestor_of(tabs):
+	if tabs == null:
 		return false
 	var idx := tabs.get_tab_idx_from_control(editor)
 	if idx < 0:
@@ -629,7 +624,7 @@ func _on_editor_content_changed(editor: Editor):
 			icon = _activity_icon
 
 	var tabs := editor.get_parent() as TabContainer
-	if tabs == null or not is_ancestor_of(tabs):
+	if tabs == null:
 		return
 	var tab_idx := tabs.get_tab_idx_from_control(editor)
 	if tab_idx >= 0 and tab_idx < tabs.get_tab_count():
