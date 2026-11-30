@@ -32,14 +32,13 @@ static func open_file(pane: EditorPane, documents: DocumentRegistry, def: Plugin
 static func bind_file_source(source: Editor, buffer: DocumentBuffer) -> String:
 	if source.get_document_buffer() == buffer:
 		return ""
-	var current_text: String = source.code_edit.text
-	if buffer.dirty and buffer.text != current_text:
-		return "The restored tab and the open document have different unsaved text for %s." % buffer.file_path
+	if source.code_edit.text != buffer.text:
+		return ("The tab's text differs from the current document for %s. " +
+			"Save the tab under another name or close and reopen the file, then preview.") % buffer.file_path
 	source.unbind_document_buffer()
 	source.bind_to_buffer_path(buffer.file_path)
 	if source.get_document_buffer() != buffer:
 		return "Could not bind the source text tab for %s." % buffer.file_path
-	buffer.apply_edit(current_text)
 	return ""
 
 
