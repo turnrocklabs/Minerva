@@ -983,7 +983,9 @@ func _register_plugin_editor_items(id: String) -> void:
 			continue
 		seen_item_ids[item_id] = true
 		var panel := PluginEditorRegistry.editor_item_panel(def.ui_panels, panel_name)
-		var document_item := panel.get("kind") == "godot_scene" or panel.get("render_mode") == "paired_dsl"
+		var panel_kind: String = panel.get("kind", "html")
+		var render_mode: String = panel.get("render_mode", "single")
+		var document_item := panel_kind == "godot_scene" or render_mode == "paired_dsl"
 		var claim := plugin_editor_registry.resolve_editor_kind(item_id)
 		if document_item and claim.get("plugin_id") != id:
 			# The registry owns the collision notice; do not repeat it here.
