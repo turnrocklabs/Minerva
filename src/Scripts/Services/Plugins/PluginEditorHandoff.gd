@@ -6,6 +6,7 @@ var pane: EditorPane
 var manager: PluginManager
 var registry: PluginEditorRegistry
 var scene_broker: PluginScenePanelBroker
+var webview_broker: PluginWebviewBroker
 var documents: Callable
 var open_paired: Callable
 var type_name: Callable
@@ -13,11 +14,12 @@ var type_name: Callable
 
 func _init(editor_pane: EditorPane, plugin_manager: PluginManager, editor_registry: PluginEditorRegistry,
 		broker: PluginScenePanelBroker, document_registry: Callable,
-		paired_open: Callable, editor_type_name: Callable) -> void:
+		paired_open: Callable, editor_type_name: Callable, web_broker: PluginWebviewBroker = null) -> void:
 	pane = editor_pane
 	manager = plugin_manager
 	registry = editor_registry
 	scene_broker = broker
+	webview_broker = web_broker
 	documents = document_registry
 	open_paired = paired_open
 	type_name = editor_type_name
@@ -72,6 +74,10 @@ func open_file_at_path(path: String, action: String = "open") -> Dictionary:
 			return _failure("provider_not_ready: " + owner + ". " + str(manager.get_plugin_status(owner).get("notice", "")))
 		if action not in panel_info.get("file_actions", ["open", "create"]):
 			return _failure("Plugin '%s' does not support '%s' for '%s'" % [owner, action, ext])
+		if panel_info.get("panel_kind") == "html":
+			var document_registry: DocumentRegistry = documents.call()
+			return preload("res://Scripts/Services/Plugins/PairedWebPanelHandoff.gd").open_file(
+				pane, document_registry, manager.get_db().get_by_id(owner), webview_broker, panel_info, abs_path)
 	elif action == "import":
 		return _failure("no_import_handler_for_extension: " + ext)
 

@@ -99,7 +99,7 @@ var _plugin_kinds: Dictionary = {}
 # Public API
 # ---------------------------------------------------------------------------
 
-## Register all godot_scene panel extensions and editor_items from a PluginDefinition.
+## Register scene and paired HTML file extensions, plus scene editor_items.
 ## `def` must have .id, .ui_panels (Array[Dictionary]), and .editor_items (Array[Dictionary]).
 ##
 ## Returns an Array[String] of warning messages (empty means clean registration).
@@ -121,13 +121,13 @@ func register_plugin(def) -> Array[String]:
 	var staged_extensions: Dictionary = {}
 	var staged_kinds: Dictionary = {}
 
-	# --- 1. File extensions from godot_scene panels ---
+	# --- 1. File extensions from scene and paired HTML panels ---
 	var ui_panels: Array = def.ui_panels if "ui_panels" in def else []
 	for panel_dict in ui_panels:
 		if not panel_dict is Dictionary:
 			continue
 		var kind: String = panel_dict.get("kind", "html")
-		if kind != "godot_scene":
+		if kind != "godot_scene" and (kind != "html" or panel_dict.get("render_mode") != "paired_dsl"):
 			continue
 		var panel_name: String = panel_dict.get("name", "")
 		if panel_name.is_empty():
@@ -165,6 +165,7 @@ func register_plugin(def) -> Array[String]:
 			staged_extensions[ext] = {
 				"plugin_id":   plugin_id,
 				"panel_name":  panel_name,
+				"panel_kind":  kind,
 				"render_mode": panel_dict.get("render_mode", "single"),
 				"layout_hint": panel_dict.get("layout_hint", "tabs"),
 				"file_actions": panel_dict.get("file_actions", ["open", "create"]),

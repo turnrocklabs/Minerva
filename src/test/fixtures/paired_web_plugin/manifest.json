@@ -1,0 +1,17 @@
+{
+  "id": "paired_web_fixture",
+  "name": "Paired Web Fixture",
+  "version": "1.0.0",
+  "host_api_version": "2",
+  "backend": {"transport": "stdio", "entrypoint": "python3"},
+  "ui": {
+    "panels": [{
+      "name": "Fixture Panel",
+      "kind": "html",
+      "entry": "panel.html",
+      "render_mode": "paired_dsl",
+      "file_extensions": [".webpairtest"],
+      "file_actions": ["open"]
+    }]
+  }
+}

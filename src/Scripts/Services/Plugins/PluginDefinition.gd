@@ -1264,6 +1264,15 @@ static func _parse_panel_entry(panel: Dictionary, ipc_allowlist: Array[String]) 
 			}
 		result["render_mode"] = render_mode
 
+	if kind == "html" and result["render_mode"] == "paired_dsl":
+		var html_actions: Variant = panel.get("file_actions", ["open"])
+		if not html_actions is Array or html_actions != ["open"]:
+			return {
+				"error": "panel_file_actions_invalid",
+				"detail": {"name": panel_name, "allowed": ["open"]},
+			}
+		result["file_actions"] = html_actions
+
 	# --- layout_hint (optional, default "tabs") — DCR 019dfa66 §T5 ---
 	# Suggests how the host should arrange the paired editor + render panel.
 	# "tabs":         existing tabbed layout (default; host may ignore for paired_dsl).

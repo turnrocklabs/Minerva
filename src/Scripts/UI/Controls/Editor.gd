@@ -1128,7 +1128,20 @@ func bind_to_buffer_path(path: String) -> void:
 ## or null if none. Lets MCPDocTools route writes through the buffer for
 ## anonymous (no editor.file) editors that were bind_to_buffer_path()'d.
 func get_document_buffer() -> DocumentBuffer:
+	var panel := webview_editor as CefWebViewEditor
+	if panel != null and panel.is_paired_document():
+		return panel.paired_buffer()
 	return _document_buffer
+
+
+func is_paired_web_view() -> bool:
+	var panel := webview_editor as CefWebViewEditor
+	return panel != null and panel.is_paired_document()
+
+
+func paired_web_source() -> Editor:
+	var panel := webview_editor as CefWebViewEditor
+	return panel.paired_source() as Editor if panel != null else null
 
 
 # ---------------------------------------------------------------------------
@@ -1554,6 +1567,11 @@ func _finish_save_prompt(saved: bool) -> bool:
 ## Calls the save implementation that could be altered by [method override_save],[br]
 ## and then updates the unsaved changes icon.
 func save():
+	if is_paired_web_view():
+		var source := paired_web_source()
+		if source != null:
+			await source.save()
+		return
 	if associated_object is Note and associated_object.file:
 		save_file_to_disc(associated_object.file)
 	elif SingletonObject.last_saved_path:
@@ -1628,7 +1646,7 @@ func get_saved_state() -> int:
 			state |= FILE_SAVED | ASSOCIATED_OBJECT_SAVED
 
 		Type.WEBVIEW:
-			if webview_editor and not webview_editor.is_saved():
+			if not is_paired_web_view() and webview_editor and not webview_editor.is_saved():
 				pass  # state stays 0 — unsaved
 			else:
 				state |= FILE_SAVED | ASSOCIATED_OBJECT_SAVED
@@ -1844,6 +1862,11 @@ func _on_save_button_pressed():
 
 
 func _on_create_note_button_pressed() -> void:
+	if is_paired_web_view():
+		var source := paired_web_source()
+		if source != null:
+			await source._on_create_note_button_pressed()
+		return
 	
 	if is_instance_valid(associated_object) and associated_object is Note:
 		# The refresh can yield (an off-screen preview capture), and the tab
@@ -2182,11 +2205,12 @@ func add_new_line() -> void:
 	code_edit.grab_focus()
 
 
-func undo_action():
+func undo_action(restore_focus: bool = true) -> void:
 	match type:
 		Type.TEXT:
 			code_edit.undo()
-			code_edit.grab_focus()
+			if restore_focus:
+				code_edit.grab_focus()
 			text_is_smaller.visible = false
 			text_is_incoplete.visible = false
 			text_is_smaller_and_incoplete.visible = false
@@ -2198,16 +2222,21 @@ func undo_action():
 			if PluginScenePanelHost.invoke_undo(plugin_scene_root):
 				_plugin_scene_modified = true
 		Type.WEBVIEW:
-			var panel: CefWebViewEditor = webview_editor
-			if panel != null:
+			var panel := webview_editor as CefWebViewEditor
+			if is_paired_web_view():
+				var source := paired_web_source()
+				if source != null:
+					source.undo_action(false)
+			elif panel != null:
 				panel.request_history(false)
 
 
-func redo_action():
+func redo_action(restore_focus: bool = true) -> void:
 	match type:
 		Type.TEXT:
 			code_edit.redo()
-			code_edit.grab_focus()
+			if restore_focus:
+				code_edit.grab_focus()
 		Type.GRAPHICS:
 			if graphics_editor:
 				graphics_editor.redo_command()
@@ -2215,8 +2244,12 @@ func redo_action():
 			if PluginScenePanelHost.invoke_redo(plugin_scene_root):
 				_plugin_scene_modified = true
 		Type.WEBVIEW:
-			var panel: CefWebViewEditor = webview_editor
-			if panel != null:
+			var panel := webview_editor as CefWebViewEditor
+			if is_paired_web_view():
+				var source := paired_web_source()
+				if source != null:
+					source.redo_action(false)
+			elif panel != null:
 				panel.request_history(true)
 
 
@@ -2226,6 +2259,8 @@ func supports_undo() -> bool:
 	if type == Type.PLUGIN_SCENE:
 		return PluginScenePanelHost.supports_undo(plugin_scene_root)
 	if type == Type.WEBVIEW:
+		if is_paired_web_view():
+			return paired_web_source() != null
 		var panel: CefWebViewEditor = webview_editor
 		return panel != null and panel.supports_undo()
 	return true

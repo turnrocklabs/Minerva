@@ -11,12 +11,13 @@ const BRIDGE_JS: String = """
 	const CAPABILITY = '__MINERVA_DOCUMENT_CAPABILITY__';
 	const sendNative = window.sendIpcMessage.bind(window);
 	const pending = new Map();
+	const documentListeners = new Set();
 	const MAX_PENDING = 128;
 	const TIMEOUT_MS = 15000;
-	function encodeBounded(value) {
+	function encodeBounded(value, tooLarge) {
 		const encoded = JSON.stringify(value);
 		if (new TextEncoder().encode(encoded).length > CONTROL_BYTES) {
-			throw new Error('payload_too_large: control messages are limited to 65536 UTF-8 bytes; use the scene bulk route for documents');
+			throw new Error(tooLarge || 'payload_too_large: control messages are limited to 65536 UTF-8 bytes; use the scene bulk route for documents');
 		}
 		return encoded;
 	}
@@ -25,7 +26,9 @@ const BRIDGE_JS: String = """
 		const id = crypto.randomUUID ? crypto.randomUUID() : '' + Date.now() + Math.random();
 		let encoded;
 		try {
-			encoded = encodeBounded({capability: CAPABILITY, id, type, payload: payload || {}});
+			const tooLarge = type === 'minerva.document.edit'
+				? 'This document is too large to edit from the page; edit it in the text tab.' : undefined;
+			encoded = encodeBounded({capability: CAPABILITY, id, type, payload: payload || {}}, tooLarge);
 		} catch (error) {
 			return Promise.reject(error);
 		}
@@ -41,6 +44,19 @@ const BRIDGE_JS: String = """
 	}
 	// Minerva Bridge -- allows webview panels to call MCP tools
 	window.minerva = {
+		document: {
+			snapshot: () => request('minerva.document.snapshot'),
+			replace: (text, version) => request('minerva.document.edit', {text, version}),
+			onChanged: function(callback) {
+				documentListeners.add(callback);
+				return () => documentListeners.delete(callback);
+			},
+		},
+		_dispatchDocumentChanged: function(snapshot) {
+			for (const callback of documentListeners) {
+				try { callback(snapshot); } catch (error) { console.error('Document change handler failed:', error); }
+			}
+		},
 		// Call any MCP tool: minerva.call('minerva_get_note', {note_id: 'note-id'})
 		call: function(toolName, args) {
 			return request('minerva.call', {tool: toolName, arguments: args || {}});
@@ -116,6 +132,17 @@ const BRIDGE_JS: String = """
 			}
 		}
 	};
+	window.addEventListener?.('keydown', function(event) {
+		if (!window.__MINERVA_PANEL?.paired_document || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+		const key = event.key.toLowerCase();
+		if (key !== 'z' && key !== 'y') return;
+		const target = event.composedPath()[0];
+		if (target?.isContentEditable || target?.matches?.('textarea, input:not([type=button]):not([type=checkbox]):not([type=radio])')) return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		if (!event.repeat) request('minerva.document.history', {redo: event.shiftKey || key === 'y'})
+			.catch(error => window.minerva._dispatchIPCError(error));
+	}, true);
 
 	console.log('[Minerva Bridge] Loaded -- window.minerva.call() / pluginIPC() available');
 })();

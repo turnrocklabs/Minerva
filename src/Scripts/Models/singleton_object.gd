@@ -1961,7 +1961,7 @@ func _editor_handoff() -> PluginEditorHandoff:
 	var manager: PluginManager = plugin_manager
 	var broker: PluginScenePanelBroker = plugin_scene_panel_broker
 	return PluginEditorHandoff.new(editor_pane, manager, plugin_editor_registry,
-		broker, DocumentRegistry.get_instance, _open_paired_dsl, _editor_type_to_string)
+		broker, DocumentRegistry.get_instance, _open_paired_dsl, _editor_type_to_string, plugin_webview_broker)
 
 
 ## Map Editor.Type enum to a human-readable string for open_file_at_path responses.

@@ -5,6 +5,11 @@ extends PanelContainer
 signal content_changed
 signal bridge_probe_completed(success: bool)
 
+const PairedDocument := preload("res://Scripts/UI/Controls/WebViewEditor/PairedWebDocument.gd")
+const DOCUMENT_SNAPSHOT := "minerva.document.snapshot"
+const DOCUMENT_EDIT := "minerva.document.edit"
+const DOCUMENT_HISTORY := "minerva.document.history"
+
 var html_source: String = ""
 var _last_saved_html: String = ""
 var editor_id: String = ""
@@ -23,6 +28,8 @@ var _document_panel_name := ""
 var _pending_ipc: Dictionary = {}
 static var _input_trace_sequence: int = 0
 var _panel_broker: PluginWebviewBroker = null
+var _paired_document: PairedDocument
+var _paired_delivery_generation := -1
 var _history_context: MCPExecutionContext = null
 var _history_requests: Array[bool] = []
 
@@ -31,6 +38,27 @@ func configure_plugin_panel(owner_plugin_id: String, panel_name: String, broker:
 	plugin_id = owner_plugin_id
 	plugin_panel_name = panel_name
 	_panel_broker = broker
+
+
+func bind_paired_source(source: Control, buffer: DocumentBuffer, history: Callable) -> void:
+	_paired_document = PairedDocument.new(source, buffer, history)
+	buffer.text_changed.connect(_on_paired_text_changed)
+
+
+func is_paired_document() -> bool:
+	return _paired_document != null
+
+
+func paired_source() -> Control:
+	return _paired_document.source() if _paired_document != null else null
+
+
+func paired_buffer() -> DocumentBuffer:
+	return _paired_document.buffer if _paired_document != null else null
+
+
+func has_loaded_document() -> bool:
+	return _document != null and is_instance_valid(_cef)
 
 
 func supports_undo() -> bool:
@@ -155,6 +183,9 @@ func _trace_key_route(event: InputEventKey) -> void:
 
 func _exit_tree() -> void:
 	_revoke_document()
+	if _paired_document != null:
+		_paired_document.buffer.text_changed.disconnect(_on_paired_text_changed)
+		_paired_document = null
 
 
 func _revoke_document() -> void:
@@ -448,6 +479,7 @@ func _panel_context_js() -> String:
 		"plugin_id": plugin_id,
 		"panel_name": plugin_panel_name,
 		"data_directory": data_dir,
+		"paired_document": is_paired_document(),
 	}
 	return "<script>window.__MINERVA_PANEL = %s;</script>" % _encode_json(ctx)
 
@@ -505,6 +537,9 @@ func _validate_and_dispatch_ipc(msg: String, generation: int) -> void:
 		_send_ipc_reply(ipc_id, route_error)
 		return
 
+	if message_type in [DOCUMENT_SNAPSHOT, DOCUMENT_EDIT, DOCUMENT_HISTORY]:
+		_handle_paired_document_ipc(ipc_id, message_type, payload, generation)
+		return
 
 	if message_type == "minerva.call" or message_type == PluginWebviewBroker.FOLDER_PICKER_MESSAGE \
 			or not _document_panel_name.is_empty():
@@ -587,7 +622,36 @@ func _handle_minerva_call(ipc_id: String, payload: Dictionary, generation: int, 
 		"error_code": result.get("error_code", "")}, generation)
 
 
-func _send_ipc_reply(ipc_id: String, result: Dictionary, generation: int = -1) -> void:
+func _handle_paired_document_ipc(ipc_id: String, message_type: String, payload: Dictionary,
+		generation: int) -> void:
+	if paired_source() == null:
+		_send_ipc_reply(ipc_id, PluginErrors.permission_denied(plugin_id,
+			"This view has no live paired document."), generation)
+		return
+	match message_type:
+		DOCUMENT_SNAPSHOT:
+			_paired_delivery_generation = generation
+			_send_ipc_reply(ipc_id, PluginErrors.success(_paired_document.snapshot()), generation,
+				PluginPayloadLimits.BULK_BYTES)
+		DOCUMENT_EDIT:
+			_send_ipc_reply(ipc_id, _paired_document.edit(payload, plugin_id), generation)
+		DOCUMENT_HISTORY:
+			_send_ipc_reply(ipc_id, _paired_document.history(payload, plugin_id), generation)
+
+
+func _on_paired_text_changed(_text: String, _version: int) -> void:
+	if _paired_delivery_generation != _document_generation or paired_source() == null:
+		return
+	var snapshot := _paired_document.snapshot()
+	var error := PluginPayloadLimits.check(snapshot, plugin_id, PluginPayloadLimits.BULK_BYTES)
+	if not error.is_empty():
+		_defer_eval("window.minerva._dispatchIPCError(%s)" % _encode_json(error))
+		return
+	_defer_eval("window.minerva._dispatchDocumentChanged(%s)" % _encode_json(snapshot))
+
+
+func _send_ipc_reply(ipc_id: String, result: Dictionary, generation: int = -1,
+		limit: int = PluginPayloadLimits.CONTROL_BYTES) -> void:
 	if generation < 0:
 		generation = _document_generation
 	var pending: Dictionary = _pending_ipc.get(ipc_id, {})
@@ -600,7 +664,7 @@ func _send_ipc_reply(ipc_id: String, result: Dictionary, generation: int = -1) -
 	if not adapted.get("ok", false):
 		adapted = {"ok": true, "value": {"success": false,
 			"error_message": adapted.get("error", "Bridge result is not JSON-safe")}}
-	var reply := PluginPayloadLimits.bound_reply(adapted.value, plugin_id).duplicate()
+	var reply := PluginPayloadLimits.bound_reply(adapted.value, plugin_id, limit).duplicate()
 	# Correlation/framing has its own small budget, outside the result dictionary.
 	var routing := {"id": ipc_id}
 	var route_error := PluginPayloadLimits.check(routing, "", PluginPayloadLimits.ROUTING_BYTES)
