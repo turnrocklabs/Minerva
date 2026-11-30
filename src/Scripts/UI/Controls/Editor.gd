@@ -645,8 +645,8 @@ func _ready():
 	if self.type == Type.TEXT:
 		mic_button.show()
 		autowrap_button.show()
-		%PreviewHTMLButton.show()
-		%PreviewHTMLButton.pressed.connect(_preview_text)
+		%PreviewButton.show()
+		%PreviewButton.pressed.connect(_preview_text)
 		export_area_button.hide()
 		toggle_autowrap()
 		_init_annotation_host()
