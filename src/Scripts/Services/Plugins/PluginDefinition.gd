@@ -1273,6 +1273,28 @@ static func _parse_panel_entry(panel: Dictionary, ipc_allowlist: Array[String]) 
 			}
 		result["file_actions"] = html_actions
 
+	# Only a paired HTML panel can request the document on named backend messages.
+	var document_messages_raw: Variant = panel.get("paired_document_messages", [])
+	if panel.has("paired_document_messages"):
+		if kind != "html" or result["render_mode"] != "paired_dsl":
+			return {"error": "panel_paired_document_messages_requires_paired_html",
+				"detail": {"name": panel_name}}
+		if not document_messages_raw is Array:
+			return {"error": "panel_paired_document_messages_not_array",
+				"detail": {"name": panel_name}}
+		var raw_messages: Array = document_messages_raw
+		var document_messages: Array[String] = []
+		for value: Variant in raw_messages:
+			if not value is String:
+				return {"error": "panel_paired_document_message_not_string",
+					"detail": {"name": panel_name}}
+			var message: String = value
+			if message not in ipc_allowlist:
+				return {"error": "panel_paired_document_message_not_in_allowlist",
+					"detail": {"name": panel_name, "message": message}}
+			document_messages.append(message)
+		result["paired_document_messages"] = document_messages
+
 	# --- layout_hint (optional, default "tabs") — DCR 019dfa66 §T5 ---
 	# Suggests how the host should arrange the paired editor + render panel.
 	# "tabs":         existing tabbed layout (default; host may ignore for paired_dsl).

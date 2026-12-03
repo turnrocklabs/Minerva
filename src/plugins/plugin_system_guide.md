@@ -745,6 +745,7 @@ entries, and `PluginDependencyContract.parse`; it excludes nested `settings[]`,
 | `ui.panels[].file_dialogs` | manifest_field | HTML-only native folder picker opt-in; [host contract](../../Docs/design/Plugin-platform-design.md#html-native-folder-picker). |
 | `ui.panels[].name` | manifest_field | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#32-field-reference) |
 | `ui.panels[].native_save_extensions` | manifest_field | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#32-field-reference) |
+| `ui.panels[].paired_document_messages` | manifest_field | On paired HTML panels, a string array drawn from `ui.ipc_messages`. For these direct backend calls the host attaches the live `document` snapshot. The backend can return `document_edit` with `text` and `base_version`. The page receives `result.document_edit` with `applied` and either the new `version` or the error fields. |
 | `ui.panels[].render_mode` | manifest_field | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#32-field-reference) |
 | `ui.panels[].save_mode` | manifest_field | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#32-field-reference) |
 | `ui.panels[].scripts` | manifest_field | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#32-field-reference) |

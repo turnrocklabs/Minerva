@@ -1,0 +1,24 @@
+{
+  "id": "paired_document_roundtrip",
+  "name": "Paired Document Roundtrip",
+  "version": "1.0.0",
+  "host_api_version": "2",
+  "backend": {
+    "transport": "stdio",
+    "entrypoint": "python3",
+    "args": ["backend.py"]
+  },
+  "ui": {
+    "ipc_messages": ["paired_document.rewrite"],
+    "panels": [
+      {
+        "name": "Paired Document",
+        "kind": "html",
+        "entry": "panel.html",
+        "render_mode": "paired_dsl",
+        "file_extensions": [".webpairtest"],
+        "paired_document_messages": ["paired_document.rewrite"]
+      }
+    ]
+  }
+}

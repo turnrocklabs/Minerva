@@ -34,6 +34,8 @@ const EVENT_IPC_DENIED    := "ipc_denied"
 const EVENT_IPC_DISPATCHED := "ipc_dispatched"
 const FOLDER_PICKER_MESSAGE := "minerva.pickFolder"
 
+const PairedDocument := preload("res://Scripts/UI/Controls/WebViewEditor/PairedWebDocument.gd")
+
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -169,16 +171,20 @@ func supports_panel_undo(plugin_id: String, panel_name: String) -> bool:
 
 
 func _html_panel_enabled(plugin_id: String, panel_name: String, option: String) -> bool:
+	return _html_panel(plugin_id, panel_name).get(option, false) == true
+
+
+func _html_panel(plugin_id: String, panel_name: String) -> Dictionary:
 	if plugin_manager == null or plugin_id.is_empty() or panel_name.is_empty():
-		return false
+		return {}
 	var db: PluginDB = plugin_manager.get_db()
 	var definition: PluginDefinition = db.get_by_id(plugin_id) if db != null else null
 	if definition == null:
-		return false
+		return {}
 	for panel: Dictionary in definition.ui_panels:
-		if panel.get("name", "") == panel_name:
-			return panel.get("kind", "html") == "html" and panel.get(option, false) == true
-	return false
+		if panel.get("name", "") == panel_name and panel.get("kind", "html") == "html":
+			return panel
+	return {}
 
 
 ## Panel-only native dialog route. Returning a path never changes file grants.
@@ -364,10 +370,10 @@ func handle_ipc_message(
 
 ## Only the host view can grant the bulk budget for a live paired source.
 func handle_page_ipc_message(panel_name: String, message_type: String, payload: Dictionary,
-		context: MCPExecutionContext, expected_plugin_id: String, has_paired_source: bool = false) -> PageReply:
+		context: MCPExecutionContext, expected_plugin_id: String, document: PairedDocument = null) -> PageReply:
 	var reply := PageReply.new()
 	reply.payload = await _handle_ipc_message(panel_name, message_type, payload, context,
-		expected_plugin_id, reply if has_paired_source else null)
+		expected_plugin_id, reply, document)
 	return reply
 
 
@@ -377,7 +383,8 @@ func _handle_ipc_message(
 		payload: Dictionary,
 		context: MCPExecutionContext,
 		expected_plugin_id: String,
-		paired_reply: PageReply = null
+		page_reply: PageReply = null,
+		document: PairedDocument = null
 ) -> Dictionary:
 
 	# --- 1. Basic input validation -------------------------------------------
@@ -449,6 +456,7 @@ func _handle_ipc_message(
 
 	var result: Dictionary
 	var backend_reply := true
+	var attach_document := false
 	var is_proxy := message_type.begins_with("mcp.proxy:")
 	var tool_name := message_type.trim_prefix("mcp.proxy:")
 	var executor := _exact_owned_tool_executor(plugin_id, tool_name) if is_proxy else ""
@@ -459,17 +467,30 @@ func _handle_ipc_message(
 		backend_reply = false
 		result = await _dispatch_to_capability_broker(plugin_id, message_type, payload, context)
 	else:
-		result = await _dispatch_to_plugin_backend(plugin_id, message_type, payload, context)
+		attach_document = page_reply != null and message_type in _html_panel(plugin_id, panel_name).get(
+			"paired_document_messages", [])
+		var arguments := payload
+		if attach_document:
+			if document == null or document.source() == null:
+				return PluginErrors.permission_denied(plugin_id, "This view has no live paired document.")
+			if payload.has("document"):
+				return PluginErrors.schema_validation_failed(plugin_id,
+					"The host supplies document for this paired page message.")
+			arguments = payload.duplicate()
+			arguments["document"] = document.snapshot()
+		result = await _dispatch_to_plugin_backend(plugin_id, message_type, arguments, context)
 	if get_panel_owner(panel_name) != plugin_id:
 		return PluginErrors.permission_denied(plugin_id,
 			"Panel ownership changed during IPC dispatch")
 	if context != null and context.is_stopped():
 		return context.stopped_result()
 
+	if attach_document:
+		_apply_document_edit(result, document, plugin_id)
 	var reply_limit := PluginPayloadLimits.CONTROL_BYTES
-	if backend_reply and paired_reply != null:
+	if backend_reply and page_reply != null and document != null:
 		reply_limit = PluginPayloadLimits.BULK_BYTES
-		paired_reply.limit = reply_limit
+		page_reply.limit = reply_limit
 	result = PluginPayloadLimits.bound_reply(result, plugin_id, reply_limit)
 	_audit(plugin_id, EVENT_IPC_DISPATCHED, {
 		"panel_name": panel_name,
@@ -478,6 +499,36 @@ func _handle_ipc_message(
 	})
 
 	return result
+
+
+func _apply_document_edit(reply: Dictionary, document: PairedDocument, plugin_id: String) -> void:
+	var result_value: Variant = reply.get("result")
+	var application: Dictionary = result_value if result_value is Dictionary else {}
+	if reply.get("success") != true:
+		reply.erase("document_edit")
+		application.erase("document_edit")
+		return
+	if not application.has("document_edit"):
+		return
+
+	var edit: Variant = application["document_edit"]
+	var outcome: Dictionary
+	if document.source() == null:
+		outcome = PluginErrors.permission_denied(plugin_id, "This view has no live paired document.")
+	elif not edit is Dictionary:
+		outcome = PluginErrors.schema_validation_failed(plugin_id, "A document edit needs text and base_version.")
+	else:
+		var replacement: Dictionary = edit
+		outcome = document.edit({"text": replacement.get("text"),
+			"version": replacement.get("base_version")}, plugin_id)
+
+	if outcome.get("success") == true:
+		var applied: Dictionary = outcome["result"]
+		application["document_edit"] = {"applied": true, "version": applied["version"]}
+	else:
+		outcome.erase("success")
+		outcome["applied"] = false
+		application["document_edit"] = outcome
 
 
 # ---------------------------------------------------------------------------
