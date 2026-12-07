@@ -5,10 +5,12 @@ const PROVIDER := """
 extends "res://Scripts/Services/Providers/PluginProvider.gd"
 
 var schemas: Array[String] = []
+var tools_enabled := false
 var requests: Array[Array] = []
 
 func set_tools(tools: Array[Dictionary]) -> void:
 	schemas.assign(tools.map(func(tool: Dictionary) -> String: return str(tool.get("name", ""))))
+	tools_enabled = not schemas.is_empty()
 
 func generate_content(_prompt: Array[Variant], _params: Dictionary = {}) -> BotResponse:
 	requests.append(schemas.duplicate())

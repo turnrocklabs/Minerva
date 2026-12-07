@@ -71,6 +71,7 @@ static func build_install_record(plugin_id: String, skill_entry: Dictionary, uns
 		# Content fields.
 		"title": str(skill_entry.get("title", "")),
 		"summary": str(skill_entry.get("summary", "")),
+		"description": str(skill_entry.get("summary", "")),
 		# Manifest uses `system_prompt`; docket's column is `prompt_text` (shared
 		# with the prompt knowledge type).  Map at this boundary; the manifest's
 		# verbatim copy still lives in pristine_content below.
@@ -420,7 +421,7 @@ static func _apply_overwrite(action_entry: Dictionary, docket_caller) -> bool:
 	var optimization_copy: Dictionary = {}
 	if skill.get("optimization", {}) is Dictionary:
 		optimization_copy = (skill.get("optimization", {}) as Dictionary).duplicate(true)
-	var update_result = await docket_caller.call_tool("docket_update", {
+	var fields: Dictionary = {
 		"id": record_id,
 		"title": str(skill.get("title", "")),
 		"summary": str(skill.get("summary", "")),
@@ -438,8 +439,46 @@ static func _apply_overwrite(action_entry: Dictionary, docket_caller) -> bool:
 		"deprecated": false,
 		# Caller passes customised=true unchanged in the prompted-accept case;
 		# reconciler doesn't touch the customised flag here.
-	})
+	}
+	var existing = await docket_caller.call_tool("docket_get", {"id": record_id, "include": []})
+	if not _ok(existing):
+		return false
+	var description := str(existing.get("description", ""))
+	var previously_seeded: Dictionary = existing.get("pristine_content", {})
+	if description.strip_edges().is_empty() or (not existing.get("customised", false)
+			and description == str(previously_seeded.get("summary", ""))):
+		fields["description"] = str(skill.get("summary", ""))
+	if existing.has("revision"):
+		fields["if_revision"] = existing.revision
+	var update_result = await docket_caller.call_tool("docket_update", fields)
 	return update_result is Dictionary and not update_result.has("error")
+
+
+## Upgrade existing skill records in the same master project as seed/install.
+## A fresh read and revision guard protect edits made while the host starts.
+static func backfill_descriptions(docket_caller) -> void:
+	var listing = await docket_caller.call_tool("docket_query", {
+		"filter": {"type": "skill"}, "detail": "full",
+	})
+	if not _ok(listing):
+		push_warning("[PluginSkillSeeder] Unable to list skills for description backfill")
+		return
+	for item: Dictionary in listing.get("items", []):
+		if not str(item.get("source", "")).begins_with(PluginSkillRecordScript.SOURCE_PLUGIN_PREFIX):
+			continue
+		if not str(item.get("description", "")).strip_edges().is_empty() or str(item.get("summary", "")).strip_edges().is_empty():
+			continue
+		var record = await docket_caller.call_tool("docket_get", {"id": item.id, "include": []})
+		if not _ok(record) or not str(record.get("description", "")).strip_edges().is_empty():
+			continue
+		var summary := str(record.get("summary", ""))
+		if not str(record.get("source", "")).begins_with(PluginSkillRecordScript.SOURCE_PLUGIN_PREFIX) or summary.strip_edges().is_empty():
+			continue
+		var written = await docket_caller.call_tool("docket_update", {
+			"id": record.id, "description": summary, "if_revision": record.revision,
+		})
+		if not _ok(written):
+			push_warning("[PluginSkillSeeder] Could not backfill description for skill %s" % str(record.id))
 
 
 static func _ok(result) -> bool:

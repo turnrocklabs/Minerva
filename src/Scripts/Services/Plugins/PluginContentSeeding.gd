@@ -478,6 +478,12 @@ static func recompute_reactivity(manager, operation: SeedingDocket = null, remov
 	}
 
 
+static func backfill_skill_descriptions() -> void:
+	var docket_caller := docket()
+	if docket_caller.unavailable().is_empty():
+		await SkillSeeder.backfill_descriptions(docket_caller)
+
+
 ## The union of (1) MCP-registered tools and (2) all installed plugins'
 ## declared tools: the "available_tools" set skill-deps resolution uses. A
 ## tool counts as available if it is in the MCP registry OR declared by an

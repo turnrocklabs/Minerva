@@ -509,6 +509,7 @@ func reconcile_recovered() -> void:
 		await content_drained
 		return
 	_draining = true
+	await Seeding.backfill_skill_descriptions()
 	var Txn = load("res://Scripts/Services/Plugins/PluginInstallTransaction.gd")
 	_drain_again = true
 	while _drain_again:
