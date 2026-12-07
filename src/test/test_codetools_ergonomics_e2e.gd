@@ -124,6 +124,10 @@ func _e2e_7(work: String, chat_a: String, chat_b: String, blank: String) -> void
 	var a_pwd := _artifact(await _call("bash", {"command": "pwd"}, chat_a))
 	_check("#7 each real subprocess gets its own explicit cwd", str(b_pwd.get("stdout", "")).strip_edges() == b
 		and str(a_pwd.get("stdout", "")).strip_edges() == a.path_join("00-sub"), {"a": a_pwd, "b": b_pwd})
+	var a_store := _artifact(await _call("inspect", {"op": "list"}, chat_a))
+	var b_store := _artifact(await _call("inspect", {"op": "list"}, chat_b))
+	_check("#7 inspection stores use their own effective directory", b_store.get("root") == b
+		and a_store.get("root") == a.path_join("00-sub"), {"a": a_store, "b": b_store})
 	var fallback := _artifact(await _call("cwd", {}, blank))
 	_check("#7 unconfigured chat reports its home fallback", fallback.get("source") == "home"
 		and fallback.get("directory") == OS.get_environment("HOME"), fallback)
