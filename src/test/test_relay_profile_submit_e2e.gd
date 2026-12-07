@@ -126,7 +126,7 @@ func _launch(label: String, command: String, prompt: String) -> String:
 		screen = await _screen(id)
 		if screen.contains("Use existing model"):
 			await _mcp.execute_tool("minerva_terminal_write", {"terminal_id": id, "text": "\u001b", "raw": true})
-		elif screen.split("\n").any(func(line: String) -> bool: return line.begins_with(prompt)):
+		elif Array(screen.split("\n")).any(func(line: String) -> bool: return line.begins_with(prompt)):
 			return id
 		await create_timer(0.1).timeout
 	_check(label + " reached the composer", false, screen.right(500))
