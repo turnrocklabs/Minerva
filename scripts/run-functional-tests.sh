@@ -144,7 +144,7 @@ HERMETIC_TESTS=(
 	test/test_chat_groups_integration.gd
 	test/test_tool_result_reader_e2e.gd
 	test/test_tool_memory_batch_e2e.gd
-	test/test_tool_memory_manager.gd
+	test/test_tool_search_e2e.gd
 	test/test_required_plugins.gd
 	test/test_plugin_manager_hot_reload.gd
 	test/test_plugin_live_swap_store.gd
@@ -165,6 +165,8 @@ QUARANTINED_TESTS=(
 	test/test_host_capability_terminal_io.gd
 )
 REQUIRED_DOCKET_TESTS=(test/test_required_docket.gd)
+# These plan E2Es require explicit local fixture executables.
+ERGONOMICS_LIVE_TESTS=(test/test_skill_and_buffered_ranges_e2e.gd)
 PLUGIN_TESTS=(
 	test/test_cad_evaluate_render.gd
 	test/test_presentation_deck_render.gd
@@ -227,7 +229,7 @@ elif [[ "${1:-}" == "--test" ]]; then
 	fi
 	registered=false
 	for registered_test in "${HERMETIC_TESTS[@]}" "${QUARANTINED_TESTS[@]}" \
-			"${PLUGIN_TESTS[@]}" "${PCB_GUARD_TESTS[@]}" "${PLATFORM_GATE_TESTS[@]}" "${REQUIRED_DOCKET_TESTS[@]}"; do
+			"${PLUGIN_TESTS[@]}" "${PCB_GUARD_TESTS[@]}" "${PLATFORM_GATE_TESTS[@]}" "${REQUIRED_DOCKET_TESTS[@]}" "${ERGONOMICS_LIVE_TESTS[@]}"; do
 		if [[ "$requested_test" == "$registered_test" ]]; then
 			registered=true
 			break

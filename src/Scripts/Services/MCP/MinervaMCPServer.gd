@@ -756,9 +756,11 @@ func _check_duplicate_call(tool_name: String, arguments: Dictionary, result: Dic
 
 func _register_tool_search() -> void:
 	_register_tool("minerva_tool_search",
-		"Discover tools by keyword, exact name, functional category, or installed plugin id/display name. Empty query or '*' browses without activation; activate=false also browses any query. HTTP/external callers get listings only, without activation. Result descriptions are first sentences capped at 240 characters; full schemas arrive on activation. Results include categories and plugin_id. Unknown categories return the real vocabulary and counts. Stopped plugins expose their manifest tools with a start hint; start the plugin to use them. Keyword results activate up to limit tools unless browsing.",
+		"Discover tools by keyword, category, or installed plugin. Pass names to look up or activate exact tools together. Empty query or '*' browses without activation; activate=false also browses any query. HTTP/external callers get listings only, without activation. Result descriptions are first sentences capped at 240 characters; full schemas arrive on activation. Invalid categories and unfiltered browse-all return category counts. Use include_categories to request counts explicitly. Stopped plugins expose their manifest tools with a start hint; start the plugin to use them. Keyword results activate up to limit tools unless browsing.",
 		{"type": "object", "properties": {
 			"query": {"type": "string", "description": "Optional keyword filter or exact tool name; empty or '*' lists tools."},
+			"names": {"type": "array", "maxItems": 500, "items": {"type": "string"}, "description": "Exact tool names in request order. Use instead of query. Category and plugin filters still apply; limit bounds admission."},
+			"include_categories": {"type": "boolean", "description": "Include the global category counts in this result."},
 			"category": {"type": "string", "description": "Exact functional category. An unknown value returns the available categories."},
 			"plugin": {"type": "string", "description": "Installed plugin id or display name, e.g. 'codetools' or 'Code Tools'."},
 			"activate": {"type": "boolean", "description": "False surveys tools without changing the active budget (default true for keyword queries)."},
@@ -824,6 +826,17 @@ func _tool_search(arguments: Dictionary, context: ExecutionContext = null) -> Di
 		if matches.size() != 1:
 			return {"success": false, "error": "Plugin must match one installed id or display name", "plugins": plugins}
 		plugin_id = str(matches[0].id)
+	var named: bool = arguments.has("names")
+	var include_categories: bool = arguments.get("include_categories", false) or (
+		not named and (query.is_empty() or query == "*") and category.is_empty() and plugin_query.is_empty())
+	if named:
+		if not query.is_empty():
+			return {"success": false, "error": "Use names or query, not both"}
+		var exact_result := _search_exact_names(arguments, context, history, effective_sets,
+			stopped_index, category, plugin_id, requested_activation)
+		if include_categories:
+			exact_result["categories"] = categories
+		return exact_result
 	var raw_results: Array[Dictionary] = tool_search_index.search(query, category, 500, plugin_id)
 	var filtered: Array[Dictionary] = []
 	for result: Dictionary in raw_results:
@@ -861,8 +874,11 @@ func _tool_search(arguments: Dictionary, context: ExecutionContext = null) -> Di
 		summaries.append({"name": result.name, "description": _tool_description_summary(str(result.description)),
 			"category": result.category, "plugin_id": result.plugin_id, "running": result.running})
 	if not activate or filtered.is_empty():
-		return {"success": true, "tools": summaries, "count": summaries.size(), "total_matches": filtered.size(),
-			"activated": [], "hints": hints, "categories": categories}
+		var browse := {"success": true, "tools": summaries, "count": summaries.size(),
+			"total_matches": filtered.size(), "activated": [], "hints": hints}
+		if include_categories:
+			browse["categories"] = categories
+		return browse
 
 	# Top N are activated (full schema sent to API tools array).
 	# Chat result is minimal — schemas are already in the tools array where models read them.
@@ -903,6 +919,8 @@ func _tool_search(arguments: Dictionary, context: ExecutionContext = null) -> Di
 		"total_matches": filtered.size(),
 		"message": message,
 	}
+	if include_categories:
+		result_dict["categories"] = categories
 	if not unavailable.is_empty():
 		result_dict["unavailable"] = unavailable
 		result_dict["activation_failures"] = admission.get("rejected", [])
@@ -914,6 +932,60 @@ func _tool_search(arguments: Dictionary, context: ExecutionContext = null) -> Di
 	elif not also_available.is_empty():
 		result_dict["remaining_count"] = also_available.size()
 	return result_dict
+
+
+func _search_exact_names(arguments: Dictionary, context: ExecutionContext, history: ServiceHistory,
+		effective_sets: Array[String], stopped_index: ToolSearchIndex, category: String,
+		plugin_id: String, requested_activation: bool) -> Dictionary:
+	var names: Array = arguments.get("names", [])
+	var results: Dictionary[String, Dictionary] = {}
+	var schemas: Array[Dictionary] = []
+	var budget: ToolBudgetManager = get_context_tool_budget(context) if requested_activation and history != null else null
+	var limit := clampi(int(arguments.get("limit", 500)), 1, 500)
+	for raw_name: Variant in names:
+		var name := str(raw_name)
+		if results.has(name):
+			continue
+		var entry: Dictionary = tool_search_index.exact(name)
+		var running := not entry.is_empty()
+		if not running:
+			entry = stopped_index.exact(name)
+		var result: Dictionary = {"name": name}
+		results[name] = result
+		if entry.is_empty():
+			result["status"] = "not_found"
+			continue
+		var reason := ""
+		var tool: MCPToolDefinition = mcp_manager.tool_registry.get(name) if mcp_manager != null else null
+		if (not category.is_empty() and entry.category != category) or (not plugin_id.is_empty() and entry.plugin_id != plugin_id):
+			reason = "Does not match the category or plugin filter."
+		elif not running or tool == null or (tool.server_name != "minerva" and not mcp_manager.is_server_connected(tool.server_name)):
+			reason = "Tool server is stopped or disconnected."
+		elif not mcp_manager._passes_tool_set_filter(tool, effective_sets) or (history != null and name in history.DisabledTools):
+			reason = "Tool is disabled by this chat's tool settings."
+		elif not _tool_memory_optimization_enabled() and TOOL_MEMORY_HYDRATION_TOOLS.has(name):
+			reason = "Tool memory is disabled."
+		elif requested_activation and budget == null:
+			reason = "Activation requires a live Minerva chat."
+		elif requested_activation and schemas.size() >= limit:
+			reason = "Batch activation limit reached."
+		if not reason.is_empty():
+			result.merge({"status": "unavailable", "reason": reason})
+		elif not requested_activation:
+			result.merge({"status": "available", "description": _tool_description_summary(entry.description)})
+		else:
+			result["status"] = "already_active" if budget.is_active(name) else "activated"
+			schemas.append(entry.schema)
+	var activated: Array = []
+	var evicted: Array = []
+	if not schemas.is_empty():
+		var admission: Dictionary = budget.activate_group(schemas)
+		activated = admission.get("activated", [])
+		evicted = admission.get("evicted", [])
+		for rejected: Dictionary in admission.get("rejected", []):
+			var result: Dictionary = results[rejected.name]
+			result.merge({"status": "unavailable", "reason": rejected.reason}, true)
+	return {"success": true, "results": results.values(), "activated": activated, "evicted": evicted}
 
 
 func _tool_memory_optimization_enabled() -> bool:

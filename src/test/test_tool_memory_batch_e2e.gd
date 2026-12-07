@@ -58,6 +58,7 @@ func _run() -> void:
 	host.config_file.set_value("ToolMemoryManager", "max_floating_summary_chars", CAP)
 
 	var previous_agent_notes: Node = host.agent_notes_container
+	var previous_notes: Node = host.notes_container
 	var agent_notes: TabContainer = load("res://Scenes/note/NotesContainer.gd").new()
 	var popup: Node = load("res://Scenes/windows/new_thread_popup.tscn").instantiate()
 	agent_notes.add_child(popup)
@@ -65,6 +66,7 @@ func _run() -> void:
 	popup.owner = agent_notes
 	root.add_child(agent_notes)
 	host.agent_notes_container = agent_notes
+	host.notes_container = agent_notes
 
 	var scene: Node = load("res://Scenes/Chat.tscn").instantiate()
 	root.add_child(scene)
@@ -129,6 +131,7 @@ func _run() -> void:
 	scene.queue_free()
 	await process_frame
 	host.agent_notes_container = previous_agent_notes
+	host.notes_container = previous_notes
 	agent_notes.free()
 	host_render.restore()
 	print("=== Parallel tool memory E2E: %d passed, %d failed ===" % [_passed, _failed])

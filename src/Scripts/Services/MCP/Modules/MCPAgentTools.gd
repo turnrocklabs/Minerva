@@ -451,7 +451,7 @@ func _register_trigger_tools() -> void:
 	, "triggers")
 
 	server._register_tool("minerva_create_trigger",
-		"Create a new trigger definition. Trigger types: TIMER=0, EVENT=1, TIME=2, DOCKET_POLL=3, PLUGIN_EVENT=4. Event types: NOTE_CREATED=0, NOTE_CHANGED=1, CHAT_COMPLETED=2, MCP_TOOL_EXECUTED=3, MCP_TOOL_ABOUT_TO_EXECUTE=4. Action types: SPAWN_NEW=0, MESSAGE_EXISTING=1. For PLUGIN_EVENT: set trigger_type=4, plugin_id, plugin_event_name, and consecutive_fire_limit (default 5; 0=unlimited). The consecutive fire counter resets when a human message lands in the target agent's chat, and whenever the trigger is re-enabled (the only reset for a trigger with a destination).",
+		"Schedule a wake or handoff when a trigger fires. Create a new trigger definition. Trigger types: TIMER=0, EVENT=1, TIME=2, DOCKET_POLL=3, PLUGIN_EVENT=4. Event types: NOTE_CREATED=0, NOTE_CHANGED=1, CHAT_COMPLETED=2, MCP_TOOL_EXECUTED=3, MCP_TOOL_ABOUT_TO_EXECUTE=4. Action types: SPAWN_NEW=0, MESSAGE_EXISTING=1. For PLUGIN_EVENT: set trigger_type=4, plugin_id, plugin_event_name, and consecutive_fire_limit (default 5; 0=unlimited). The consecutive fire counter resets when a human message lands in the target agent's chat, and whenever the trigger is re-enabled (the only reset for a trigger with a destination).",
 		{
 			"type": "object",
 			"properties": {
