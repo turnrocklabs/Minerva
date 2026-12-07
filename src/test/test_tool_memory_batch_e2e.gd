@@ -3,7 +3,7 @@ extends SceneTree
 
 const CAP := 100
 const PROVIDER := """
-extends PluginProvider
+extends "res://Scripts/Services/Providers/PluginProvider.gd"
 
 var requests: Array[Array] = []
 var history: ServiceHistory
@@ -70,7 +70,7 @@ func _run() -> void:
 	root.add_child(scene)
 	await process_frame
 	var pane: Node = scene.find_child("tcChats", true, false)
-	var manager: MCPManager = host.get_mcp_manager()
+	var manager = host.get_mcp_manager()
 	manager.connect_minerva_server()
 	manager.minerva_server.auto_tool_management = true
 	manager.minerva_server.policy_engine = load("res://test/helpers/hosted_policy_fixture.gd").new()
@@ -81,7 +81,7 @@ func _run() -> void:
 		printerr("FAIL: provider fixture failed to load")
 		quit(1)
 		return
-	var provider: PluginProvider = script.new()
+	var provider: Node = script.new()
 	var history = load("res://Scripts/Models/ChatHistory.gd").new(provider)
 	provider.history = history
 	history.HistoryName = "Batch projection"
