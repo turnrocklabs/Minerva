@@ -464,23 +464,26 @@ func _version_guard(args: Dictionary, buf: DocumentBuffer) -> Dictionary:
 func _doc_read_result(result: Dictionary, args: Dictionary) -> Dictionary:
 	if not args.has("start_line") and not args.has("end_line"):
 		return _ok(result)
+	var bounds: Dictionary[String, int] = {}
 	for key: String in ["start_line", "end_line"]:
 		if not args.has(key):
 			continue
 		var value: Variant = args[key]
 		if value is int and value > 0:
+			bounds[key] = value
 			continue
 		# Godot represents JSON numbers as floats before schema normalization.
 		if value is float:
 			var number: float = value
 			if number >= 1.0 and number < 9223372036854775808.0 and number == floorf(number):
+				bounds[key] = int(number)
 				continue
 		return _err("%s must be a positive integer" % key)
-	var start: int = int(args.get("start_line", 1))
+	var start: int = bounds.get("start_line", 1)
 	var text: String = result.text
 	var lines := text.split("\n") if not text.is_empty() else PackedStringArray()
 	var total_lines := lines.size()
-	var end: int = int(args.get("end_line", total_lines))
+	var end: int = bounds.get("end_line", total_lines)
 	if args.has("end_line") and end < start:
 		return _err("end_line must be greater than or equal to start_line")
 	if args.has("start_line") and start > total_lines:

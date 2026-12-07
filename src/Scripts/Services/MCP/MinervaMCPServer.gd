@@ -833,7 +833,7 @@ func _tool_search(arguments: Dictionary, context: ExecutionContext = null) -> Di
 		if not query.is_empty():
 			return {"success": false, "error": "Use names or query, not both"}
 		var exact_result := _search_exact_names(arguments, context, history, effective_sets,
-			stopped_index, category, plugin_id, requested_activation)
+			stopped_index, category, plugin_id, requested_activation, limit)
 		if include_categories:
 			exact_result["categories"] = categories
 		return exact_result
@@ -936,13 +936,12 @@ func _tool_search(arguments: Dictionary, context: ExecutionContext = null) -> Di
 
 func _search_exact_names(arguments: Dictionary, context: ExecutionContext, history: ServiceHistory,
 		effective_sets: Array[String], stopped_index: ToolSearchIndex, category: String,
-		plugin_id: String, requested_activation: bool) -> Dictionary:
+		plugin_id: String, requested_activation: bool, limit: int) -> Dictionary:
 	var manager: MCPManager = mcp_manager
 	var names: Array = arguments.get("names", [])
 	var results: Dictionary[String, Dictionary] = {}
 	var schemas: Array[Dictionary] = []
 	var budget: ToolBudgetManager = get_context_tool_budget(context) if requested_activation and history != null else null
-	var limit := clampi(int(arguments.get("limit", 500)), 1, 500)
 	for raw_name: Variant in names:
 		var name := str(raw_name)
 		if results.has(name):
