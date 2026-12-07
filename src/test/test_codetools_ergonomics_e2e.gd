@@ -30,6 +30,9 @@ func _run() -> void:
 	_check("distinct SQLite stores seeded through CodeMagicStore", seeded == 0, seed_log)
 	OS.set_environment("CODETOOLS_DB", work.path_join("env.sqlite"))
 	var manager = host.plugin_manager
+	if not await _start_docket(host):
+		_finish()
+		return
 	var installed: Dictionary = await manager.install_plugin(manifest, true)
 	var started: Dictionary = await manager.start_plugin("codetools") if installed.get("ok", false) else installed
 	_check("real Codetools plugin installed and started", started.get("ok", false), started)
@@ -41,7 +44,34 @@ func _run() -> void:
 		await _e2e_7(work, chat_a, chat_b, blank)
 		await _e2e_8(work, chat_a)
 		await manager.stop_plugin("codetools", true)
+	await manager.stop_plugin("docket", true)
 	_finish()
+
+
+func _start_docket(host: Node) -> bool:
+	var archive := OS.get_environment("MINERVA_ERGONOMICS_DOCKET_ARCHIVE")
+	if not FileAccess.file_exists(archive):
+		_check("released Docket archive supplied", false)
+		return false
+	var helper = load("res://test/marketplace_test_helpers.gd").new(self)
+	var port: int = helper.random_high_port()
+	if not await helper.start_http_server(archive.get_base_dir(), port):
+		_check("Docket fixture server started", false)
+		return false
+	var client: Node = load("res://Scripts/Services/Plugins/MarketplaceClient.gd").new()
+	root.add_child(client)
+	var manager = host.plugin_manager
+	var installed: Dictionary = await client.install_from_url(
+		"http://127.0.0.1:%d/%s" % [port, archive.get_file()], manager, true)
+	var started: Dictionary = await manager.start_plugin("docket") if not installed.has("error") else installed
+	var deadline := Time.get_ticks_msec() + 20000
+	while not host.docket_host.state in ["ready", "degraded"] and Time.get_ticks_msec() < deadline:
+		await create_timer(0.05).timeout
+	var ready: bool = not started.has("error") and not host.docket_host.master_project().is_empty()
+	_check("actual Docket policy service and master opened", ready, started)
+	client.queue_free()
+	helper.teardown()
+	return ready
 
 
 func _chat(host: Node, label: String, directory: String) -> String:
@@ -77,7 +107,8 @@ func _e2e_6(work: String, chat: String) -> void:
 	_check("#6 ranged-read version authorizes the real conditional write",
 		write.get("status") == "ok" and FileAccess.get_file_as_string(path) == "saved once", write)
 	var stale := await _call("file_write", {"path": path, "content": "must not replace", "if_match_version": version}, chat)
-	var error: Dictionary = stale.get("error", {})
+	var failure: Variant = stale.get("error", {})
+	var error: Dictionary = failure if failure is Dictionary else {}
 	var actual_version: int = error.get("got", -1)
 	_check("#6 stale version returns code and actual version without changing disk",
 		stale.get("status") == "error" and error.get("code") == "version_mismatch"
