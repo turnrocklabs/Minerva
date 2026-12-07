@@ -622,15 +622,15 @@ func _handle_host_project_open(plugin_id: String, args: Dictionary) -> Dictionar
 	SingletonObject.OpenProject.emit(path)
 	return PluginErrors.success({"opened": path})
 
-## True when the project flag is dirty or any open editor has unsaved changes.
-## Headless-safe (no editor pane -> only the project flag is consulted).
+## True when the project has unsaved work (see has_unsaved_project_work) or any
+## open editor has unsaved changes. Headless-safe (no editor pane -> project only).
 func _project_has_unsaved() -> bool:
 	var editor_pane = _get_editor_pane()
 	if editor_pane != null and editor_pane.has_method("unsaved_editors"):
 		var unsaved = editor_pane.unsaved_editors()
 		if unsaved != null and unsaved.size() > 0:
 			return true
-	return not SingletonObject.saved_state
+	return SingletonObject.has_unsaved_project_work()
 
 
 # ---------------------------------------------------------------------------

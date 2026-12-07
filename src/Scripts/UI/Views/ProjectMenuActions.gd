@@ -134,7 +134,7 @@ func save_project():
 func save_editor_panes(skip_selecting_items: bool = false) -> bool:
 	var unsaved_editors = SingletonObject.editor_container.editor_pane.unsaved_editors()
 	
-	if not SingletonObject.saved_state or unsaved_editors:
+	if SingletonObject.has_unsaved_project_work() or unsaved_editors:
 		var item_list: ItemList = %ExitConfirmationDialog.get_node("v/ItemList")
 		item_list.clear()
 		for editor in unsaved_editors:
