@@ -539,27 +539,34 @@ func _build_tool_memory_header_text(state: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+class ToolBatch:
+	var start: int
+	var pending: Dictionary[String, bool] = {}
+	var results: Array[int] = []
+	var identified: bool = false
+
+
 func _get_latest_tool_chain_state(items: Array[ChatHistoryItem]) -> Dictionary:
-	var batches: Array[Dictionary] = []
+	var batches: Array[ToolBatch] = []
 	var owner_by_call: Dictionary[String, int] = {}
 	var unmatched_results: Array[int] = []
 	for i: int in range(items.size()):
 		var item: ChatHistoryItem = items[i]
 		if item.IsToolCall and item.Role in [ChatHistoryItem.ChatRole.ASSISTANT, ChatHistoryItem.ChatRole.MODEL]:
-			var pending: Dictionary[String, bool] = {}
-			for call: Dictionary in item.ToolCalls:
-				var id := str(call.get("id", ""))
+			var batch := ToolBatch.new()
+			batch.start = i
+			for tool_call: Dictionary in item.ToolCalls:
+				var id := str(tool_call.get("id", ""))
 				if not id.is_empty():
-					pending[id] = true
+					batch.pending[id] = true
 					owner_by_call[id] = batches.size()
-			var results: Array[int] = []
-			batches.append({"start": i, "pending": pending, "results": results,
-				"identified": pending.size() == item.ToolCalls.size()})
+			batch.identified = batch.pending.size() == item.ToolCalls.size()
+			batches.append(batch)
 		elif item.Role == ChatHistoryItem.ChatRole.TOOL:
 			if not owner_by_call.has(item.ToolCallId):
 				unmatched_results.append(i)
 				continue
-			var batch: Dictionary = batches[owner_by_call[item.ToolCallId]]
+			var batch: ToolBatch = batches[owner_by_call[item.ToolCallId]]
 			batch.results.append(i)
 			batch.pending.erase(item.ToolCallId)
 
@@ -569,7 +576,7 @@ func _get_latest_tool_chain_state(items: Array[ChatHistoryItem]) -> Dictionary:
 	var first_recent := maxi(0, batches.size() - maxi(1, dehydrate_after_n_rounds))
 	var latest_result := -1
 	for i: int in range(batches.size()):
-		var batch: Dictionary = batches[i]
+		var batch: ToolBatch = batches[i]
 		if i >= first_recent or not batch.identified or not batch.pending.is_empty():
 			retained_calls[batch.start] = true
 			for result_index: int in batch.results:
@@ -600,7 +607,8 @@ func _project_history_for_prompt(history: ServiceHistory) -> Array:
 	var projected: Array[ChatHistoryItem] = []
 	var knowledge_text := _build_knowledge_injection_text(history)
 	var latest_tool_chain := _get_latest_tool_chain_state(history.HistoryItemList)
-	var source := _build_floating_summary_source(history.HistoryItemList, latest_tool_chain.retired_tool_result_indices)
+	var retired_indices: Array[int] = latest_tool_chain.retired_tool_result_indices
+	var source := _build_floating_summary_source(history.HistoryItemList, retired_indices)
 	var floating_summary_text := _current_floating_summary(history, source)
 	if floating_summary_text.is_empty():
 		floating_summary_text = source

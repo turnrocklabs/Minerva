@@ -109,7 +109,7 @@ static func content_hash(entry: Dictionary) -> String:
 
 ## The skill record fields a person or an update changes (compared, not
 ## provenance).
-const SKILL_CONTENT := ["title", "summary", "prompt_text", "outcome", "preconditions", "steps",
+const SKILL_CONTENT := ["title", "summary", "description", "prompt_text", "outcome", "preconditions", "steps",
 	"tool_deps", "target", "optimization"]
 
 

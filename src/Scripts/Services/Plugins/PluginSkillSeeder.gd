@@ -325,7 +325,7 @@ static func plan_reconcile(def, available_tools: Dictionary, docket_caller) -> D
 ##
 ## Returns counts, including `failed` for writes the store rejected:
 ##   {seeded, silent_updated, prompted_accepted, prompted_declined, deprecated, unchanged, failed}
-static func apply_reconcile(plan: Dictionary, decisions: Dictionary, docket_caller) -> Dictionary:
+static func apply_reconcile(plan: Dictionary, decisions: Dictionary, docket_caller: PluginSeedingDocket) -> Dictionary:
 	var seeded := 0
 	var silent_updated := 0
 	var prompted_accepted := 0
@@ -409,7 +409,7 @@ static func apply_reconcile(plan: Dictionary, decisions: Dictionary, docket_call
 
 ## Apply the new manifest content to an existing record, refreshing pristine_hash.
 ## Used by both silent_update (pristine path) and prompted_accept paths.
-static func _apply_overwrite(action_entry: Dictionary, docket_caller) -> bool:
+static func _apply_overwrite(action_entry: Dictionary, docket_caller: PluginSeedingDocket) -> bool:
 	var skill: Dictionary = action_entry.get("skill", {})
 	var unsatisfied: Array = action_entry.get("unsatisfied", [])
 	var record_id: String = str(action_entry.get("record_id", ""))
@@ -440,7 +440,7 @@ static func _apply_overwrite(action_entry: Dictionary, docket_caller) -> bool:
 		# Caller passes customised=true unchanged in the prompted-accept case;
 		# reconciler doesn't touch the customised flag here.
 	}
-	var existing = await docket_caller.call_tool("docket_get", {"id": record_id, "include": []})
+	var existing: Dictionary = await docket_caller.call_tool("docket_get", {"id": record_id, "include": []})
 	if not _ok(existing):
 		return false
 	var description := str(existing.get("description", ""))
@@ -456,8 +456,8 @@ static func _apply_overwrite(action_entry: Dictionary, docket_caller) -> bool:
 
 ## Upgrade existing skill records in the same master project as seed/install.
 ## A fresh read and revision guard protect edits made while the host starts.
-static func backfill_descriptions(docket_caller) -> void:
-	var listing = await docket_caller.call_tool("docket_query", {
+static func backfill_descriptions(docket_caller: PluginSeedingDocket) -> void:
+	var listing: Dictionary = await docket_caller.call_tool("docket_query", {
 		"filter": {"type": "skill"}, "detail": "full",
 	})
 	if not _ok(listing):
@@ -468,13 +468,13 @@ static func backfill_descriptions(docket_caller) -> void:
 			continue
 		if not str(item.get("description", "")).strip_edges().is_empty() or str(item.get("summary", "")).strip_edges().is_empty():
 			continue
-		var record = await docket_caller.call_tool("docket_get", {"id": item.id, "include": []})
+		var record: Dictionary = await docket_caller.call_tool("docket_get", {"id": item.id, "include": []})
 		if not _ok(record) or not str(record.get("description", "")).strip_edges().is_empty():
 			continue
 		var summary := str(record.get("summary", ""))
 		if not str(record.get("source", "")).begins_with(PluginSkillRecordScript.SOURCE_PLUGIN_PREFIX) or summary.strip_edges().is_empty():
 			continue
-		var written = await docket_caller.call_tool("docket_update", {
+		var written: Dictionary = await docket_caller.call_tool("docket_update", {
 			"id": record.id, "description": summary, "if_revision": record.revision,
 		})
 		if not _ok(written):

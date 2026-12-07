@@ -65,11 +65,11 @@ func _exercise(codex: String, claude: String) -> void:
 	if terminal_id.is_empty():
 		return
 	var long_prompt := "relay-fixture-long " + "exact text from the terminal ".repeat(120).strip_edges()
-	var call := {"reply": {}}
-	_ask(terminal_id, long_prompt, "codex", call)
-	var marker_seen: bool = await _wait_for_paste(terminal_id, call)
-	_check("real Codex showed a pending paste without a completed relay call", marker_seen)
-	var long_result := await _wait_for_reply(call)
+	var operation := {"reply": {}}
+	_ask(terminal_id, long_prompt, "codex", operation)
+	var marker_seen: bool = await _wait_for_paste(terminal_id, operation)
+	_check("real Codex showed a pending paste without a completed relay operation", marker_seen)
+	var long_result := await _wait_for_reply(operation)
 	_check("unwatched relay_ask uses Codex and returns post-submit output",
 		str(long_result.get("answer", "")).contains(_marker(long_prompt))
 		and (await _relay("watch_status", {"terminal_id": terminal_id})).get("status", {}).get("profile_id") == "codex",
@@ -137,25 +137,25 @@ func _relay(tool: String, args: Dictionary) -> Dictionary:
 	return result
 
 
-func _ask(id: String, text: String, profile: String, call: Dictionary) -> void:
-	call.reply = await _relay("relay_ask", {"terminal_id": id, "text": text, "profile": profile, "timeout_ms": 15000})
-	call["done"] = true
+func _ask(id: String, text: String, profile: String, operation: Dictionary) -> void:
+	operation.reply = await _relay("relay_ask", {"terminal_id": id, "text": text, "profile": profile, "timeout_ms": 15000})
+	operation["done"] = true
 
 
-func _wait_for_paste(id: String, call: Dictionary) -> bool:
+func _wait_for_paste(id: String, operation: Dictionary) -> bool:
 	var limit := Time.get_ticks_msec() + 2500
-	while not call.get("done", false) and Time.get_ticks_msec() < limit:
+	while not operation.get("done", false) and Time.get_ticks_msec() < limit:
 		if (await _screen(id)).contains("[Pasted Content "):
-			return not call.get("done", false)
+			return not operation.get("done", false)
 		await process_frame
 	return false
 
 
-func _wait_for_reply(call: Dictionary) -> Dictionary:
+func _wait_for_reply(operation: Dictionary) -> Dictionary:
 	var limit := Time.get_ticks_msec() + 25000
-	while not call.get("done", false) and Time.get_ticks_msec() < limit:
+	while not operation.get("done", false) and Time.get_ticks_msec() < limit:
 		await create_timer(0.05).timeout
-	return call.reply
+	return operation.reply
 
 
 func _screen(id: String) -> String:

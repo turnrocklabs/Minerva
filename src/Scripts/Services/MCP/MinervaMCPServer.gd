@@ -937,11 +937,12 @@ func _tool_search(arguments: Dictionary, context: ExecutionContext = null) -> Di
 func _search_exact_names(arguments: Dictionary, context: ExecutionContext, history: ServiceHistory,
 		effective_sets: Array[String], stopped_index: ToolSearchIndex, category: String,
 		plugin_id: String, requested_activation: bool) -> Dictionary:
+	var manager: MCPManager = mcp_manager
 	var names: Array = arguments.get("names", [])
 	var results: Dictionary[String, Dictionary] = {}
 	var schemas: Array[Dictionary] = []
 	var budget: ToolBudgetManager = get_context_tool_budget(context) if requested_activation and history != null else null
-	var limit := clampi(int(arguments.get("limit", 500)), 1, 500)
+	var limit := clampi(MCPToolUtils.coerce_int(arguments.get("limit", 500)), 1, 500)
 	for raw_name: Variant in names:
 		var name := str(raw_name)
 		if results.has(name):
@@ -956,12 +957,12 @@ func _search_exact_names(arguments: Dictionary, context: ExecutionContext, histo
 			result["status"] = "not_found"
 			continue
 		var reason := ""
-		var tool: MCPToolDefinition = mcp_manager.tool_registry.get(name) if mcp_manager != null else null
+		var tool: MCPToolDefinition = manager.tool_registry.get(name) if manager != null else null
 		if (not category.is_empty() and entry.category != category) or (not plugin_id.is_empty() and entry.plugin_id != plugin_id):
 			reason = "Does not match the category or plugin filter."
-		elif not running or tool == null or (tool.server_name != "minerva" and not mcp_manager.is_server_connected(tool.server_name)):
+		elif not running or tool == null or (tool.server_name != "minerva" and not manager.is_server_connected(tool.server_name)):
 			reason = "Tool server is stopped or disconnected."
-		elif not mcp_manager._passes_tool_set_filter(tool, effective_sets) or (history != null and name in history.DisabledTools):
+		elif not manager._passes_tool_set_filter(tool, effective_sets) or (history != null and name in history.DisabledTools):
 			reason = "Tool is disabled by this chat's tool settings."
 		elif not _tool_memory_optimization_enabled() and TOOL_MEMORY_HYDRATION_TOOLS.has(name):
 			reason = "Tool memory is disabled."
@@ -972,7 +973,7 @@ func _search_exact_names(arguments: Dictionary, context: ExecutionContext, histo
 		if not reason.is_empty():
 			result.merge({"status": "unavailable", "reason": reason})
 		elif not requested_activation:
-			result.merge({"status": "available", "description": _tool_description_summary(entry.description)})
+			result.merge({"status": "available", "description": _tool_description_summary(str(entry.get("description", "")))})
 		else:
 			result["status"] = "already_active" if budget.is_active(name) else "activated"
 			schemas.append(entry.schema)

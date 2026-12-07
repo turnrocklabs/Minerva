@@ -652,6 +652,15 @@ fn send_core_with_mode(
         // nothing about the screen this write would land on.
         match send_gate::peek_writable(terminal_id, &cd, router) {
             Ok(screen) => {
+                if mode == SendMode::Submit && screen.as_ref().is_some_and(|(content, _)| {
+                    detector::collapsed_paste_in_composer(content, &cd).is_some()
+                }) {
+                    return Err(SendError {
+                        message: "The terminal already holds an unsubmitted paste. Clear or submit the draft first.".into(),
+                        held: true,
+                        outcome: Some("composer_not_empty".into()),
+                    });
+                }
                 if screen.is_some() {
                     gate_screen = screen;
                 }
@@ -778,6 +787,15 @@ fn send_core_with_mode(
             write["write_ticket"] = json!(ticket);
         }
         if mode == SendMode::Submit {
+            // The Codex TUI can split an unframed large write into 2048-byte
+            // reads and consume Enter as another part of the paste burst.
+            // One bracketed paste gives the composer the whole prompt once.
+            if gate_detection.as_ref().is_some_and(|cd| cd.composer_enter_recovery)
+                && body.len() > 2048
+                && !body.contains('\u{1b}')
+            {
+                write["text"] = json!(format!("\u{1b}[200~{body}\u{1b}[201~"));
+            }
             write["then_enter_after_ms"] = json!(SUBMIT_ENTER_PAUSE_MS);
         }
         router.call_capability_detailed("host.terminal.write", write)

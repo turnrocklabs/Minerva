@@ -148,8 +148,8 @@ func _has_pair_once(prompt: Array, call_id: String) -> bool:
 	var calls := 0
 	var results := 0
 	for row: Dictionary in prompt:
-		for call: Dictionary in row.get("calls", []):
-			if call.id == call_id:
+		for tool_call: Dictionary in row.get("calls", []):
+			if tool_call.id == call_id:
 				calls += 1
 		if row.get("id", "") == call_id:
 			results += 1
