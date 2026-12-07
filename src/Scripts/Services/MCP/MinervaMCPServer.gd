@@ -942,7 +942,7 @@ func _search_exact_names(arguments: Dictionary, context: ExecutionContext, histo
 	var results: Dictionary[String, Dictionary] = {}
 	var schemas: Array[Dictionary] = []
 	var budget: ToolBudgetManager = get_context_tool_budget(context) if requested_activation and history != null else null
-	var limit := clampi(MCPToolUtils.coerce_int(arguments.get("limit", 500)), 1, 500)
+	var limit := clampi(int(arguments.get("limit", 500)), 1, 500)
 	for raw_name: Variant in names:
 		var name := str(raw_name)
 		if results.has(name):
