@@ -7,9 +7,6 @@ extends RefCounted
 # --- Master switch ---
 var enabled: bool = false
 
-# --- Batch tracking ---
-var _last_summary_tool_count: int = 0
-
 # --- Analog dials (configurable thresholds) ---
 var dehydrate_after_n_rounds: int = 1
 var max_floating_summary_chars: int = 2000
@@ -75,23 +72,9 @@ func project(history: ServiceHistory, provider: BaseProvider) -> Array:
 
 ## Update floating summary after tool execution. Blocking per-chat.
 ## When disabled, skips summarization entirely (raw history preserved).
-## With batch mode (dehydrate_after_n_rounds > 0): only summarizes when a full
-## batch of tool results has accumulated outside the context window.
 func fold_tool_result(history: ServiceHistory) -> void:
 	if not enabled:
 		return
-	# Count total tool results in history
-	var tool_count := 0
-	for item in history.HistoryItemList:
-		if item.Role == ChatHistoryItem.ChatRole.TOOL:
-			tool_count += 1
-	# Batch mode: only summarize when enough tools have accumulated to retire a batch
-	var window := dehydrate_after_n_rounds
-	if window > 0:
-		var tools_since_last_summary := tool_count - _last_summary_tool_count
-		if tools_since_last_summary <= window:
-			return  # Batch not full yet — skip summary
-		_last_summary_tool_count = tool_count
 	await _refresh_floating_tool_summary(history)
 
 
@@ -195,13 +178,11 @@ func _hydrate_from_history(history: ServiceHistory) -> void:
 	floating_summary_note_id = history.AgentFloatingSummaryNoteId
 	tool_memory_state = history.AgentToolMemoryState
 	telemetry = history.AgentContextTelemetry
-	_last_summary_tool_count = int(tool_memory_state.get("last_summary_tool_count", 0))
 
 
 ## Write current state back to a ServiceHistory instance.
 func persist_to_history(history: ServiceHistory) -> void:
 	history.AgentFloatingSummaryNoteId = floating_summary_note_id
-	tool_memory_state["last_summary_tool_count"] = _last_summary_tool_count
 	history.AgentToolMemoryState = tool_memory_state
 	history.AgentContextTelemetry = telemetry
 
@@ -291,17 +272,26 @@ func _get_agent_note_text(note_id: String) -> String:
 # Summary helpers
 # ---------------------------------------------------------------------------
 
-func _build_floating_summary_source(item: ChatHistoryItem) -> String:
-	var section := PackedStringArray()
-	section.append("Tool: %s" % item.ToolName)
-	if not item.ToolSummary.is_empty():
-		section.append("Compact summary: %s" % item.ToolSummary)
-	if not item.ToolArtifactNoteId.is_empty():
-		section.append("Artifact note: %s" % item.ToolArtifactNoteId)
-		var artifact_text := _get_agent_note_text(item.ToolArtifactNoteId)
-		if not artifact_text.is_empty():
-			section.append("Artifact excerpt:\n%s" % artifact_text.left(TOOL_WINDOW_LENGTH))
-	return "\n".join(section)
+func _build_floating_summary_source(items: Array[ChatHistoryItem], retired_indices: Array[int]) -> String:
+	var lines := PackedStringArray()
+	for index: int in retired_indices:
+		var item: ChatHistoryItem = items[index]
+		var metadata := "%s: %s" % [item.ToolName, _trim_tool_memory_text(item.ToolSummary)]
+		if not item.ToolArtifactNoteId.is_empty():
+			metadata += " (artifact %s)" % item.ToolArtifactNoteId
+		lines.append(metadata)
+	return _build_deterministic_floating_summary("", "\n".join(lines))
+
+
+## Saved notes from older versions have no provenance. Rebuild their projected
+## content from eligible results, leaving the original note available to read.
+func _current_floating_summary(history: ServiceHistory, source: String) -> String:
+	if source.is_empty():
+		return ""
+	var state: Dictionary = history.AgentToolMemoryState.get("floating_summary_source", {})
+	if state.get("hash") == source.sha256_text() and state.get("note_id") == history.AgentFloatingSummaryNoteId:
+		return _get_agent_note_text(history.AgentFloatingSummaryNoteId)
+	return ""
 
 
 func _build_deterministic_floating_summary(existing_summary: String, source_text: String) -> String:
@@ -497,6 +487,8 @@ func _build_tool_memory_projection_state(history: ServiceHistory, floating_summa
 			"tool_result_count": total_tool_results,
 		},
 	}
+	if history.AgentToolMemoryState.has("floating_summary_source"):
+		state["floating_summary_source"] = history.AgentToolMemoryState["floating_summary_source"]
 	if history.AgentToolMemoryState != state:
 		history.AgentToolMemoryState = state
 
@@ -548,62 +540,55 @@ func _build_tool_memory_header_text(state: Dictionary) -> String:
 
 
 func _get_latest_tool_chain_state(items: Array[ChatHistoryItem]) -> Dictionary:
-	# Find all tool call chain boundaries (assistant IsToolCall messages)
-	var chain_starts: Array[int] = []
-	for i in range(items.size()):
-		var item := items[i]
-		var is_tool_call_message := item.IsToolCall and (item.Role == ChatHistoryItem.ChatRole.ASSISTANT or item.Role == ChatHistoryItem.ChatRole.MODEL)
-		if is_tool_call_message:
-			chain_starts.append(i)
+	var batches: Array[Dictionary] = []
+	var owner_by_call: Dictionary[String, int] = {}
+	var unmatched_results: Array[int] = []
+	for i: int in range(items.size()):
+		var item: ChatHistoryItem = items[i]
+		if item.IsToolCall and item.Role in [ChatHistoryItem.ChatRole.ASSISTANT, ChatHistoryItem.ChatRole.MODEL]:
+			var pending: Dictionary[String, bool] = {}
+			for call: Dictionary in item.ToolCalls:
+				var id := str(call.get("id", ""))
+				if not id.is_empty():
+					pending[id] = true
+					owner_by_call[id] = batches.size()
+			var results: Array[int] = []
+			batches.append({"start": i, "pending": pending, "results": results,
+				"identified": pending.size() == item.ToolCalls.size()})
+		elif item.Role == ChatHistoryItem.ChatRole.TOOL:
+			if not owner_by_call.has(item.ToolCallId):
+				unmatched_results.append(i)
+				continue
+			var batch: Dictionary = batches[owner_by_call[item.ToolCallId]]
+			batch.results.append(i)
+			batch.pending.erase(item.ToolCallId)
 
-	# Determine how many chains to retain based on tool_context_window (batch size)
-	# 0 = retain only the latest chain (original behavior)
-	var chains_to_retain := 1
-	if dehydrate_after_n_rounds > 0:
-		chains_to_retain = dehydrate_after_n_rounds
+	var retained_calls: Dictionary[int, bool] = {}
+	var retained_results: Dictionary[int, bool] = {}
+	var retired_results: Array[int] = []
+	var first_recent := maxi(0, batches.size() - maxi(1, dehydrate_after_n_rounds))
+	var latest_result := -1
+	for i: int in range(batches.size()):
+		var batch: Dictionary = batches[i]
+		if i >= first_recent or not batch.identified or not batch.pending.is_empty():
+			retained_calls[batch.start] = true
+			for result_index: int in batch.results:
+				retained_results[result_index] = true
+				latest_result = maxi(latest_result, result_index)
+		else:
+			retired_results.append_array(batch.results)
 
-	# Keep the last N chain starts
-	var retained_chain_starts: Array[int] = []
-	if chain_starts.size() > 0:
-		var start_idx := maxi(0, chain_starts.size() - chains_to_retain)
-		for i in range(start_idx, chain_starts.size()):
-			retained_chain_starts.append(chain_starts[i])
-
-	var latest_tool_call_message_idx := chain_starts[-1] if chain_starts.size() > 0 else -1
-	var first_retained_chain_idx := retained_chain_starts[0] if retained_chain_starts.size() > 0 else -1
-
-	var retained_tool_result_indices := {}
-	var latest_tool_idx := -1
-
-	# Retain all tool results from all retained chains
-	for chain_start in retained_chain_starts:
-		for i in range(chain_start + 1, items.size()):
-			var item := items[i]
-			if item.Role == ChatHistoryItem.ChatRole.TOOL:
-				retained_tool_result_indices[i] = true
-				latest_tool_idx = i
-			elif item.IsToolCall:
-				break  # Hit the next chain
-
-	# Also retain the assistant IsToolCall messages for retained chains
-	var retained_tool_call_message_indices := {}
-	for chain_start in retained_chain_starts:
-		retained_tool_call_message_indices[chain_start] = true
-
-	if retained_tool_result_indices.is_empty():
-		# Fallback: find the last TOOL item
-		for i in range(items.size() - 1, -1, -1):
-			if items[i].Role == ChatHistoryItem.ChatRole.TOOL:
-				latest_tool_idx = i
-				retained_tool_result_indices[i] = true
-				break
-
+	# A legacy result with no identifiable call cannot contribute to a summary.
+	if retained_results.is_empty() and not unmatched_results.is_empty():
+		latest_result = unmatched_results.back()
+		retained_results[latest_result] = true
+	retired_results.sort()
 	return {
-		"latest_tool_call_message_idx": latest_tool_call_message_idx,
-		"first_retained_chain_idx": first_retained_chain_idx,
-		"retained_tool_result_indices": retained_tool_result_indices,
-		"retained_tool_call_message_indices": retained_tool_call_message_indices,
-		"latest_tool_idx": latest_tool_idx,
+		"latest_tool_call_message_idx": batches.back().start if not batches.is_empty() else -1,
+		"retained_tool_result_indices": retained_results,
+		"retained_tool_call_message_indices": retained_calls,
+		"retired_tool_result_indices": retired_results,
+		"latest_tool_idx": latest_result,
 	}
 
 
@@ -614,11 +599,15 @@ func _get_latest_tool_chain_state(items: Array[ChatHistoryItem]) -> Dictionary:
 func _project_history_for_prompt(history: ServiceHistory) -> Array:
 	var projected: Array[ChatHistoryItem] = []
 	var knowledge_text := _build_knowledge_injection_text(history)
-	var floating_summary_text := _get_agent_note_text(history.AgentFloatingSummaryNoteId)
+	var latest_tool_chain := _get_latest_tool_chain_state(history.HistoryItemList)
+	var source := _build_floating_summary_source(history.HistoryItemList, latest_tool_chain.retired_tool_result_indices)
+	var floating_summary_text := _current_floating_summary(history, source)
+	if floating_summary_text.is_empty():
+		floating_summary_text = source
+	floating_summary_text = floating_summary_text.left(maxi(0, max_floating_summary_chars))
 	var evidence := select_result_evidence(history.HistoryItemList, max_evidence_chars)
 	var evidence_idx: int = evidence.get("index", -1)
 	var projection_state := _build_tool_memory_projection_state(history, floating_summary_text, evidence)
-	var latest_tool_chain := _get_latest_tool_chain_state(history.HistoryItemList)
 	var latest_tool_idx := int(latest_tool_chain.get("latest_tool_idx", -1))
 	var retained_tool_result_indices: Dictionary = latest_tool_chain.get("retained_tool_result_indices", {})
 	var retained_tool_call_message_indices: Dictionary = latest_tool_chain.get("retained_tool_call_message_indices", {})
@@ -727,43 +716,20 @@ func _refresh_floating_tool_summary(history: ServiceHistory) -> void:
 		_record_agent_context_telemetry(history, {"floating_summary_enabled": false})
 		return
 
-	var tool_items: Array[ChatHistoryItem] = []
-	for item in history.HistoryItemList:
-		if item.Role == ChatHistoryItem.ChatRole.TOOL:
-			tool_items.append(item)
-
-	if tool_items.size() <= 1:
-		_record_agent_context_telemetry(history, {"floating_summary_enabled": true, "floating_summary_items": 0})
+	var batch_state := _get_latest_tool_chain_state(history.HistoryItemList)
+	var retired_indices: Array[int] = batch_state.retired_tool_result_indices
+	var combined_source := _build_floating_summary_source(history.HistoryItemList, retired_indices)
+	if combined_source.is_empty() or not _current_floating_summary(history, combined_source).is_empty():
 		return
 
 	var settings := summary_settings
-	var existing_summary := _get_agent_note_text(history.AgentFloatingSummaryNoteId)
-
-	# Build source text from the retiring batch — all tool items outside the live window.
-	# The live window is the last `dehydrate_after_n_rounds` items; everything before is retiring.
-	var window := dehydrate_after_n_rounds if dehydrate_after_n_rounds > 0 else 1
-	var live_start := maxi(0, tool_items.size() - window)
-	var retiring_items: Array[ChatHistoryItem] = []
-	for idx in range(live_start):
-		retiring_items.append(tool_items[idx])
-
-	# If no items to retire, nothing to summarize
-	if retiring_items.is_empty():
-		return
-
-	# Build combined source from all retiring items
-	var batch_sources := PackedStringArray()
-	for item in retiring_items:
-		batch_sources.append(_build_floating_summary_source(item))
-	var combined_source := "\n\n---\n\n".join(batch_sources)
-
 	var configured_prompt: String = str(settings.get("summary_prompt", "")).strip_edges()
 	if configured_prompt.is_empty():
 		configured_prompt = "Create a compact rolling summary of prior tool activity for an agent chat. Preserve important IDs, failures, file paths, item IDs, note IDs, and decisions. Omit chatter. Keep it concise but information-dense."
 	# Substitute {batch_size} placeholder if present
 	if configured_prompt.contains("{batch_size}"):
 		configured_prompt = configured_prompt.replace("{batch_size}", str(dehydrate_after_n_rounds))
-	var prompt_text := "%s\n\nExisting floating summary:\n%s\n\n---\n\nTool calls to summarize (%d items):\n%s" % [configured_prompt, existing_summary, retiring_items.size(), combined_source]
+	var prompt_text := "%s\n\nArchived tool metadata (%d results):\n%s" % [configured_prompt, retired_indices.size(), combined_source]
 	var primary_result: Dictionary = await summary_call_fn.call(settings.get("primary_provider", {}), settings, prompt_text)
 	var summary_text := str(primary_result.get("text", ""))
 	var fallback_result: Dictionary = {}
@@ -774,7 +740,7 @@ func _refresh_floating_tool_summary(history: ServiceHistory) -> void:
 
 	var used_deterministic_fallback := false
 	if summary_text.is_empty():
-		summary_text = _build_deterministic_floating_summary(existing_summary, combined_source)
+		summary_text = combined_source
 		used_deterministic_fallback = not summary_text.is_empty()
 	if summary_text.is_empty():
 		_record_agent_context_telemetry(history, {
@@ -788,10 +754,15 @@ func _refresh_floating_tool_summary(history: ServiceHistory) -> void:
 		return
 
 	if note_upsert_fn.is_valid():
-		history.AgentFloatingSummaryNoteId = note_upsert_fn.call(history, history.AgentFloatingSummaryNoteId, "Floating Tool Summary", summary_text, false)
+		var note_id: String = note_upsert_fn.call(history, history.AgentFloatingSummaryNoteId, "Floating Tool Summary", summary_text, false)
+		if not note_id.is_empty():
+			history.AgentFloatingSummaryNoteId = note_id
+			var state: Dictionary = history.AgentToolMemoryState.duplicate()
+			state["floating_summary_source"] = {"hash": combined_source.sha256_text(), "note_id": note_id}
+			history.AgentToolMemoryState = state
 	_record_agent_context_telemetry(history, {
 		"floating_summary_enabled": true,
-		"floating_summary_items": tool_items.size() - 1,
+		"floating_summary_items": retired_indices.size(),
 		"floating_summary_note_id": history.AgentFloatingSummaryNoteId,
 		"floating_summary_primary_error": str(primary_result.get("error", "")),
 		"floating_summary_primary_provider": str(primary_result.get("provider_label", "")),

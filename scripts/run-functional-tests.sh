@@ -143,6 +143,8 @@ HERMETIC_TESTS=(
 	test/test_core_action_catalog.gd
 	test/test_chat_groups_integration.gd
 	test/test_tool_result_reader_e2e.gd
+	test/test_tool_memory_batch_e2e.gd
+	test/test_tool_memory_manager.gd
 	test/test_required_plugins.gd
 	test/test_plugin_manager_hot_reload.gd
 	test/test_plugin_live_swap_store.gd
