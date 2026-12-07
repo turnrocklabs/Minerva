@@ -70,6 +70,8 @@ const DEFAULT_MAX_TOOL_CALL_ROUNDS: int = 25
 const AGENT_MAX_TOOL_RESULT_LENGTH: int = 8000  # Truncate tool results longer than this
 const AGENT_NOTES_TAB_PREFIX: String = "Agent Notes"
 const AGENT_TOOL_WINDOW_LENGTH: int = 4000
+const AGENT_NOTE_READER: String = "minerva_read_agent_note"
+const AGENT_NOTE_RECOVERY_TOOLS: Array[String] = [AGENT_NOTE_READER]
 const AGENT_FLOATING_SUMMARY_PROMPT_LENGTH: int = 1200
 
 ## Base agent system prompt - tool-specific sections added dynamically
@@ -177,7 +179,9 @@ HINT: This result was too large and was truncated. To get the information you ne
 	return truncated + notice
 
 
-func _build_windowed_tool_result_message(tool_name: String, full_result_str: String, note_id: String, include_retrieval_hint: bool, max_length: int = 0) -> Dictionary:
+func _build_windowed_tool_result_message(tool_name: String, full_result_str: String,
+		note_id: String, history: ChatHistory, mcp_manager: MCPManager) -> Dictionary:
+	var max_length := history.AgentMaxToolResultLength
 	var limit = max_length if max_length > 0 else AGENT_MAX_TOOL_RESULT_LENGTH
 	if full_result_str.length() <= limit:
 		var direct_result: Dictionary = {}
@@ -202,15 +206,20 @@ func _build_windowed_tool_result_message(tool_name: String, full_result_str: Str
 		window_text = window_text.substr(0, cut_point)
 
 	var windowed_result: Dictionary = {}
-	if include_retrieval_hint:
+	var reader_args: Dictionary = {"note_id": note_id, "offset": window_text.length(),
+		"limit": AGENT_TOOL_WINDOW_LENGTH}
+	if history.tool_memory_manager.enabled \
+			and not mcp_manager.is_tool_call_blocked_by_policy(AGENT_NOTE_READER, reader_args, history.HistoryId) \
+			and mcp_manager.activate_tools_for_workflow(AGENT_NOTE_RECOVERY_TOOLS, history).get("available", false):
 		var ref_message := ToolMemoryManager.build_tool_ref_message(tool_name, note_id, false)
-		var retrieval_hint: String = "[w %d/%d %s more:minerva_read_agent_note note_id=%s offset=%d limit=%d]" % [
-			window_text.length(),
+		var retrieval_hint: String = "[w %d/%d %s more:%s note_id=%s offset=%d limit=%d]" % [
+			reader_args.offset,
 			full_result_str.length(),
 			ref_message,
-			note_id,
-			window_text.length(),
-			AGENT_TOOL_WINDOW_LENGTH,
+			AGENT_NOTE_READER,
+			reader_args.note_id,
+			reader_args.offset,
+			reader_args.limit,
 		]
 		windowed_result["text"] = "%s\n\n%s" % [window_text, retrieval_hint]
 	else:
@@ -497,7 +506,7 @@ func _context_input_estimate(history: ChatHistory, prepared_prompt: Array, provi
 	var fixed := ContextTokenEstimate.tokens(system_prompt) + (4 if not system_prompt.is_empty() else 0)
 	if history.AgentModeEnabled and provider.has_method("set_tools"):
 		var manager: MCPManager = SingletonObject.get_mcp_manager()
-		var tools: Array[Dictionary] = manager.get_tools_for_chat(history)
+		var tools: Array[Dictionary] = manager.get_tools_for_chat(history, "anthropic", false)
 		fixed += ContextTokenEstimate.tokens(tools)
 	return {"input": input + fixed, "fixed": fixed}
 
@@ -3497,8 +3506,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			tool_name,
 			full_result_str,
 			artifact_note_id,
-			history.tool_memory_manager.enabled,
-			history.AgentMaxToolResultLength
+			history,
+			mcp_manager
 		)
 		var result_str: String = str(windowed_result.get("text", full_result_str))
 		var was_windowed := bool(windowed_result.get("windowed", false))

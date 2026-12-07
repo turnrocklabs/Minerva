@@ -271,6 +271,13 @@ func is_minerva_connected() -> bool:
 	return minerva_server != null and minerva_server.server_enabled
 
 
+## Check the current rules before advertising an internal follow-up call.
+func is_tool_call_blocked_by_policy(tool_name: String, arguments: Dictionary,
+		caller_chat_id: String) -> bool:
+	return minerva_server != null and minerva_server.policy_engine != null \
+		and minerva_server.policy_engine.blocks_next_internal_call(tool_name, arguments, caller_chat_id)
+
+
 ## Keep an explicitly advertised recovery path callable in automatic-tool
 ## mode. The result is suitable for returning to the model when budget,
 ## connectivity, or per-chat settings make part of that path unavailable.
@@ -407,7 +414,9 @@ func remove_server_at_runtime(server_name: String) -> Dictionary:
 
 ## Get tools filtered for a specific chat history.
 ## Applies 4-layer filter: profile tool_sets → per-chat profile override → DisabledTools → connectivity.
-func get_tools_for_chat(history, format: String = "anthropic") -> Array[Dictionary]:
+## Only a model-facing refresh advances the budget. Estimates inspect the current schemas.
+func get_tools_for_chat(history, format: String = "anthropic",
+		advance_budget: bool = true) -> Array[Dictionary]:
 	var effective_tool_sets := _effective_tool_sets_for_history(history)
 
 	# Build full filtered tool list (all 4 layers)
@@ -433,7 +442,8 @@ func get_tools_for_chat(history, format: String = "anthropic") -> Array[Dictiona
 	# Auto tool management: return only tool_search with dynamic description
 	if minerva_server and minerva_server.auto_tool_management:
 		var budget: ToolBudgetManager = minerva_server.get_tool_budget(history)
-		budget.advance_turn()
+		if advance_budget:
+			budget.advance_turn()
 
 		# Collect categories from filtered tools for the dynamic description
 		var categories: Dictionary = {}

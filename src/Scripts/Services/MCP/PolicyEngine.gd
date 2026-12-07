@@ -27,6 +27,7 @@ var _rules: Array[Dictionary] = []
 ## unchanged items are not compiled again.
 var _compiled_from := ""
 var _reported_availability := ""
+var _docket_unreachable := false
 
 ## Plugin policy reads started, and the latest of them whose items were taken
 ## (refresh()): a read that finishes after a later one was taken is older
@@ -90,6 +91,7 @@ func _refresh_rules() -> Dictionary:
 
 
 func _report_availability(host: Variant, reason: String, unreachable: bool = false) -> Dictionary:
+	_docket_unreachable = unreachable
 	var notice := reason
 	if unreachable:
 		notice = "in-app calls refused, other governed calls proceed unenforced: " + reason
@@ -121,6 +123,19 @@ static func docket_unreachable_result(why: String) -> Dictionary:
 	return {"allowed": false, "effect": "unavailable", "reason": why, "allowed_next_actions": [],
 		"success": false, "error": "Docket is unreachable: " + why,
 		"error_code": "docket_unreachable", "retryable": true}
+
+
+## Advisory check for an internal follow-up call using the preceding admission.
+## It spends no scope actions and records no observations.
+func blocks_next_internal_call(tool_name: String, arguments: Dictionary, caller_id: String) -> bool:
+	if not _reported_availability.is_empty():
+		return _docket_unreachable
+	var facts: Dictionary = _normalizer.normalize(tool_name, arguments)
+	for rule: Dictionary in _rules:
+		if not _session_overrides.has(rule["rule_id"]) and _effective_effect(rule) == "block" \
+				and _matches(rule, tool_name, arguments, facts, caller_id, _scope_state.is_active_after_tick):
+			return true
+	return false
 
 
 ## Explicit policy queries retain truthful availability and retry information.
@@ -168,17 +183,12 @@ func evaluate(tool_name: String, arguments: Dictionary, caller_id: String = "") 
 			continue
 
 		# Skip rules that do not match this call.
-		if not _matches(rule, tool_name, arguments, facts, caller_id):
+		if not _matches(rule, tool_name, arguments, facts, caller_id, _scope_state.is_active):
 			continue
-
-		# Proposed items are observation-only regardless of their effect field.
-		var effective_effect: String = rule["effect"]
-		if rule["status"] == "proposed":
-			effective_effect = "observe"
 
 		matched_rule_ids.append(rule_id)
 
-		match effective_effect:
+		match _effective_effect(rule):
 			"block":
 				return {
 					"allowed": false,
@@ -439,7 +449,8 @@ func _extract_fenced_json(description: String) -> String:
 ## Return true if the rule matches the given tool call.
 ## Trigger matching uses OR semantics (any trigger fires the rule).
 ## Domain/verb/flag/context predicates are shared and use AND semantics.
-func _matches(rule: Dictionary, tool_name: String, arguments: Dictionary, facts: Dictionary, caller_id: String = "") -> bool:
+func _matches(rule: Dictionary, tool_name: String, arguments: Dictionary,
+		facts: Dictionary, caller_id: String, scope_is_active: Callable) -> bool:
 	# At least one trigger must match (OR semantics across triggers).
 	var triggers: Array = rule.get("triggers", [])
 	var any_trigger_matched := false
@@ -473,15 +484,20 @@ func _matches(rule: Dictionary, tool_name: String, arguments: Dictionary, facts:
 		if pred_key == "scope_active":
 			var scope_name: String = str(context_preds[pred_key])
 			var scoped_key: String = _make_scope_key(scope_name, caller_id)
-			if not _scope_state.is_active(scoped_key):
+			if not scope_is_active.call(scoped_key):
 				return false
 		elif pred_key == "scope_not_active":
 			var scope_name: String = str(context_preds[pred_key])
 			var scoped_key: String = _make_scope_key(scope_name, caller_id)
-			if _scope_state.is_active(scoped_key):
+			if scope_is_active.call(scoped_key):
 				return false
 
 	return true
+
+
+## Proposed items are observation-only regardless of their effect field.
+func _effective_effect(rule: Dictionary) -> String:
+	return "observe" if rule["status"] == "proposed" else str(rule["effect"])
 
 
 ## Return true if a single compiled trigger matches the given tool call.
