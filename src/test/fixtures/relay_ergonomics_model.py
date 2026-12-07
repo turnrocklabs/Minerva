@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 
 REPLY = "RELAY_E2E_POST_SUBMIT"
@@ -23,10 +24,11 @@ class FixtureHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         request = json.loads(self.rfile.read(int(self.headers.get("content-length", "0"))))
-        if self.path.endswith("/responses"):
+        path = urlsplit(self.path).path
+        if path.endswith("/responses"):
             reply = self._record(request.get("input", []), "codex")
             self._responses(reply)
-        elif self.path.endswith("/messages"):
+        elif path.endswith("/messages"):
             reply = self._record(request.get("messages", []), "claude")
             self._messages(reply)
         else:

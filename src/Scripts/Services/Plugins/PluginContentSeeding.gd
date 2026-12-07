@@ -22,7 +22,7 @@ const JOURNAL_UNREACHABLE := "unreachable"
 
 ## The skill record fields an accepted update overwrites (and a rollback puts
 ## back from the journal).
-const SKILL_FIELDS := ["title", "summary", "prompt_text", "outcome", "preconditions", "steps",
+const SKILL_FIELDS := ["title", "summary", "description", "prompt_text", "outcome", "preconditions", "steps",
 	"tool_deps", "target", "optimization", "customised", "pristine_hash"]
 ## A knowledge record's provenance, put back with its content.
 const KNOWLEDGE_SEAL := ["pristine_hash", "pristine_content"]
@@ -299,6 +299,11 @@ static func _journal_state(before: Dictionary, docket_caller) -> String:
 	if not before.get("after") is Dictionary:
 		return JOURNAL_WRITTEN
 	var type := str(before.get("type", "skill"))
+	# A journal made before descriptions were owned by seeding cannot
+	# judge or restore that field.
+	var after: Dictionary = before.after
+	if type == "skill" and not after.has("description"):
+		current.erase("description")
 	var now := Knowledge.record_digest(type, current)
 	if now == Knowledge.record_digest(type, before.after):
 		return JOURNAL_WRITTEN
@@ -554,6 +559,8 @@ static func _journal(def, plan: Dictionary, knowledge_plan: Dictionary, decision
 		var after: Dictionary = Knowledge._content(item) if action.has("entry") else {}
 		if not action.has("entry"):
 			var written := SkillSeeder.build_install_record(def.id, item, action.get("unsatisfied", []))
+			fields["description"] = str(existing.get("description", ""))
+			written["description"] = SkillSeeder.updated_description(existing, item)
 			for field in SKILL_CONTENT:
 				after[field] = written.get(field)
 		entries.append({"id": str(existing.get("id", "")), "fields": fields, "after": after,

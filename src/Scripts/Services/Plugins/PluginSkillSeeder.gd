@@ -443,15 +443,21 @@ static func _apply_overwrite(action_entry: Dictionary, docket_caller: PluginSeed
 	var existing: Dictionary = await docket_caller.call_tool("docket_get", {"id": record_id, "include": []})
 	if not _ok(existing):
 		return false
-	var description := str(existing.get("description", ""))
-	var previously_seeded: Dictionary = existing.get("pristine_content", {})
-	if description.strip_edges().is_empty() or (not existing.get("customised", false)
-			and description == str(previously_seeded.get("summary", ""))):
-		fields["description"] = str(skill.get("summary", ""))
+	fields["description"] = updated_description(existing, skill)
 	if existing.has("revision"):
 		fields["if_revision"] = existing.revision
 	var update_result = await docket_caller.call_tool("docket_update", fields)
 	return update_result is Dictionary and not update_result.has("error")
+
+
+## Keep a description that was edited independently of the manifest summary.
+static func updated_description(existing: Dictionary, skill: Dictionary) -> String:
+	var description := str(existing.get("description", ""))
+	var previously_seeded: Dictionary = existing.get("pristine_content", {})
+	if description.strip_edges().is_empty() or (not existing.get("customised", false)
+			and description == str(previously_seeded.get("summary", ""))):
+		return str(skill.get("summary", ""))
+	return description
 
 
 ## Upgrade existing skill records in the same master project as seed/install.

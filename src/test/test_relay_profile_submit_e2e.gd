@@ -93,7 +93,13 @@ func _exercise(codex: String, claude: String) -> void:
 		_check("stuck paste returns an explicit bounded refusal and never submits",
 			str(refused).contains("stuck_in_composer") and _submissions(stuck, "codex") == 0, refused)
 
-	var claude_command := "env ANTHROPIC_BASE_URL=%s ANTHROPIC_API_KEY=fixture CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 %s --model claude-sonnet-4-6 --permission-mode plan" % [url, claude]
+	var claude_config := ProjectSettings.globalize_path("user://relay-claude-config")
+	DirAccess.make_dir_recursive_absolute(claude_config)
+	var settings := FileAccess.open(claude_config.path_join(".claude.json"), FileAccess.WRITE)
+	settings.store_string(JSON.stringify({"hasCompletedOnboarding": true, "numStartups": 3,
+		"projects": {"/tmp": {"hasTrustDialogAccepted": true}}}))
+	settings.close()
+	var claude_command := "cd /tmp && env CLAUDE_CONFIG_DIR='%s' ANTHROPIC_BASE_URL=%s ANTHROPIC_AUTH_TOKEN=fixture CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 %s --model claude-sonnet-4-6 --permission-mode plan" % [claude_config, url, claude]
 	var claude_id := await _launch("claude-e2e", claude_command, "❯")
 	if not claude_id.is_empty():
 		var text := "relay-fixture-short Claude"
@@ -120,7 +126,7 @@ func _launch(label: String, command: String, prompt: String) -> String:
 		screen = await _screen(id)
 		if screen.contains("Use existing model"):
 			await _mcp.execute_tool("minerva_terminal_write", {"terminal_id": id, "text": "\u001b", "raw": true})
-		elif screen.split("\n").has(prompt) or screen.contains("\n" + prompt + " "):
+		elif screen.split("\n").any(func(line: String) -> bool: return line.begins_with(prompt)):
 			return id
 		await create_timer(0.1).timeout
 	_check(label + " reached the composer", false, screen.right(500))
@@ -147,7 +153,7 @@ func _wait_for_paste(id: String, operation: Dictionary) -> bool:
 	while not operation.get("done", false) and Time.get_ticks_msec() < limit:
 		if (await _screen(id)).contains("[Pasted Content "):
 			return not operation.get("done", false)
-		await process_frame
+		await create_timer(0.02).timeout
 	return false
 
 

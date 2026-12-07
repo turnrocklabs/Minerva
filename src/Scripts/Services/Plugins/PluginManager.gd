@@ -509,7 +509,6 @@ func reconcile_recovered() -> void:
 		await content_drained
 		return
 	_draining = true
-	await Seeding.backfill_skill_descriptions()
 	var Txn = load("res://Scripts/Services/Plugins/PluginInstallTransaction.gd")
 	_drain_again = true
 	while _drain_again:
@@ -584,6 +583,7 @@ func reconcile_recovered() -> void:
 			elif not Txn.requeue_content(recovered.path, recovered.id, journal, recovered.committed, reason):
 				push_error("[PluginManager] '%s''s unfinished Docket repair could not be narrowed in %s; its next retry judges all its saved text again" % [
 					recovered.id, recovered.path])
+	await Seeding.backfill_skill_descriptions()
 	_draining = false
 	content_drained.emit()
 
