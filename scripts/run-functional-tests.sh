@@ -83,6 +83,7 @@ HERMETIC_TESTS=(
 	test/test_mcp_stdio_concurrency.gd
 	test/test_mcp_stdio_request_budget.gd
 	test/test_mcp_stdio_profiles.gd
+	test/test_plugin_startup_retry.gd
 	test/test_mcp_parent_context.gd
 	test/test_plugin_natural_exit.gd
 	test/test_service_account_prompt.gd

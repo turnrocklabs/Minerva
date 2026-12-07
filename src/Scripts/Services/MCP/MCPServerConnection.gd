@@ -101,6 +101,8 @@ var _legacy_parent_generation: int = -1
 
 var stdio_startup_budget_sec := 12.0
 var stdio_discovery_budget_sec := 1.0
+const STDIO_PRE_INITIALIZE_DEADLINE := "stdio_pre_initialize_deadline"
+var stdio_startup: Dictionary = {}
 
 ## Active HTTP requests that can be cancelled
 var _http_transport = null
@@ -1000,6 +1002,7 @@ func has_tool(tool_name: String) -> bool:
 
 ## STDIO transport: Connect by spawning subprocess and performing MCP handshake
 func _connect_stdio() -> Error:
+	stdio_startup = {"phase": "spawn"}
 	if has_retained_stdio_process():
 		last_failure_reason = str(_stdio_failure.get("error", "Subprocess ownership retained"))
 		return ERR_BUSY
@@ -1007,7 +1010,8 @@ func _connect_stdio() -> Error:
 	_stdio_failure = {}
 	_stdio_process = null
 	SingletonObject.verbose_log("[MCP STDIO] Connecting server=%s" % server_name)
-	var startup_deadline_ms := Time.get_ticks_msec() + int(stdio_startup_budget_sec * 1000.0)
+	var startup_started_ms := Time.get_ticks_msec()
+	var startup_deadline_ms := startup_started_ms + int(stdio_startup_budget_sec * 1000.0)
 
 	if stdio_command.is_empty():
 		push_error("STDIO transport requires command to be set")
@@ -1085,6 +1089,7 @@ func _connect_stdio() -> Error:
 			connected_process, _stdio_process.native_generation))
 
 	# Give the child a short unscaled startup turn within the shared deadline.
+	stdio_startup["phase"] = "child_start"
 	var startup_delay := minf(0.1, _remaining_startup_seconds(startup_deadline_ms))
 	if startup_delay <= 0.0:
 		disconnect_from_server()
@@ -1112,12 +1117,16 @@ func _connect_stdio() -> Error:
 	var init_result := await _negotiate_stdio(connection_generation, startup_deadline_ms)
 	if connection_generation != _process_generation or connected_process != _subprocess:
 		return ERR_CANT_CONNECT
+	stdio_startup["elapsed_ms"] = Time.get_ticks_msec() - startup_started_ms
 	if init_result.get("error"):
 		last_failure_reason = Diagnostics.handshake_failure(init_result)
+		stdio_startup["error_code"] = init_result.get("error_code", "")
 		var failed_process = _subprocess
 		var evidence := _stdio_owner(failed_process).retire(0, server_name, log_stderr)
 		if failed_process != _subprocess or evidence.get("evidence_state") == "stale_generation":
 			return ERR_BUSY
+		stdio_startup["child_retired"] = evidence.get("evidence_state") in ["complete", "cutoff"] \
+			and evidence.get("exit_kind") in ["exit", "signal"]
 		if _stdio_owner(failed_process).retained_ownership:
 			_publish_stdio_failure(failed_process, evidence, -1, "stop_failed")
 		else:
@@ -1127,6 +1136,7 @@ func _connect_stdio() -> Error:
 		return ERR_CANT_CONNECT
 
 	SingletonObject.verbose_log("[MCP STDIO] Handshake successful!")
+	stdio_startup["phase"] = "connected"
 	server_connected = true
 	connected.emit()
 	return OK
@@ -1134,6 +1144,7 @@ func _connect_stdio() -> Error:
 
 ## Send MCP initialize request
 func _negotiate_stdio(generation: int, startup_deadline_ms: int) -> Dictionary:
+	stdio_startup["phase"] = "discovery"
 	var probe_id: String = _next_request_id()
 	var startup_remaining := _remaining_startup_seconds(startup_deadline_ms)
 	if startup_remaining <= 0.0:
@@ -1144,7 +1155,10 @@ func _negotiate_stdio(generation: int, startup_deadline_ms: int) -> Dictionary:
 	if generation != _process_generation:
 		return _conn_error("MCP process changed during discovery")
 	var probe_wire = _take_completed_wire(probe_id)
+	stdio_startup["probe_outcome"] = str(probe.get("error_code", "no_wire_response"))
 	if probe_wire != null:
+		stdio_startup["phase"] = "discovery_validation"
+		stdio_startup["probe_outcome"] = "response"
 		var validation_budget := _remaining_startup_seconds(startup_deadline_ms)
 		if validation_budget <= 0.0:
 			return _conn_error("MCP startup budget expired before discovery validation")
@@ -1156,6 +1170,8 @@ func _negotiate_stdio(generation: int, startup_deadline_ms: int) -> Dictionary:
 			return _conn_error(_wire_validation_message(numeric_check))
 		probe = _stdio_finalize(probe_wire.parsed)
 	var classified := StdioNegotiation.classify_discovery(probe)
+	if classified.has("error_code"):
+		stdio_startup["probe_outcome"] = "rpc_error_%d" % classified.error_code
 	if classified.modern:
 		if classified.has("error"):
 			# A specified modern protocol error proves the peer's era. It is not
@@ -1172,7 +1188,11 @@ func _negotiate_stdio(generation: int, startup_deadline_ms: int) -> Dictionary:
 
 	var remaining := _remaining_startup_seconds(startup_deadline_ms)
 	if remaining <= 0.0:
-		return _conn_error("MCP startup budget expired before legacy initialization")
+		stdio_startup["phase"] = "before_legacy_initialize"
+		var failure := _conn_error("MCP startup budget expired before legacy initialization")
+		failure["error_code"] = STDIO_PRE_INITIALIZE_DEADLINE
+		return failure
+	stdio_startup["phase"] = "legacy_initialize"
 	var init_id := _next_request_id()
 	var init := await _stdio_request(StdioNegotiation.legacy_initialize_request(
 		init_id, working_directory), remaining, "initialize", null, generation)
@@ -1180,6 +1200,7 @@ func _negotiate_stdio(generation: int, startup_deadline_ms: int) -> Dictionary:
 		return _conn_error("MCP process changed during initialization")
 	var init_wire = _take_completed_wire(init_id)
 	if init_wire != null:
+		stdio_startup["phase"] = "legacy_validation"
 		var init_validation_budget := _remaining_startup_seconds(startup_deadline_ms)
 		if init_validation_budget <= 0.0:
 			return _conn_error("MCP startup budget expired before initialization validation")

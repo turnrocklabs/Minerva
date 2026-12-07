@@ -1167,21 +1167,33 @@ func _start_plugin_now(id: String, docket_start: int = 0) -> Dictionary:
 
 	SingletonObject.verbose_log("[PluginManager] Starting plugin id=%s transport=stdio" % id)
 
+	rt.erase("startup")
+	var startup_started_ms := Time.get_ticks_msec()
 	var err: Error = await conn.connect_to_server()
 	if not _owns_runtime_connection(id, conn):
 		return {"error": "Plugin '%s' start was cancelled" % id}
 
+	var startup: Dictionary = conn.stdio_startup.duplicate()
+	if not startup.has("elapsed_ms"):
+		startup["elapsed_ms"] = Time.get_ticks_msec() - startup_started_ms
+	rt["startup"] = startup
 	if err != OK:
 		var failure_reason: String = conn.last_failure_reason
 		if failure_reason.is_empty():
 			failure_reason = "Subprocess failed to start: %s" % error_string(err)
-		push_error("[PluginManager] Failed to start plugin '%s': %s" % [id, failure_reason])
+		startup["error"] = failure_reason
+		push_error("[PluginManager] Failed to start plugin '%s': %s" % [id, _startup_notice(startup)])
 		var failed_cleanup := _cleanup_connection(id)
 		_transition_state(id, S_ERROR)
 		if failed_cleanup.get("error"):
 			return failed_cleanup
 		var native_failure := conn.stdio_retirement_failure()
-		return native_failure if not native_failure.is_empty() else {"error": failure_reason}
+		if not native_failure.is_empty():
+			return native_failure
+		var failure := {"error": failure_reason}
+		if not str(startup.get("error_code", "")).is_empty():
+			failure["error_code"] = startup.error_code
+		return failure
 
 	_transition_state(id, S_RUNNING)
 
@@ -1874,6 +1886,10 @@ func get_plugin_status(id: String) -> Dictionary:
 		dependency_error = dependency_contract_issue(id)
 	var tools_notice: String = rt.get("tools_notice", "")
 	var missed_ping: bool = rt.get("docket_ping_failed", false)
+	var startup: Dictionary = rt.get("startup", {})
+	var notice: String = rt.get("notice", "")
+	if def.state == S_ERROR and startup.has("error"):
+		notice = _startup_notice(startup)
 
 	return {
 		"id": id,
@@ -1884,7 +1900,8 @@ func get_plugin_status(id: String) -> Dictionary:
 		"registered_version": registration.get("version", ""),
 		"attached_version": registration.get("version", "") if is_attached(id) else "",
 		"notice": "Docket did not answer its health ping; retrying" if missed_ping else (
-			tools_notice if not tools_notice.is_empty() else dependency_error if not dependency_error.is_empty() else rt.get("notice", "")),
+			tools_notice if not tools_notice.is_empty() else dependency_error if not dependency_error.is_empty() else notice),
+		"startup": startup.duplicate(),
 		"degraded": rt.get("degraded", false),
 		"capability_reason": rt.get("capability_reason", ""),
 		"attach_choices": rt.get("attach_choices", []),
@@ -2089,6 +2106,7 @@ func start_autostart_plugins(docket_update: StartupUpdateJob = null, startup_sto
 		if not stops.has(id):
 			stops[id] = person_stops(id)
 	var started: Array[String] = []
+	var retries: Dictionary = {}
 	if docket_update != null and docket_update.state != StartupUpdateJob.State.DONE:
 		var docket_branch: Array[String] = ["docket"]
 		for id: String in initial:
@@ -2099,7 +2117,7 @@ func start_autostart_plugins(docket_update: StartupUpdateJob = null, startup_sto
 				if id not in docket_branch:
 					docket_branch.append(id)
 				continue
-			await _start_autostart_ids([id], stops)
+			await _start_autostart_ids([id], stops, retries)
 			started.append(id)
 		# Only the detached app needs this pre-start wait. Never cancel its
 		# healthy transfer or start while its registration transaction owns the lock.
@@ -2109,7 +2127,21 @@ func start_autostart_plugins(docket_update: StartupUpdateJob = null, startup_sto
 	# after the update settles, rather than retain an old dependency plan.
 	for id: String in _autostart_order():
 		if id not in started:
-			await _start_autostart_ids([id], stops)
+			await _start_autostart_ids([id], stops, retries)
+	if not retries.is_empty():
+		var tree: SceneTree = Engine.get_main_loop() as SceneTree
+		await tree.process_frame
+		for id: String in retries:
+			var definition: PluginDefinition = database.call("get_by_id", id)
+			var runtime: Dictionary = _runtime.get(id, {})
+			# A stop, replacement or intervening start supersedes this attempt.
+			if _shutting_down or definition == null or not definition.autostart \
+					or definition.state != S_ERROR or person_stops(id) != stops.get(id, 0) \
+					or not is_same(runtime.get("startup"), retries[id]):
+				continue
+			var result := await start_plugin(id)
+			if result.has("error"):
+				push_error("[PluginManager] Autostart retry failed for '%s': %s" % [id, result.error])
 
 
 func _autostart_order() -> Array[String]:
@@ -2124,7 +2156,7 @@ func _autostart_order() -> Array[String]:
 	return order
 
 
-func _start_autostart_ids(ids: Array[String], stops: Dictionary) -> void:
+func _start_autostart_ids(ids: Array[String], stops: Dictionary, retries: Dictionary) -> void:
 	var database: Object = _db
 	for id: String in ids:
 		if _shutting_down:
@@ -2141,6 +2173,16 @@ func _start_autostart_ids(ids: Array[String], stops: Dictionary) -> void:
 			SingletonObject.verbose_log("[PluginManager] Autostart skipped for '%s': %s" % [id, result.error])
 		elif result.get("error"):
 			push_error("[PluginManager] Autostart failed for '%s': %s" % [id, result.get("error")])
+			var runtime: Dictionary = _runtime.get(id, {})
+			var startup: Dictionary = runtime.get("startup", {})
+			if result.get("error_code") == MCPServerConnection.STDIO_PRE_INITIALIZE_DEADLINE \
+					and startup.get("child_retired", false) and runtime.get("connection") == null:
+				retries[id] = startup
+
+
+static func _startup_notice(startup: Dictionary) -> String:
+	return "%s (phase: %s, elapsed: %d ms)" % [
+		startup.error, startup.get("phase", "spawn"), startup.elapsed_ms]
 
 
 
