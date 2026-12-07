@@ -174,7 +174,7 @@ func register_tools() -> void:
 	, "chat")
 
 	server._register_tool("minerva_send_message",
-		"Send a message to a chat. Returns immediately (fire and forget). For worker chats, use minerva_check_worker to monitor status (compact, ~100 tokens). Only use minerva_get_chat_history when you need the full transcript. Requires chat_id — get it from minerva_list_chats or minerva_create_chat.",
+		"Wake a Minerva chat or send it an async handoff. Send a message to a chat. Returns immediately (fire and forget). For worker chats, use minerva_check_worker to monitor status (compact, ~100 tokens). Only use minerva_get_chat_history when you need the full transcript. Requires chat_id — get it from minerva_list_chats or minerva_create_chat.",
 		{
 			"type": "object",
 			"properties": {

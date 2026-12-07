@@ -124,6 +124,9 @@ var _request_id_counter: int = 0
 ## Set by PluginManager after creating the connection for a plugin.
 var capability_request_handler: Callable = Callable()
 
+## Optional host-controlled metadata for tools/call on this plugin connection.
+var stdio_tool_metadata: Callable = Callable()
+
 ## Plugin ID associated with this connection (set when used as a plugin connection).
 var plugin_id: String = ""
 
@@ -1625,11 +1628,12 @@ func _call_tool_stdio_outcome_op(tool_name: String, arguments: Dictionary,
 			return list_outcome
 		return ToolCallOutcome.failure("tools/list response 'result' was not a Dictionary (got type=%d, value=%s)" % [typeof(inner), str(inner).left(120)])
 
-	# For regular tool calls, use tools/call with wrapped params
-	var request := _stdio_method_request("tools/call", {
-			"name": tool_name,
-			"arguments": arguments
-		})
+	var params := {"name": tool_name, "arguments": arguments}
+	if stdio_tool_metadata.is_valid():
+		var metadata: Dictionary = stdio_tool_metadata.call(context)
+		if not metadata.is_empty():
+			params["_meta"] = metadata
+	var request := _stdio_method_request("tools/call", params)
 
 	var call_generation := _process_generation
 	var response := await _stdio_request(request, timeout_sec, tool_name, context,

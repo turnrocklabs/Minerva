@@ -254,7 +254,7 @@ fn handle_send(params: &Value, id: Value, router: &Arc<Router>) -> RpcResponse {
     let terminal_id = args.get("terminal_id").and_then(|v| v.as_str()).unwrap_or("");
     let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
     let do_arm = args.get("arm").and_then(|v| v.as_bool()).unwrap_or(true);
-    let profile = args.get("profile").and_then(|v| v.as_str()).filter(|p| !p.is_empty());
+
     // The host refuses the body write when a person typed in the terminal
     // this recently; checked by the host at the moment of the write.
     let human_guard_ms = args.get("human_guard_ms").and_then(|v| v.as_u64()).filter(|g| *g > 0);
@@ -279,18 +279,25 @@ fn handle_send(params: &Value, id: Value, router: &Arc<Router>) -> RpcResponse {
     if text.is_empty() {
         return ok_response(id, tool_err("text is required"));
     }
-    if let Some(p) = profile {
-        if profiles::profile_get(p).is_none() {
-            return ok_response(id, tool_err(&format!(
-                "unknown profile '{p}'; use profiles_list to see options"
-            )));
-        }
-    }
+    let profile = match validated_profile_hint(args) {
+        Ok(profile) => profile,
+        Err(message) => return ok_response(id, tool_err(&message)),
+    };
 
     match send_core(terminal_id, text, do_arm, profile, gate_budget_ms, human_guard_ms, &guards, router) {
         Err(e) => ok_response(id, tool_err_value(send_error_payload(&e))),
         Ok(result) => ok_response(id, tool_ok(result)),
     }
+}
+
+fn validated_profile_hint(args: &Value) -> Result<Option<&str>, String> {
+    let profile = args.get("profile").and_then(Value::as_str).filter(|p| !p.is_empty());
+    if let Some(profile_id) = profile {
+        if profiles::profile_get(profile_id).is_none() {
+            return Err(format!("unknown profile '{profile_id}'; use profiles_list to see options"));
+        }
+    }
+    Ok(profile)
 }
 
 /// The error payload a failed send becomes, for every tool that sends.
@@ -645,6 +652,15 @@ fn send_core_with_mode(
         // nothing about the screen this write would land on.
         match send_gate::peek_writable(terminal_id, &cd, router) {
             Ok(screen) => {
+                if mode == SendMode::Submit && screen.as_ref().is_some_and(|(content, _)| {
+                    detector::collapsed_paste_in_composer(content, &cd).is_some()
+                }) {
+                    return Err(SendError {
+                        message: "The terminal already holds an unsubmitted paste. Clear or submit the draft first.".into(),
+                        held: true,
+                        outcome: Some("composer_not_empty".into()),
+                    });
+                }
                 if screen.is_some() {
                     gate_screen = screen;
                 }
@@ -771,6 +787,15 @@ fn send_core_with_mode(
             write["write_ticket"] = json!(ticket);
         }
         if mode == SendMode::Submit {
+            // The Codex TUI can split an unframed large write into 2048-byte
+            // reads and consume Enter as another part of the paste burst.
+            // One bracketed paste gives the composer the whole prompt once.
+            if gate_detection.as_ref().is_some_and(|cd| cd.composer_enter_recovery)
+                && body.len() > 2048
+                && !body.contains('\u{1b}')
+            {
+                write["text"] = json!(format!("\u{1b}[200~{body}\u{1b}[201~"));
+            }
             write["then_enter_after_ms"] = json!(SUBMIT_ENTER_PAUSE_MS);
         }
         router.call_capability_detailed("host.terminal.write", write)
@@ -853,6 +878,20 @@ fn send_core_with_mode(
         }
         _ => Value::Null,
     };
+
+    if confirmation["state"] == "stuck_in_composer" {
+        if armed {
+            watcher::disarm(terminal_id);
+        }
+        if let Some(taken) = slot.take() {
+            taken.end();
+        }
+        return Err(SendError {
+            message: "Prompt remains in the terminal composer after the bounded Enter retry.".into(),
+            held: true,
+            outcome: Some("stuck_in_composer".into()),
+        });
+    }
 
     Ok(SendOutcome {
         payload: json!({
@@ -1316,9 +1355,14 @@ fn handle_relay_ask(params: &Value, id: Value, router: &Arc<Router>) -> RpcRespo
     let do_redact = args.get("redact").and_then(|v| v.as_bool()).unwrap_or(true);
     let model = args.get("model").and_then(|v| v.as_str());
 
+    let profile = match validated_profile_hint(args) {
+        Ok(profile) => profile,
+        Err(message) => return ok_response(id, tool_err(&message)),
+    };
+
     match relay_ask_core(
         terminal_id, text, SendMode::Submit, GateHold::Wait, timeout_ms,
-        do_distill, do_redact, model, router,
+        do_distill, do_redact, model, profile, router,
     ) {
         // A refusal reaches the caller with the same structured keys a send
         // refusal carries: relay_ask is a send, and a hold is retryable.
@@ -1349,9 +1393,10 @@ fn relay_ask_core(
     do_distill: bool,
     do_redact: bool,
     model: Option<&str>,
+    profile_hint: Option<&str>,
     router: &Arc<Router>,
 ) -> Result<Value, SendError> {
-    let turn = start_turn(terminal_id, text, mode, hold, timeout_ms, router)?;
+    let turn = start_turn(terminal_id, text, mode, hold, timeout_ms, profile_hint, router)?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     match continue_turn(turn, deadline, false, do_distill, do_redact, model, None, router)? {
         AskProgress::Finished(result) => Ok(result),
@@ -1457,6 +1502,7 @@ fn start_turn(
     mode: SendMode,
     hold: GateHold,
     gate_budget_ms: u64,
+    profile_hint: Option<&str>,
     router: &Arc<Router>,
 ) -> Result<RunningTurn, SendError> {
     // Send + arm (auto-starts the watch when none exists).
@@ -1484,7 +1530,7 @@ fn start_turn(
     // The host's pane-mode guard applies here too; its verdict is not carried
     // back through the chat queue, which reports only the dispatch.
     let outcome = send_core_with_mode(
-        terminal_id, text, true, mode, hold, gate_budget_ms, None, human_guard, &guards, router,
+        terminal_id, text, true, mode, hold, gate_budget_ms, profile_hint, human_guard, &guards, router,
     )?;
     Ok(RunningTurn {
         watch_epoch: watch_before.or_else(|| watcher::watch_epoch(terminal_id)),
@@ -1862,6 +1908,7 @@ fn tools_list_schema() -> Value {
                     "type": "object",
                     "properties": {
                         "terminal_id": {"type": "string"},
+                        "profile": {"type": "string", "description": "Harness profile for an unwatched terminal. An existing watch keeps its profile."},
                         "text": {"type": "string", "description": "Message to send. Enter is handled automatically."},
                         "timeout_ms": {"type": "integer", "description": "How long to block (ms). Default 120000, clamped to [1000, 600000]."},
                         "distill": {"type": "boolean", "description": "When true, distil the answer to the conversational reply via host.providers.chat."},

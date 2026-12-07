@@ -71,6 +71,7 @@ static func build_install_record(plugin_id: String, skill_entry: Dictionary, uns
 		# Content fields.
 		"title": str(skill_entry.get("title", "")),
 		"summary": str(skill_entry.get("summary", "")),
+		"description": str(skill_entry.get("summary", "")),
 		# Manifest uses `system_prompt`; docket's column is `prompt_text` (shared
 		# with the prompt knowledge type).  Map at this boundary; the manifest's
 		# verbatim copy still lives in pristine_content below.
@@ -324,7 +325,7 @@ static func plan_reconcile(def, available_tools: Dictionary, docket_caller) -> D
 ##
 ## Returns counts, including `failed` for writes the store rejected:
 ##   {seeded, silent_updated, prompted_accepted, prompted_declined, deprecated, unchanged, failed}
-static func apply_reconcile(plan: Dictionary, decisions: Dictionary, docket_caller) -> Dictionary:
+static func apply_reconcile(plan: Dictionary, decisions: Dictionary, docket_caller: PluginSeedingDocket) -> Dictionary:
 	var seeded := 0
 	var silent_updated := 0
 	var prompted_accepted := 0
@@ -408,7 +409,7 @@ static func apply_reconcile(plan: Dictionary, decisions: Dictionary, docket_call
 
 ## Apply the new manifest content to an existing record, refreshing pristine_hash.
 ## Used by both silent_update (pristine path) and prompted_accept paths.
-static func _apply_overwrite(action_entry: Dictionary, docket_caller) -> bool:
+static func _apply_overwrite(action_entry: Dictionary, docket_caller: PluginSeedingDocket) -> bool:
 	var skill: Dictionary = action_entry.get("skill", {})
 	var unsatisfied: Array = action_entry.get("unsatisfied", [])
 	var record_id: String = str(action_entry.get("record_id", ""))
@@ -420,7 +421,7 @@ static func _apply_overwrite(action_entry: Dictionary, docket_caller) -> bool:
 	var optimization_copy: Dictionary = {}
 	if skill.get("optimization", {}) is Dictionary:
 		optimization_copy = (skill.get("optimization", {}) as Dictionary).duplicate(true)
-	var update_result = await docket_caller.call_tool("docket_update", {
+	var fields: Dictionary = {
 		"id": record_id,
 		"title": str(skill.get("title", "")),
 		"summary": str(skill.get("summary", "")),
@@ -438,8 +439,52 @@ static func _apply_overwrite(action_entry: Dictionary, docket_caller) -> bool:
 		"deprecated": false,
 		# Caller passes customised=true unchanged in the prompted-accept case;
 		# reconciler doesn't touch the customised flag here.
-	})
+	}
+	var existing: Dictionary = await docket_caller.call_tool("docket_get", {"id": record_id, "include": []})
+	if not _ok(existing):
+		return false
+	fields["description"] = updated_description(existing, skill)
+	if existing.has("revision"):
+		fields["if_revision"] = existing.revision
+	var update_result = await docket_caller.call_tool("docket_update", fields)
 	return update_result is Dictionary and not update_result.has("error")
+
+
+## Keep a description that was edited independently of the manifest summary.
+static func updated_description(existing: Dictionary, skill: Dictionary) -> String:
+	var description := str(existing.get("description", ""))
+	var previously_seeded: Dictionary = existing.get("pristine_content", {})
+	if description.strip_edges().is_empty() or (not existing.get("customised", false)
+			and description == str(previously_seeded.get("summary", ""))):
+		return str(skill.get("summary", ""))
+	return description
+
+
+## Upgrade existing skill records in the same master project as seed/install.
+## A fresh read and revision guard protect edits made while the host starts.
+static func backfill_descriptions(docket_caller: PluginSeedingDocket) -> void:
+	var listing: Dictionary = await docket_caller.call_tool("docket_query", {
+		"filter": {"type": "skill"}, "detail": "full",
+	})
+	if not _ok(listing):
+		push_warning("[PluginSkillSeeder] Unable to list skills for description backfill")
+		return
+	for item: Dictionary in listing.get("items", []):
+		if not str(item.get("source", "")).begins_with(PluginSkillRecordScript.SOURCE_PLUGIN_PREFIX):
+			continue
+		if not str(item.get("description", "")).strip_edges().is_empty() or str(item.get("summary", "")).strip_edges().is_empty():
+			continue
+		var record: Dictionary = await docket_caller.call_tool("docket_get", {"id": item.id, "include": []})
+		if not _ok(record) or not str(record.get("description", "")).strip_edges().is_empty():
+			continue
+		var summary := str(record.get("summary", ""))
+		if not str(record.get("source", "")).begins_with(PluginSkillRecordScript.SOURCE_PLUGIN_PREFIX) or summary.strip_edges().is_empty():
+			continue
+		var written: Dictionary = await docket_caller.call_tool("docket_update", {
+			"id": record.id, "description": summary, "if_revision": record.revision,
+		})
+		if not _ok(written):
+			push_warning("[PluginSkillSeeder] Could not backfill description for skill %s" % str(record.id))
 
 
 static func _ok(result) -> bool:

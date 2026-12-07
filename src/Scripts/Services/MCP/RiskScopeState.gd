@@ -22,19 +22,21 @@ func activate(scope_name: String, max_actions: int = 10, max_ttl_ms: int = 30000
 ## Returns true if the scope exists, has remaining actions, and is within TTL.
 ## Removes the scope and returns false if either condition is violated.
 func is_active(scope_name: String) -> bool:
-	if not _scopes.has(scope_name):
-		return false
+	if _remains_active(scope_name, 0):
+		return true
+	_scopes.erase(scope_name)
+	return false
 
-	var entry: Dictionary = _scopes[scope_name]
 
-	var expired_by_time: bool = Time.get_ticks_msec() >= entry["expires_at_ms"]
-	var expired_by_count: bool = entry["actions_remaining"] <= 0
+## Predict the scope state for the next policy decision without spending an action.
+func is_active_after_tick(scope_name: String) -> bool:
+	return _remains_active(scope_name, 1)
 
-	if expired_by_time or expired_by_count:
-		_scopes.erase(scope_name)
-		return false
 
-	return true
+func _remains_active(scope_name: String, actions_to_spend: int) -> bool:
+	var entry: Dictionary = _scopes.get(scope_name, {})
+	return not entry.is_empty() and entry["actions_remaining"] > actions_to_spend \
+		and Time.get_ticks_msec() < entry["expires_at_ms"]
 
 
 ## Called once per tool execution. Decrements action counts for all active

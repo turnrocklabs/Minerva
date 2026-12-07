@@ -4,6 +4,7 @@ extends PersistentWindow
 signal create_system_prompt_message(message)
 
 @onready var _selected_model_label: Label = %SelectedModelLabel
+@onready var _workspace_directory: LineEdit = %WorkspaceDirectory
 @onready var _chat_generation_settings: CoreGenerationSettings = %CoreGenerationSettings
 @onready var _model_generation_settings: CoreGenerationSettings = %ModelGenerationSettings
 @onready var _model_reasoning_settings: ModelReasoningSettings = %ModelReasoningSettings
@@ -79,6 +80,8 @@ func load_current_chat_settings() -> void:
 		%MaxToolRoundsSpinBox.value = 10
 		%AutoContinueCheckButton.button_pressed = true
 		%AllowedDirsTextEdit.text = ""
+		_workspace_directory.text = ""
+		_workspace_directory.editable = false
 		%AgenticSystemPromptTextEdit.text = ""
 		%AgenticSystemPromptEnabledCheckButton.button_pressed = true
 		# Tool result truncation (0 = use default)
@@ -99,6 +102,8 @@ func load_current_chat_settings() -> void:
 
 	var current_tab: int = SingletonObject.Chats.current_tab
 	_bind_history(SingletonObject.ChatList[current_tab])
+	_workspace_directory.text = current_chat_tab_ref.WorkspaceDirectory
+	_workspace_directory.editable = true
 	current_chat_tab_ref.retire_chat_generation()
 
 	# Load system prompt if used, otherwise clear it
@@ -166,6 +171,14 @@ func _ready() -> void:
 
 
 func _on_accept_button_pressed() -> void:
+	if current_chat_tab_ref != null:
+		var directory := _workspace_directory.text.strip_edges()
+		if not directory.is_empty() and (not directory.is_absolute_path() or not DirAccess.dir_exists_absolute(directory)):
+			SingletonObject.create_toast_notification("Choose an existing absolute workspace folder.", ToastNotification.Type.WARNING)
+			_workspace_directory.grab_focus()
+			return
+		if current_chat_tab_ref.WorkspaceDirectory != directory:
+			current_chat_tab_ref.WorkspaceDirectory = directory
 	var system_prompt_text = %SystemPromptTextEdit.text
 	create_system_prompt_message.emit(system_prompt_text)
 	hide()
@@ -210,6 +223,8 @@ func _on_about_to_popup() -> void:
 	if SingletonObject.ChatList.size() > 0:
 		var current_tab: int = SingletonObject.Chats.current_tab
 		_bind_history(SingletonObject.ChatList[current_tab])
+		_workspace_directory.text = current_chat_tab_ref.WorkspaceDirectory
+		_workspace_directory.editable = true
 		if current_chat_tab_ref.HasUsedSystemPrompt:
 			var chat_item = SingletonObject.Chats.get_first_chat_item()
 			%SystemPromptTextEdit.text = chat_item.Message

@@ -478,6 +478,16 @@ pub fn arm(terminal_id: &str, snapshot: Option<(&str, u64)>) -> bool {
     found
 }
 
+/// Withdraw a one-shot wake when confirmation proved the write is still
+/// sitting in the composer. The watch and its profile remain available.
+pub fn disarm(terminal_id: &str) {
+    if let Some(session) = get_sessions().lock().unwrap().get(terminal_id) {
+        let mut state = session.lock().unwrap();
+        state.armed = false;
+        state.gate_open = false;
+    }
+}
+
 /// Hash of a screen dump, for the gate's armed change check. Identity only —
 /// two samples compare equal iff the rendered text is identical.
 fn content_hash(content: &str) -> u64 {
@@ -905,7 +915,8 @@ fn watch_loop(
                     };
                     if det.cause == WakeCause::TurnCompleted
                         && det.method == DetectionMethod::SettlePrompt
-                        && (!gate_open || waiting_for_answer)
+                        && (!gate_open || waiting_for_answer
+                            || detector::collapsed_paste_in_composer(content, &cd).is_some())
                     {
                         log::debug!(
                             "watch_loop: {terminal_id} settle_prompt gated \
