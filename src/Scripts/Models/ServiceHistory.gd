@@ -66,6 +66,10 @@ var DisabledTools: Array[String] = []:
 var AllowedDirectories: Array[String] = []:
 	set(value): SingletonObject.call_deferred("save_state", false); AllowedDirectories = value
 
+## Host-owned default directory for this chat’s Codetools calls.
+var WorkspaceDirectory: String = "":
+	set(value): SingletonObject.call_deferred("save_state", false); WorkspaceDirectory = value
+
 ## Agentic system prompt - used instead of regular system prompt when agent mode is enabled
 var AgenticSystemPrompt: String = "":
 	set(value): SingletonObject.call_deferred("save_state", false); AgenticSystemPrompt = value
@@ -253,6 +257,7 @@ static var SERIALIZER_FIELDS = [
 	"AutoContinueToolCalls",
 	"DisabledTools",
 	"AllowedDirectories",
+	"WorkspaceDirectory",
 	"AgenticSystemPrompt",
 	"AgenticSystemPromptEnabled",
 	"AgentMaxToolResultLength",
@@ -431,6 +436,7 @@ func Serialize() -> Dictionary:
 		"AutoContinueToolCalls": AutoContinueToolCalls,
 		"DisabledTools": DisabledTools,
 		"AllowedDirectories": AllowedDirectories,
+		"WorkspaceDirectory": WorkspaceDirectory,
 		"AgenticSystemPrompt": AgenticSystemPrompt,
 		"AgenticSystemPromptEnabled": AgenticSystemPromptEnabled,
 		"AgentMaxToolResultLength": AgentMaxToolResultLength,
@@ -550,6 +556,8 @@ static func Deserialize(data: Dictionary) -> ServiceHistory:
 	if data.has("AllowedDirectories"):
 		var allowed = data.get("AllowedDirectories", [])
 		history.AllowedDirectories.assign(allowed)
+	if data.has("WorkspaceDirectory"):
+		history.WorkspaceDirectory = str(data.get("WorkspaceDirectory", ""))
 	if data.has("AgenticSystemPrompt"):
 		history.AgenticSystemPrompt = data.get("AgenticSystemPrompt", "")
 	if data.has("AgenticSystemPromptEnabled"):

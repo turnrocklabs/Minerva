@@ -1122,6 +1122,8 @@ func _start_plugin_now(id: String, docket_start: int = 0) -> Dictionary:
 	# Create and configure the connection.
 	var conn := _create_connection(def.id, "", MCPServerConnection.TransportType.STDIO)
 	conn.configure_stdio(command, resolved_args)
+	if id == "codetools":
+		conn.stdio_tool_metadata = _codetools_workspace_metadata
 
 	# Tag the connection with the plugin id so _stdio_request can pass it to the handler.
 	conn.plugin_id = id
@@ -1305,6 +1307,18 @@ func check_backend_tool(id: String, tool: String, arguments: Dictionary, caller:
 	else:
 		answer = await guard.call(tool, arguments, caller, write_binding)
 	return answer if answer is String else "the host could not check the call of %s" % tool
+
+
+static func _codetools_workspace_metadata(context: MCPExecutionContext) -> Dictionary:
+	if context == null or context.caller_chat_id.is_empty():
+		return {}
+	var history: ServiceHistory = MCPToolUtils.find_chat_by_id(context.caller_chat_id)
+	if history == null:
+		return {}
+	var directory := history.WorkspaceDirectory
+	if directory.is_empty() and history.PassthroughMode:
+		directory = history.PassthroughCwd
+	return {"imrans-lab/codetools-workspace": {"chat_id": history.HistoryId, "directory": directory}}
 
 
 func _owns_runtime_connection(id: String, connection) -> bool:

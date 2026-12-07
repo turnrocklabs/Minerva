@@ -312,6 +312,15 @@ placeholder_text = "/home/user/projects
 /tmp/safe-work"
 wrap_mode = 1
 
+[node name="WorkspaceLabel" type="Label" parent="MarginContainer/MainVBox/TabContainer/ThisChat/ChatSettings/AgenticSettings"]
+layout_mode = 2
+text = "Codetools workspace folder"
+
+[node name="WorkspaceDirectory" type="LineEdit" parent="MarginContainer/MainVBox/TabContainer/ThisChat/ChatSettings/AgenticSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "Absolute path (optional)"
+
 [node name="MaxToolResultHBox" type="HBoxContainer" parent="MarginContainer/MainVBox/TabContainer/ThisChat/ChatSettings/AgenticSettings" unique_id=782306496]
 layout_mode = 2
 
