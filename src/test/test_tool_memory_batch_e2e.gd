@@ -8,6 +8,7 @@ extends "res://Scripts/Services/Providers/PluginProvider.gd"
 var requests: Array[Array] = []
 var history: ServiceHistory
 var artifact_id := ""
+var retained_after_reorder: Array = []
 
 func Format(item: ChatHistoryItem) -> Variant:
 	return {"text": item.Message, "id": item.ToolCallId, "calls": item.ToolCalls.duplicate(true)}
@@ -29,6 +30,9 @@ func generate_content(prompt: Array[Variant], _params: Dictionary = {}) -> BotRe
 			var result := items[last]
 			items[last] = items[last - 1]
 			items[last - 1] = result
+			for item: ChatHistoryItem in history.tool_memory_manager.project(history, self):
+				if item.Role == ChatHistoryItem.ChatRole.TOOL:
+					retained_after_reorder.append(item.ToolCallId)
 			response.tool_calls.assign([_note("live-a"), _note("live-b")])
 		3:
 			response.tool_calls.append({"id": "retrieve", "name": "minerva_read_agent_note",
@@ -107,6 +111,8 @@ func _run() -> void:
 	var requests: Array = provider.requests
 	_check("both continuations and the archive read ran", requests.size() == 4 and receipts.size() == 5)
 	if requests.size() >= 3:
+		_check("out-of-order persisted results both stay retained before retirement",
+			provider.retained_after_reorder == ["old-b", "old-a"])
 		var first: Array = requests[1]
 		var second: Array = requests[2]
 		_check("first batch survives once and legacy summary is ignored",

@@ -71,7 +71,7 @@ func _exercise(codex: String, claude: String) -> void:
 	_check("real Codex showed a pending paste without a completed relay call", marker_seen)
 	var long_result := await _wait_for_reply(call)
 	_check("unwatched relay_ask uses Codex and returns post-submit output",
-		str(long_result.get("answer", "")).contains(RESPONSE)
+		str(long_result.get("answer", "")).contains(_marker(long_prompt))
 		and (await _relay("watch_status", {"terminal_id": terminal_id})).get("status", {}).get("profile_id") == "codex",
 		long_result)
 	_check("long prompt reaches the model once, byte for byte", _submissions(long_prompt, "codex") == 1)
@@ -80,7 +80,7 @@ func _exercise(codex: String, claude: String) -> void:
 	var short_result := await _relay("relay_ask", {"terminal_id": terminal_id, "text": short,
 		"profile": "claude", "timeout_ms": 15000})
 	_check("short Codex turn preserves an existing profile",
-		str(short_result.get("answer", "")).contains(RESPONSE)
+		str(short_result.get("answer", "")).contains(_marker(short)) and _submissions(short, "codex") == 1
 		and (await _relay("watch_status", {"terminal_id": terminal_id})).get("status", {}).get("profile_id") == "codex",
 		short_result)
 
@@ -100,7 +100,7 @@ func _exercise(codex: String, claude: String) -> void:
 		var claude_result := await _relay("relay_ask", {"terminal_id": claude_id, "text": text,
 			"profile": "claude", "timeout_ms": 15000})
 		_check("short Claude turn returns the model result once",
-			str(claude_result.get("answer", "")).contains(RESPONSE) and _submissions(text, "claude") == 1,
+			str(claude_result.get("answer", "")).contains(_marker(text)) and _submissions(text, "claude") == 1,
 			claude_result)
 
 
@@ -161,6 +161,10 @@ func _wait_for_reply(call: Dictionary) -> Dictionary:
 func _screen(id: String) -> String:
 	var read: Dictionary = await _mcp.execute_tool("minerva_terminal_read", {"terminal_id": id})
 	return str(read.get("content", ""))
+
+
+func _marker(prompt: String) -> String:
+	return RESPONSE + "_" + prompt.sha256_text().left(10)
 
 
 func _submissions(prompt: String, harness: String) -> int:

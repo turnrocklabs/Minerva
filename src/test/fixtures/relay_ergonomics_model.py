@@ -24,15 +24,15 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         request = json.loads(self.rfile.read(int(self.headers.get("content-length", "0"))))
         if self.path.endswith("/responses"):
-            self._record(request.get("input", []), "codex")
-            self._responses()
+            reply = self._record(request.get("input", []), "codex")
+            self._responses(reply)
         elif self.path.endswith("/messages"):
-            self._record(request.get("messages", []), "claude")
-            self._messages()
+            reply = self._record(request.get("messages", []), "claude")
+            self._messages(reply)
         else:
             self._json({"ok": True})
 
-    def _record(self, entries: list[dict[str, Any]], harness: str) -> None:
+    def _record(self, entries: list[dict[str, Any]], harness: str) -> str:
         for item in reversed(entries):
             if item.get("role") != "user":
                 continue
@@ -43,18 +43,17 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 parts = [content]
             for part in parts:
                 if part.startswith("relay-fixture-"):
+                    digest = hashlib.sha256(part.encode()).hexdigest()
                     with self.receipt.open("a", encoding="utf-8") as stream:
-                        stream.write(json.dumps({
-                            "harness": harness,
-                            "hash": hashlib.sha256(part.encode()).hexdigest(),
-                        }) + "\n")
-                    return
+                        stream.write(json.dumps({"harness": harness, "hash": digest}) + "\n")
+                    return REPLY + "_" + digest[:10]
+        return REPLY
 
-    def _responses(self) -> None:
+    def _responses(self, reply: str) -> None:
         item = {
             "id": "msg_fixture", "type": "message", "role": "assistant",
             "status": "completed",
-            "content": [{"type": "output_text", "text": REPLY, "annotations": []}],
+            "content": [{"type": "output_text", "text": reply, "annotations": []}],
         }
         response = {
             "id": "resp_fixture", "object": "response", "status": "completed",
@@ -66,12 +65,12 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self._stream([
             ("response.created", {"response": dict(response, status="in_progress", output=[])}),
             ("response.output_item.added", {"output_index": 0, "item": dict(item, status="in_progress", content=[])}),
-            ("response.output_text.delta", {"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": REPLY}),
+            ("response.output_text.delta", {"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": reply}),
             ("response.output_item.done", {"output_index": 0, "item": item}),
             ("response.completed", {"response": response}),
         ])
 
-    def _messages(self) -> None:
+    def _messages(self, reply: str) -> None:
         self._stream([
             ("message_start", {"message": {
                 "id": "msg_fixture", "type": "message", "role": "assistant",
@@ -79,7 +78,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 0},
             }}),
             ("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
-            ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": REPLY}}),
+            ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": reply}}),
             ("content_block_stop", {"index": 0}),
             ("message_delta", {"delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 1}}),
             ("message_stop", {}),

@@ -14,12 +14,10 @@ func _run() -> void:
 	var node: Node = root.get_node("SingletonObject")
 	var mcp = node.get_mcp_manager()
 	mcp.connect_minerva_server()
-	await _buffered_reads(mcp)
-
-	var manifest := OS.get_environment("MINERVA_ERGONOMICS_DOCKET_MANIFEST")
-	_check("Docket release manifest supplied", not manifest.is_empty() and FileAccess.file_exists(manifest))
-	if not manifest.is_empty() and FileAccess.file_exists(manifest):
-		await _skills(node, mcp, manifest)
+	var archive := OS.get_environment("MINERVA_ERGONOMICS_DOCKET_ARCHIVE")
+	_check("Docket release archive supplied", not archive.is_empty() and FileAccess.file_exists(archive))
+	if not archive.is_empty() and FileAccess.file_exists(archive):
+		await _skills(node, mcp, archive)
 	print("=== Skills and buffered range E2E: %d passed, %d failed ===" % [_passed, _failed])
 	quit(1 if _failed > 0 or _passed == 0 else 0)
 
@@ -60,19 +58,31 @@ func _buffered_reads(mcp) -> void:
 		and empty.get("start_line") == 0 and empty.get("end_line") == 0)
 
 
-func _skills(node: Node, mcp, manifest: String) -> void:
+func _skills(node: Node, mcp, archive: String) -> void:
 	var pm = node.plugin_manager
 	var host = node.docket_host
-	var installed: Dictionary = await pm.install_plugin(manifest, true)
+	var helper = load("res://test/marketplace_test_helpers.gd").new(self)
+	var directory := archive.get_base_dir()
+	var port: int = helper.random_high_port()
+	if not await helper.start_http_server(directory, port):
+		_check("Docket release fixture server started", false)
+		return
+	var client: Node = load("res://Scripts/Services/Plugins/MarketplaceClient.gd").new()
+	root.add_child(client)
+	var installed: Dictionary = await client.install_from_url(
+		"http://127.0.0.1:%d/%s" % [port, archive.get_file()], pm, true)
 	var started: Dictionary = await pm.start_plugin("docket") if not installed.has("error") else installed
-	var deadline := Time.get_ticks_msec() + 30000
+	var deadline := Time.get_ticks_msec() + 20000
 	while not host.state in ["ready", "degraded"] and Time.get_ticks_msec() < deadline:
 		await create_timer(0.05).timeout
 	_check("actual Docket process and master opened",
 		not started.has("error") and not host.master_project().is_empty())
+	client.queue_free()
+	helper.teardown()
 	if started.has("error") or host.master_project().is_empty():
 		printerr("Docket setup: ", started)
 		return
+	await _buffered_reads(mcp)
 
 	var seeder: Script = load("res://Scripts/Services/Plugins/PluginSkillSeeder.gd")
 	var caller_script: Script = load("res://Scripts/Services/Plugins/PluginSeedingDocket.gd")
