@@ -166,7 +166,7 @@ QUARANTINED_TESTS=(
 )
 REQUIRED_DOCKET_TESTS=(test/test_required_docket.gd)
 # These plan E2Es require explicit local fixture executables.
-ERGONOMICS_LIVE_TESTS=(test/test_skill_and_buffered_ranges_e2e.gd)
+ERGONOMICS_LIVE_TESTS=(test/test_skill_and_buffered_ranges_e2e.gd test/test_relay_profile_submit_e2e.gd)
 PLUGIN_TESTS=(
 	test/test_cad_evaluate_render.gd
 	test/test_presentation_deck_render.gd

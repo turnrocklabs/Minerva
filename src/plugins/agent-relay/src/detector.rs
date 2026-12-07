@@ -551,6 +551,21 @@ pub fn confirm_submit(
     cd: &CompiledDetection,
     baseline: Option<&str>,
 ) -> SubmitState {
+    if let Some(chars) = collapsed_paste_in_composer(screen, cd) {
+        if let Some(reason) = hold_reason(screen, cd) {
+            return SubmitState::Held(reason);
+        }
+        // Codex renders a count in place of the actual input. Only retry
+        // Enter for a paste that could be this write, never for an arbitrary
+        // occupied composer.
+        return if chars == body.chars().count()
+            && !has_active_spinner(last_n_lines(screen, 40), &cd.spinner_glyphs)
+        {
+            SubmitState::StuckInComposer
+        } else {
+            SubmitState::Unconfirmed
+        };
+    }
     // The hint alone, not turn_running: a running row with text still in the
     // composer is exactly a message NOT yet submitted (queue screen 02).
     if has_active_spinner(last_n_lines(screen, 40), &cd.spinner_glyphs) {
@@ -723,6 +738,20 @@ pub fn slice_from_echo(wide: &str, sent: &str) -> Option<String> {
         from += 1;
     }
     Some(lines[from..].join("\n"))
+}
+
+/// Codex puts a collapsed paste on the live prompt row. An identical
+/// marker above the last prompt belongs to transcript history.
+pub fn collapsed_paste_in_composer(screen: &str, cd: &CompiledDetection) -> Option<usize> {
+    if !cd.composer_enter_recovery {
+        return None;
+    }
+    let row = screen.lines().filter(|line| cd.prompt_box.is_match(line)).last()?;
+    normalize_row(row)
+        .strip_prefix("[Pasted Content ")?
+        .strip_suffix(" chars]")?
+        .parse()
+        .ok()
 }
 
 /// A submitted Codex prompt must advance beyond its draft or echo before
