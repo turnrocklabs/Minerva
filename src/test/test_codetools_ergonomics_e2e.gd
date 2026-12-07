@@ -24,9 +24,9 @@ func _run() -> void:
 		return
 	var work := ProjectSettings.globalize_path("user://codetools-ergonomics")
 	DirAccess.make_dir_recursive_absolute(work)
-	var seed := ProjectSettings.globalize_path("res://test/fixtures/codetools_ergonomics_seed.py")
+	var seed_script := ProjectSettings.globalize_path("res://test/fixtures/codetools_ergonomics_seed.py")
 	var seed_log: Array = []
-	var seeded := OS.execute("python3", [seed, plugin.path_join("worker"), work], seed_log, true)
+	var seeded := OS.execute("python3", [seed_script, plugin.path_join("worker"), work], seed_log, true)
 	_check("distinct SQLite stores seeded through CodeMagicStore", seeded == 0, seed_log)
 	OS.set_environment("CODETOOLS_DB", work.path_join("env.sqlite"))
 	var manager = host.plugin_manager
