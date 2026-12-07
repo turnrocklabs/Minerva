@@ -559,7 +559,7 @@ fn passthrough_ask(
     router: &Arc<Router>,
 ) -> Result<AskProgress, SendError> {
     let gate_budget = deadline.saturating_duration_since(Instant::now()).as_millis() as u64;
-    let turn = start_turn(terminal_id, text, mode, hold, gate_budget, router)?;
+    let turn = start_turn(terminal_id, text, mode, hold, gate_budget, None, router)?;
     // distill OFF — passthrough is verbatim; redact stays on: secrets never
     // enter chat history.
     continue_turn(turn, deadline, true, false, true, None, operation_token, router)

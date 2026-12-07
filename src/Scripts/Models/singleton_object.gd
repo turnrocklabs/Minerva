@@ -2632,6 +2632,21 @@ func save_state(state: bool):
 	saved_state = state
 	updated_save_state.emit("", state)
 
+## Unsaved project work needs both the dirty flag and some content: a project
+## with no note and no chat message is blank, and blank is never unsaved.
+func has_unsaved_project_work() -> bool:
+	return not saved_state and project_has_content()
+
+func project_has_content() -> bool:
+	for history: ChatHistory in ChatList:
+		if not history.HistoryItemList.is_empty():
+			return true
+	if notes_container:
+		for i in notes_container.get_tab_count():
+			if not notes_container.get_notes(i).is_empty():
+				return true
+	return false
+
 
 #endregion Project Management
 

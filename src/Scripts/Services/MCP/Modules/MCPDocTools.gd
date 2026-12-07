@@ -36,11 +36,13 @@ func get_tool_names() -> Array[String]:
 
 func register_tools() -> void:
 	server._register_tool("minerva_doc_read",
-		"Read a document's text. Pass `document_id`, `view_id`, `path` (absolute file path), or an unambiguous `editor_name`. Path-keyed reads load from disk into the registry on first access. Editor-keyed reads return the visible text of an editor tab — works for both path-bound and anonymous (unsaved) editors. The reply advertises supported_operations. Structured plugin documents advertise write_guidance; follow it. Returns not_found when neither buffer, file, nor named editor exists.",
+		"Read a document's text. Pass `document_id`, `view_id`, `path` (absolute file path), or an unambiguous `editor_name`. Path-keyed reads load from disk into the registry on first access. Editor-keyed reads return the visible text of an editor tab — works for both path-bound and anonymous (unsaved) editors. The reply advertises supported_operations. Structured plugin documents advertise write_guidance; follow it. Read optional 1-based inclusive line bounds without saving or changing the document version. Ranged results report total_lines, actual bounds, and clamped. Empty text has zero lines; a final newline leaves an empty final line. Returns not_found when neither buffer, file, nor named editor exists.",
 		_dual_key_schema({
 			"text": {"type": "string"},
 			"version": {"type": "integer"},
 			"dirty": {"type": "boolean"},
+			"start_line": {"type": "integer", "minimum": 1, "description": "First buffered line to return, inclusive. Defaults to 1."},
+			"end_line": {"type": "integer", "minimum": 1, "description": "Last buffered line to return, inclusive. Defaults to the final line and clamps to it."},
 		}, []), "documents")
 
 	server._register_tool("minerva_doc_write",
@@ -413,7 +415,7 @@ func _doc_read(args: Dictionary) -> Dictionary:
 				if save_payload is Dictionary and save_payload.has("last_eval"):
 					read_ok["last_eval"] = save_payload["last_eval"]
 			read_ok.merge(_target_metadata(t))
-			return _ok(read_ok)
+			return _doc_read_result(read_ok, args)
 		KIND_TEXT_LOCAL:
 			var editor = t.editor
 			var local_read := {
@@ -424,7 +426,7 @@ func _doc_read(args: Dictionary) -> Dictionary:
 				"editor_name": t.editor_name,
 			}
 			local_read.merge(_target_metadata(t))
-			return _ok(local_read)
+			return _doc_read_result(local_read, args)
 		KIND_PLUGIN_SCENE:
 			# host_owned: round-trip the plugin's _on_panel_save_request → JSON.
 			var editor2 = t.editor
@@ -448,7 +450,7 @@ func _doc_read(args: Dictionary) -> Dictionary:
 				"editor_name": t.editor_name,
 			}
 			scene_read.merge(_target_metadata(t))
-			return _ok(scene_read)
+			return _doc_read_result(scene_read, args)
 	return _err("unhandled kind: %s" % t.kind)
 
 
@@ -457,6 +459,45 @@ func _doc_read(args: Dictionary) -> Dictionary:
 # real (versioned) buffers; anonymous TEXT editors have no version.
 func _version_guard(args: Dictionary, buf: DocumentBuffer) -> Dictionary:
 	return DocVersionGuard.check(args, buf.version, buf.file_path)
+
+
+func _doc_read_result(result: Dictionary, args: Dictionary) -> Dictionary:
+	if not args.has("start_line") and not args.has("end_line"):
+		return _ok(result)
+	var bounds: Dictionary[String, int] = {}
+	for key: String in ["start_line", "end_line"]:
+		if not args.has(key):
+			continue
+		var value: Variant = args[key]
+		if value is int and value > 0:
+			bounds[key] = value
+			continue
+		# Godot represents JSON numbers as floats before schema normalization.
+		if value is float:
+			var number: float = value
+			if number >= 1.0 and number < 9223372036854775808.0 and number == floorf(number):
+				bounds[key] = int(number)
+				continue
+		return _err("%s must be a positive integer" % key)
+	var start: int = bounds.get("start_line", 1)
+	var text: String = result.text
+	var lines := text.split("\n") if not text.is_empty() else PackedStringArray()
+	var total_lines := lines.size()
+	var end: int = bounds.get("end_line", total_lines)
+	if args.has("end_line") and end < start:
+		return _err("end_line must be greater than or equal to start_line")
+	if args.has("start_line") and start > total_lines:
+		return _err("start_line exceeds total_lines (%d)" % total_lines)
+	var actual_end := mini(end, total_lines)
+	var selected := lines.slice(start - 1, actual_end) if total_lines > 0 else PackedStringArray()
+	if not selected.is_empty() and actual_end < total_lines:
+		selected[-1] = selected[-1].trim_suffix("\r")
+	result["text"] = "\n".join(selected)
+	result["start_line"] = start if total_lines > 0 else 0
+	result["end_line"] = actual_end
+	result["total_lines"] = total_lines
+	result["clamped"] = actual_end < end
+	return _ok(result)
 
 
 func _doc_write(args: Dictionary) -> Dictionary:

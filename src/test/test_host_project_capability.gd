@@ -77,9 +77,25 @@ func _run() -> void:
 	check("open echoes opened path", str((ok.get("result", {}) as Dictionary).get("opened", "")) == p)
 	DirAccess.remove_absolute(p)
 
-	# open: refuses when dirty, unless discard_unsaved.
+	# A blank project (no note, no chat message) is never unsaved, even with
+	# the dirty flag set: open proceeds and current reports clean.
+	var saved_chats: Array = so.ChatList.duplicate()
+	so.ChatList.clear()
 	so.saved_state = false
 	var p2 := _tmp_minproj("dirty")
+	var blank: Dictionary = broker._handle_host_project_open("tester", {"path": p2})
+	check("open proceeds on a blank dirty project", blank.get("success", false), str(blank))
+	var cur_blank: Dictionary = broker._handle_host_project_current("tester", {})
+	check("current reports a blank project clean",
+		(cur_blank.get("result", {}) as Dictionary).get("dirty", true) == false)
+
+	# One chat message makes the dirty flag real: open refuses unless discard_unsaved.
+	# Model classes load at run time: the autoload global is not registered when
+	# this file compiles.
+	var chat = load("res://Scripts/Models/ChatHistory.gd").new(null, "unsaved-chat")
+	chat.HistoryItemList.append(load("res://Scripts/Models/ChatHistoryItem.gd").new())
+	so.ChatList.append(chat)
+	so.saved_state = false
 	var refused: Dictionary = broker._handle_host_project_open("tester", {"path": p2})
 	check("open refuses when dirty",
 		not refused.get("success", true) and refused.get("needs_save", false), str(refused))
@@ -90,6 +106,7 @@ func _run() -> void:
 	# dirty is reflected by current.
 	var cur2: Dictionary = broker._handle_host_project_current("tester", {})
 	check("current reports dirty", (cur2.get("result", {}) as Dictionary).get("dirty", false) == true)
+	so.ChatList.assign(saved_chats)
 
 	# Restore.
 	so.saved_state = saved

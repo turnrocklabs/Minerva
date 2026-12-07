@@ -248,7 +248,9 @@ func test_floating_summary_reaches_retained_latest_tool():
 	var projected_latest: ChatHistoryItem = projected.back()
 
 	check("retained latest tool receives floating summary and current result",
-		projected_latest.Message == "[tm]\nprior tool facts\n\n[cur]\nAdded row for Anker cable")
+		projected_latest.Message.begins_with("[tm]\nsearch_amazon:")
+		and projected_latest.Message.ends_with("[cur]\nAdded row for Anker cable")
+		and not projected_latest.Message.contains("prior tool facts"))
 	check("retained tool protocol identity survives summary injection",
 		projected_latest.Role == ChatHistoryItem.ChatRole.TOOL
 		and projected_latest.ToolCallId == "call_3"

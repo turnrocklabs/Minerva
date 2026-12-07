@@ -72,11 +72,6 @@ func search(query: String, category: String = "", limit: int = 5, plugin_id: Str
 	if _tool_schemas.has(query) and _matches(query, category, plugin_id):
 		return [_format_result(query)]
 
-	# Also try with minerva_ prefix
-	var prefixed: String = "minerva_" + query if not query.begins_with("minerva_") else query
-	if _tool_schemas.has(prefixed) and _matches(prefixed, category, plugin_id):
-		return [_format_result(prefixed)]
-
 	# Keyword search
 	var scores: Dictionary = {}  # tool_name → match count
 	var query_words: PackedStringArray = query.to_lower().replace("_", " ").split(" ", false)
@@ -97,19 +92,28 @@ func search(query: String, category: String = "", limit: int = 5, plugin_id: Str
 				for tool_name in _keyword_index[indexed_word]:
 					scores[tool_name] = scores.get(tool_name, 0) + 1
 
-	# Origin and functional category are independent, exact filters.
-	if not category.is_empty() or not plugin_id.is_empty():
-		var filtered: Dictionary = {}
-		for tool_name: String in scores:
-			if _matches(tool_name, category, plugin_id):
-				filtered[tool_name] = scores[tool_name]
-		scores = filtered
-
-	# Sort by score descending
-	var sorted_tools: Array = []
-	for tool_name in scores:
-		sorted_tools.append({"name": tool_name, "score": scores[tool_name]})
-	sorted_tools.sort_custom(func(a, b): return a.score > b.score)
+	var phrase := " ".join(query_words)
+	var sorted_tools: Array[Dictionary] = []
+	for name: String in _tool_meta:
+		if not _matches(name, category, plugin_id):
+			continue
+		var normalized := name.to_lower().trim_prefix("minerva_").replace("_", " ")
+		var rank := 0
+		if normalized == phrase:
+			rank = 3
+		elif (" " + normalized + " ").contains(" " + phrase + " "):
+			rank = 2
+		elif normalized.contains(phrase):
+			rank = 1
+		var score: int = scores.get(name, 0)
+		if rank > 0 or score > 0:
+			sorted_tools.append({"name": name, "rank": rank, "score": score})
+	sorted_tools.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.rank != b.rank:
+			return a.rank > b.rank
+		if a.score != b.score:
+			return a.score > b.score
+		return str(a.name) < str(b.name))
 
 	# Suppress native tools unless query explicitly requests them.
 	# Tools with "_native_" in their name require explicit OS-level permissions
@@ -127,6 +131,10 @@ func search(query: String, category: String = "", limit: int = 5, plugin_id: Str
 		results.append(_format_result(tname))
 
 	return results
+
+
+func exact(name: String) -> Dictionary:
+	return _format_result(name) if _tool_meta.has(name) else {}
 
 
 func get_all_tools_summary() -> Array[Dictionary]:
