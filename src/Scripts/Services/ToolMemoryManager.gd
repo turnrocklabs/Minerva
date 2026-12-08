@@ -554,13 +554,13 @@ class ToolBatch:
 		var result_keys := PackedStringArray()
 		for index: int in results:
 			var item: ChatHistoryItem = items[index]
-			var reference := item.ToolArtifactNoteId
-			if reference.is_empty():
+			var artifact_key := item.ToolArtifactNoteId
+			if artifact_key.is_empty():
 				# Older chats may have a result but no artifact note.
-				reference = item.Message.sha256_text()
-			result_keys.append("%s:%s" % [item.ToolCallId, reference])
+				artifact_key = item.Message.sha256_text()
+			result_keys.append("%s:%s" % [item.ToolCallId, artifact_key])
 		result_keys.sort()
-		return JSON.stringify([items[start].Id, result_keys]).sha256_text()
+		return JSON.stringify(result_keys).sha256_text()
 
 
 class ToolChain:
@@ -652,8 +652,13 @@ func retire_for_budget(history: ServiceHistory, provider: BaseProvider, input: i
 	var evidence := select_result_evidence(items, max_evidence_chars)
 	var evidence_index: int = -1 if predicate.is_valid() else evidence.get("index", -1)
 	var estimated := input
-	for batch: ToolBatch in _scan_tool_batches(items).batches:
-		if estimated <= target:
+	var batches := _scan_tool_batches(items).batches
+	var newest_completed: ToolBatch
+	for batch: ToolBatch in batches:
+		if batch.complete():
+			newest_completed = batch
+	for batch: ToolBatch in batches:
+		if estimated <= target or batch == newest_completed:
 			break
 		if not batch.complete():
 			continue

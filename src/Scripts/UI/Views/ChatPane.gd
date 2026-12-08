@@ -3389,19 +3389,6 @@ static func _execute_with_document_recovery(mcp_manager, unsupported_guard,
 ## @param user_history_item: The user's message, for emitting response_arrived at the end
 ## `turn_token`, when given, is the turn the tool calls belong to: a turn
 ## stopped while its continuation prompt is built sends nothing more.
-func _generate_agent_continuation(history: ChatHistory, prompt: Array[Variant], recovery_note: String) -> BotResponse:
-	var provider: BaseProvider = history.provider
-	var has_system_prompt: bool = "system_prompt" in provider
-	var saved_system_prompt: String = str(provider.get("system_prompt")) if has_system_prompt else ""
-	var override_system_prompt: bool = not recovery_note.is_empty() and has_system_prompt and provider.supports_system_prompt
-	if override_system_prompt:
-		provider.set("system_prompt", _context_system_prompt(history) + "\n\n" + recovery_note)
-	var response: BotResponse = await generate_content_from_provider(history, prompt, null, provider)
-	if override_system_prompt:
-		provider.set("system_prompt", saved_system_prompt)
-	return response
-
-
 func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: int = 0,
 					   accumulator_chi: ChatHistoryItem = null,
 					   user_history_item: ChatHistoryItem = null,
@@ -3628,7 +3615,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 		model_chi.rendered_node.loading_append = true
 
 	# Get LLM's response to tool results
-	var continuation_response: BotResponse = await _generate_agent_continuation(history, continuation_list, recovery_note)
+	var continuation_response: BotResponse = await generate_content_from_provider(history, continuation_list)
 
 	if not continuation_response:
 		print("[Agent] ERROR: No continuation response received")
@@ -3647,7 +3634,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			await get_tree().create_timer(1.0).timeout
 			if turn_token >= 0 and _turn_stopped(history, turn_token):
 				return
-			continuation_response = await _generate_agent_continuation(history, continuation_list, recovery_note)
+			continuation_response = await generate_content_from_provider(history, continuation_list)
 			if continuation_response and not continuation_response.error:
 				# Retry succeeded — continue processing below
 				pass

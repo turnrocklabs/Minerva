@@ -6,9 +6,7 @@ const PROVIDER := """
 extends "res://Scripts/Services/Providers/PluginProvider.gd"
 
 var requests: Array[Array] = []
-var history: ServiceHistory
 var notes: Dictionary[String, String] = {}
-var retired_artifact := ""
 
 func Format(item: ChatHistoryItem) -> Variant:
 	return {"text": item.Message, "id": item.ToolCallId, "calls": item.ToolCalls.duplicate(true)}
@@ -21,15 +19,16 @@ func generate_content(prompt: Array[Variant], _params: Dictionary = {}) -> BotRe
 		1:
 			response.tool_calls.assign([_read("old-a", notes["old-a"]), _read("old-b", notes["old-b"])])
 		2:
-			for item: ChatHistoryItem in history.HistoryItemList:
-				if item.ToolCallId == "old-a":
-					retired_artifact = item.ToolArtifactNoteId
-					break
 			response.tool_calls.assign([_read("middle-a", notes["middle-a"]), _read("middle-b", notes["middle-b"])])
 		3:
 			response.tool_calls.assign([_read("new-a", notes["new-a"]), _read("new-b", notes["new-b"])])
 		4:
-			response.tool_calls.append(_read("recovered", retired_artifact))
+			for row: Dictionary in prompt:
+				if row.get("id", "") == "old-a":
+					var stub: String = row.get("text", "")
+					var note_id := stub.get_slice("[note_id=", 1).get_slice("]", 0)
+					response.tool_calls.append(_read("recovered", note_id))
+					break
 		_:
 			response.text = "Finished"
 	return response
@@ -89,7 +88,6 @@ func _run() -> void:
 		return
 
 	var history = load("res://Scripts/Models/ChatHistory.gd").new(provider)
-	provider.history = history
 	history.HistoryName = "Budget retirement"
 	history.AgentModeEnabled = true
 	history.AgenticSystemPromptEnabled = false
