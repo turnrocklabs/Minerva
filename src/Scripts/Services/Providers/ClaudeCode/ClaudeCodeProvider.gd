@@ -65,9 +65,10 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 	bot_response.text = result.get("result", "")
 	bot_response.id = result.get("session_id", "")
 
-	var usage = result.get("usage", {})
+	var usage: Dictionary = result.get("usage", {})
 	bot_response.prompt_tokens = usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
 	bot_response.completion_tokens = usage.get("output_tokens", 0)
+	bot_response.cache_read_tokens = _parse_cache_read_count(usage.get("cache_read_input_tokens"))
 
 	SingletonObject.chat_completed.emit(bot_response)
 	return bot_response

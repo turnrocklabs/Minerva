@@ -435,6 +435,9 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 						if usage is Dictionary:
 							prompt_tokens = usage.get("input_tokens", usage.get("prompt_tokens", 0))
 							completion_tokens = usage.get("output_tokens", usage.get("completion_tokens", 0))
+							var input_details: Variant = usage.get("input_tokens_details")
+							if input_details is Dictionary and input_details.has("cached_tokens"):
+								bot_response.cache_read_tokens = _parse_cache_read_count(input_details["cached_tokens"])
 
 						# Capture reasoning items from the final output (fallback if the
 						# per-item events were missed) for round-trip replay.

@@ -322,9 +322,12 @@ func to_bot_response(data: Variant) -> BotResponse:
 	if finish_reason == "length":
 		response.complete = false
 
-	var usage = data.get("usage", {})
+	var usage: Dictionary = data.get("usage", {})
 	response.prompt_tokens = usage.get("prompt_tokens", 0)
 	response.completion_tokens = usage.get("completion_tokens", 0)
+	var prompt_details: Variant = usage.get("prompt_tokens_details")
+	if prompt_details is Dictionary:
+		response.cache_read_tokens = _parse_cache_read_count(prompt_details.get("cached_tokens"))
 
 	# Get text content (may be null for tool-only responses)
 	var content = message.get("content")

@@ -447,8 +447,10 @@ func to_bot_response(data: Variant) -> BotResponse:
 	if response.text.is_empty() and response.tool_calls.is_empty() and not response.error:
 		response.error = "Gemini returned empty response (no text, no tool calls, finishReason: %s)" % finish_reason
 
-	response.prompt_tokens = data["usageMetadata"]["promptTokenCount"]
-	response.completion_tokens = data["usageMetadata"].get("candidatesTokenCount", 0)
+	var usage: Dictionary = data["usageMetadata"]
+	response.prompt_tokens = usage["promptTokenCount"]
+	response.completion_tokens = usage.get("candidatesTokenCount", 0)
+	response.cache_read_tokens = _parse_cache_read_count(usage.get("cachedContentTokenCount"))
 
 	return response
 

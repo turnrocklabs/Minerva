@@ -125,6 +125,17 @@ static func sanitize_tool_id(id: String) -> String:
 		clean = "tool_0"
 	return clean
 
+## Cache reads are optional integer counts. Godot can parse JSON numbers as floats.
+static func _parse_cache_read_count(value: Variant) -> int:
+	if value is int:
+		var count: int = value
+		return maxi(0, count)
+	if value is float:
+		var count: float = value
+		if count >= 0.0 and is_finite(count) and count == floorf(count):
+			return maxi(0, int(count))
+	return 0
+
 ## Temperature constraints
 var temperature_min: float = 0.0
 var temperature_max: float = 2.0
