@@ -135,9 +135,6 @@ var EstimatedTokenCost: int:
 var InputTokens: int = 0:
 	set(value): _queue_save_state(); InputTokens = value
 
-## The latest priced input for this message. Loaded history uses its token estimate.
-var reported_input_cost_usd: float = -1.0
-
 ## Number of output tokens (completion tokens) for this turn
 var OutputTokens: int = 0:
 	set(value): _queue_save_state(); OutputTokens = value

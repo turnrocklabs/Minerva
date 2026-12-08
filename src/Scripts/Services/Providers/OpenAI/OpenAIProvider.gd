@@ -32,7 +32,7 @@ func _init():
 	model_name = "gpt-5.2"
 	short_name = "G5"
 	input_token_cost = 5.00   # $5 per million input tokens
-	cached_input_token_cost = 0.175  # OpenAI API standard GPT-5.2 rate.
+	cached_input_token_cost = -1.0
 	output_token_cost = 15.00  # $15 per million output tokens
 
 	# Request timeout - reasoning models can be slow
@@ -450,7 +450,7 @@ class Nano extends OpenAIProvider:
 		short_name = "G5N"
 		reasoning_effort = ""  # Inherit the API default.
 		input_token_cost = 0.10   # $0.10 per million input tokens
-		cached_input_token_cost = 0.005  # OpenAI API standard GPT-5 Nano rate.
+		cached_input_token_cost = -1.0
 		output_token_cost = 0.40   # $0.40 per million output tokens
 
 		is_reasoning_model = true

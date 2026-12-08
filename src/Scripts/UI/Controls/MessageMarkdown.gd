@@ -314,12 +314,12 @@ func _exit_edit_mode():
 func _update_tokens_cost() -> void:
 	var cost_dollars := 0.0
 	if history_item.provider:
-		var provider: BaseProvider = history_item.provider
-		var output_charge: float = history_item.OutputTokens * provider.output_token_cost
-		if history_item.reported_input_cost_usd >= 0.0:
-			cost_dollars = history_item.reported_input_cost_usd + output_charge / 1_000_000.0
-		else:
-			cost_dollars = (history_item.InputTokens * provider.input_token_cost + output_charge) / 1_000_000.0
+		var p = history_item.provider
+		# Cost = (input_tokens * input_rate + output_tokens * output_rate) / 1_000_000
+		cost_dollars = (
+			history_item.InputTokens * p.input_token_cost +
+			history_item.OutputTokens * p.output_token_cost
+		) / 1_000_000.0
 
 	tokens_cost.visible = true
 	var cost_text := _format_cost(cost_dollars)

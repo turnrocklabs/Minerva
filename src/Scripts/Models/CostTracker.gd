@@ -67,11 +67,6 @@ static func _input_charge(response: BotResponse) -> float:
 	return (input_tokens - cached) * provider.input_token_cost + cached * cached_rate
 
 
-## Use the same input charge for the chat bubble and the ledger.
-static func input_cost_usd(response: BotResponse) -> float:
-	return _input_charge(response) / 1_000_000.0
-
-
 static func _response_cost_usd(response: BotResponse) -> float:
 	return (_input_charge(response) + response.completion_tokens * response.provider.output_token_cost) / 1_000_000.0
 

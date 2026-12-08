@@ -593,7 +593,7 @@ class Haiku extends AnthropicProvider:
 		short_name = "CH"
 		max_tokens = 8192
 		input_token_cost = 0.80   # $0.80 per million input tokens
-		cached_input_token_cost = 0.10
+		cached_input_token_cost = -1.0
 		cache_write_token_cost = 1.25
 		output_token_cost = 4.00   # $4 per million output tokens
 
