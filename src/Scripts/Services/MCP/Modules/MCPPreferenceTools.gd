@@ -61,7 +61,7 @@ func _get_preference(args: Dictionary) -> Dictionary:
 		return MCPToolUtils.error("settings store unavailable")
 	var scope: String = str(args.get("scope", ""))
 	var key: String = str(args.get("key", ""))
-	var listing: Dictionary = store.list_settings(scope)
+	var listing: Dictionary = store.list_settings(scope, true)
 	if not listing.get("success", false):
 		return MCPToolUtils.error(str(listing.get("error", "unknown scope '%s'" % scope)))
 	for field in listing.get("fields", []):
@@ -94,7 +94,7 @@ func _list_preferences(args: Dictionary) -> Dictionary:
 	var scope: String = str(args.get("scope", ""))
 	if scope.is_empty():
 		return MCPToolUtils.success({"scopes": store.list_scopes()})
-	var listing: Dictionary = store.list_settings(scope)
+	var listing: Dictionary = store.list_settings(scope, true)
 	if not listing.get("success", false):
 		return MCPToolUtils.error(str(listing.get("error", "unknown scope '%s'" % scope)))
 	return MCPToolUtils.success({"scope": scope, "fields": listing.get("fields", [])})

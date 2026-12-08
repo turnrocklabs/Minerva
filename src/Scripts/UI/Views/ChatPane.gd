@@ -354,6 +354,8 @@ func _configure_tool_memory_manager(history: ChatHistory) -> void:
 	manager_config["summary_prompt"] = str(settings.get("summary_prompt", ""))
 	manager_config["summary_settings"] = settings
 	tmm.apply_config(manager_config)
+	if history.AgentContextTelemetry.get("enabled") != tmm.enabled:
+		tmm.record_telemetry(history, {"enabled": tmm.enabled})
 	tmm.summary_settings = settings
 	tmm.note_upsert_fn = func(h, nid, title, content, en): return _upsert_agent_note(h, nid, title, content, en)
 	tmm.summary_call_fn = func(spec, sett, prompt): return await _call_agent_context_summary_provider(spec, sett, prompt)
