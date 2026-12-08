@@ -1,7 +1,7 @@
 class_name GoogleImageProvider
 extends BaseProvider
 ## Google Gemini image generation provider.
-## Uses gemini-3-pro-image-preview (Nano Banana Pro) for native image generation.
+## Uses gemini-3-pro-image (Nano Banana Pro) for native image generation.
 
 ## Prompt character limit
 var prompt_limit: int = 32000
@@ -17,7 +17,7 @@ func _init():
 	PROVIDER = SingletonObject.API_PROVIDER.GOOGLE
 
 	# Default model
-	model_name = "gemini-3-pro-image-preview"
+	model_name = "gemini-3-pro-image"
 	short_name = "NBP"
 	display_name = "Nano Banana Pro"
 	token_cost = 0.04  # Fixed cost per image
@@ -291,7 +291,7 @@ func continue_partial_response(_partial_chi: ChatHistoryItem):
 class NanaBananaPro extends GoogleImageProvider:
 	func _init():
 		super()
-		model_name = "gemini-3-pro-image-preview"
+		model_name = "gemini-3-pro-image"
 		display_name = "Nano Banana Pro"
 		short_name = "NBP"
 		token_cost = 0.04

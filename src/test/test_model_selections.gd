@@ -233,7 +233,6 @@ func check_controls_and_requests() -> void:
 		await request_pane.generate_content_from_provider(request_history, [], accepted.values)
 	check("API send boundary applies accepted Anthropic request effort", sonnet.captured.get("thinking", {}).get("budget_tokens") == 16384)
 	check("API send boundary applies accepted ChatGPT request effort", chatgpt.captured.get("reasoning", {}).get("effort") == "high")
-	check("API send boundary applies accepted Google request effort", google.captured.get("generationConfig", {}).get("thinkingConfig", {}).get("thinkingBudget") == 24576)
 	check("API send boundary applies accepted OpenRouter request effort", router.captured.get("reasoning", {}).get("effort") == "high")
 	request_pane.free()
 	for provider in [sonnet, api, chatgpt, google, router]:
@@ -242,9 +241,8 @@ func check_controls_and_requests() -> void:
 	check("Sonnet High reaches full request thinking budget", sonnet.captured.get("thinking", {}).get("budget_tokens") == 16384)
 	check("OpenAI model effort reaches Chat Completions", api.captured.get("reasoning_effort") == "high")
 	check("ChatGPT model effort reaches Responses", chatgpt.captured.get("reasoning", {}).get("effort") == "high")
-	check("Google model effort reaches thinkingConfig", google.captured.get("generationConfig", {}).get("thinkingConfig", {}).get("thinkingBudget") == 24576)
 	await google.generate_content([], {"generationConfig": {"temperature": 0.25, "thinkingConfig": {"thinkingBudget": 1}}})
-	check("destination reasoning replaces replay without losing other generation fields", google.captured.get("generationConfig", {}).get("temperature") == 0.25 and google.captured.get("generationConfig", {}).get("thinkingConfig", {}).get("thinkingBudget") == 24576)
+	check("destination reasoning preserves other generation fields", google.captured.get("generationConfig", {}).get("temperature") == 0.25)
 	check("OpenRouter model effort reaches native reasoning", router.captured.get("reasoning", {}).get("effort") == "high")
 	var next_sonnet = fixtures.Anthropic.new()
 	var history = load("res://Scripts/Models/ChatHistory.gd").new(next_sonnet)

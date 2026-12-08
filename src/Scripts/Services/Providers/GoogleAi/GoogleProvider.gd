@@ -469,7 +469,18 @@ func reasoning_effort_levels() -> Array:
 ## which currently has no generationConfig), so this adds it cleanly.
 func apply_reasoning_options(params: Dictionary, level: String, enabled: bool) -> void:
 	var cfg := {"includeThoughts": enabled}
-	if enabled:
+	var major := model_name.get_slice("-", 1).get_slice(".", 0)
+	if model_name.begins_with("gemini-") and major.is_valid_int() and major.to_int() >= 3:
+		var thinking_level := level
+		if not enabled:
+			# Gemini 3 and later cannot turn thinking off. Use the lowest supported level.
+			thinking_level = "low"
+			match model_name:
+				"gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.6-flash":
+					thinking_level = "minimal"
+		cfg["thinkingLevel"] = thinking_level.to_upper()
+	elif enabled:
+		# The REST API still uses numeric budgets for the older Gemini models.
 		var budget := 8192
 		match level:
 			"low": budget = 2048
@@ -510,11 +521,11 @@ class Flash extends GoogleProvider:
 		output_token_cost = 3.00   # $3 per million output tokens
 
 
-## Gemini 3 Pro: Most capable model (preview)
+## Gemini 3.1 Pro: Most capable model (preview)
 class Pro extends GoogleProvider:
 	func _init():
 		super()
-		model_name = "gemini-3-pro-preview"
+		model_name = "gemini-3.1-pro-preview"
 		display_name = "Gemini 3 Pro"
 		short_name = "G3P"
 		input_token_cost = 2.00   # $2 per million input tokens
