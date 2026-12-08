@@ -169,6 +169,8 @@ jobs:
     timeout-minutes: 30
     if: github.event_name == 'workflow_dispatch' && (github.event.inputs.platform == 'windows' || github.event.inputs.platform == 'all')
     runs-on: windows-latest
+    env: &windows-native-env
+      MINERVA_WINDOWS_ZIG_VERSION: '0.15.2'
     outputs:
       # The reusable Windows gate can read job outputs but cannot read env.
       cef_run_id: ${{ !inputs.rebuild_cef && env.CEF_PRODUCER_RUN || github.run_id }}
@@ -227,16 +229,22 @@ jobs:
     # rewrite windows/terminal.cpp to use it. SConstruct does NOT yet link
     # the shim on Windows, so this DLL is currently a packaged-but-unused
     # sidecar — that's intentional for this pass.
+    - name: Cache Windows Zig toolchain
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/zig-x86_64-windows-${{ env.MINERVA_WINDOWS_ZIG_VERSION }}
+        key: windows-zig-toolchain-x86_64-${{ env.MINERVA_WINDOWS_ZIG_VERSION }}
+
     - name: Setup Zig
       shell: pwsh
-      run: ./scripts/ci/windows/setup-zig.ps1
+      run: ./scripts/ci/windows/setup-zig.ps1 -ZigVersion $env:MINERVA_WINDOWS_ZIG_VERSION
 
     - name: Cache Zig build
       uses: actions/cache@v4
       with:
         path: src/gdextension/terminal/ghostty-shim/.zig-cache
-        key: zig-windows-x86_64-0.15.2-${{ steps.native-toolchain.outputs.version }}-${{ hashFiles('src/gdextension/terminal/ghostty-shim/build.zig', 'src/gdextension/terminal/ghostty-shim/src/**') }}
-        restore-keys: zig-windows-x86_64-0.15.2-${{ steps.native-toolchain.outputs.version }}-
+        key: zig-windows-x86_64-${{ env.MINERVA_WINDOWS_ZIG_VERSION }}-${{ steps.native-toolchain.outputs.version }}-${{ hashFiles('src/gdextension/terminal/ghostty-shim/build.zig', 'src/gdextension/terminal/ghostty-shim/src/**') }}
+        restore-keys: zig-windows-x86_64-${{ env.MINERVA_WINDOWS_ZIG_VERSION }}-${{ steps.native-toolchain.outputs.version }}-
 
     - name: Build ghostty-vt shim (Windows)
       shell: pwsh
@@ -265,6 +273,7 @@ jobs:
     timeout-minutes: 6
     if: github.event_name == 'push'
     runs-on: windows-latest
+    env: *windows-native-env
     steps: *windows-native-steps
 
   build-linux:
