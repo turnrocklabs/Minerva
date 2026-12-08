@@ -253,9 +253,14 @@ func _coerce(field: Dictionary, value: Variant) -> Dictionary:
 				return {"ok": true, "value": (value as String).to_float()}
 			return {"ok": false, "error": "expected a number"}
 		"integer":
-			if not (value is int or value is float):
+			var number: float
+			if value is int:
+				var whole: int = value
+				number = float(whole)
+			elif value is float:
+				number = value
+			else:
 				return {"ok": false, "error": "expected an integer"}
-			var number: float = float(value)
 			var minimum: int = field["min"]
 			var maximum: int = field["max"]
 			if number != floorf(number) or number < minimum or number > maximum:
