@@ -351,22 +351,38 @@ func _build_knowledge_injection_text(history: ServiceHistory) -> String:
 	return "\n\n".join(sections)
 
 
-## A bounded exact-result snapshot, never a second prose summary. Any later
-## call with unknown effects invalidates it globally (including other-resource
-## calls): locator aliases cannot accidentally certify stale data. Explicit
-## readOnlyHint calls may follow it. A new user exchange resets it because
-## human/external edits between turns are not observable here. New substantive
-## results supersede old ones, even when too large to retain.
+static func _is_same_version_refusal(result: Dictionary, snapshot_version: Variant) -> bool:
+	if result.get("success", true) != false or not (snapshot_version is int or snapshot_version is float):
+		return false
+	var refusal: Dictionary = result
+	var wrapped_value: Variant = result.get("result")
+	if wrapped_value is Dictionary:
+		var wrapped: Dictionary = wrapped_value
+		var error_value: Variant = wrapped.get("error")
+		if error_value is Dictionary:
+			refusal = error_value
+	var code: String = str(refusal.get("code", refusal.get("error_code", "")))
+	var got: Variant = refusal.get("got")
+	return code == "version_mismatch" and (got is int or got is float) and got == snapshot_version
+
+
+## A bounded exact-result snapshot, never a second prose summary. Calls with
+## unknown effects invalidate it globally. Read-only calls and explicit
+## precondition refusals at the observed version can preserve it. A new user
+## exchange resets it because external edits between turns are unobservable.
+## New substantive results supersede old ones, even when too large to retain.
 static func select_result_evidence(items: Array[ChatHistoryItem], char_limit: int) -> Dictionary:
 	var evidence := {"status": "none", "index": -1, "note_id": "", "tool": "", "call_id": ""}
 	var calls := {}
 	var unresolved: Dictionary = {}
+	var snapshot_version: Variant = null
 	for i in range(items.size()):
 		var item := items[i]
 		if item.Role == ChatHistoryItem.ChatRole.USER:
 			evidence = {"status": "none", "index": -1, "note_id": "", "tool": "", "call_id": ""}
 			calls.clear()
 			unresolved.clear()
+			snapshot_version = null
 		if item.IsToolCall:
 			for tool_call: Dictionary in item.ToolCalls:
 				calls[str(tool_call.get("id", ""))] = tool_call.get("arguments", {})
@@ -376,11 +392,12 @@ static func select_result_evidence(items: Array[ChatHistoryItem], char_limit: in
 		var parse_error: Error = parser.parse(item.Message)
 		var parsed: Variant = parser.data if parse_error == OK else null
 		var result: Dictionary = parsed if parsed is Dictionary else {}
-		# A refused argument schema executes nothing; other failures may have
-		# partial effects and cannot preserve a snapshot's freshness.
+		# A refused argument schema executes nothing. A version guard can also
+		# confirm a refusal at the snapshot's version before any edit ran.
 		var schema_refusal: bool = result.get("success", true) == false \
 			and str(result.get("error_code", "")) == "schema_mismatch"
-		if not item.ToolReadOnly and not schema_refusal and evidence.status != "none":
+		if not item.ToolReadOnly and not schema_refusal and evidence.status != "none" \
+			and not _is_same_version_refusal(result, snapshot_version):
 			if evidence.has("hash") and evidence.get("complete", false) and evidence.status != "invalidated":
 				unresolved = evidence.duplicate(true)
 			evidence["status"] = "invalidated"
@@ -391,6 +408,7 @@ static func select_result_evidence(items: Array[ChatHistoryItem], char_limit: in
 			evidence = {"status": "retrieve_required", "index": -1,
 				"note_id": item.ToolArtifactNoteId, "tool": item.ToolName,
 				"call_id": item.ToolCallId, "parse_error": parse_error}
+			snapshot_version = null
 			continue
 		if result.is_empty() or result.has("error") or result.get("success", true) == false:
 			continue
@@ -422,6 +440,7 @@ static func select_result_evidence(items: Array[ChatHistoryItem], char_limit: in
 		var complete: bool = not truncated and not text_truncated
 		if complete:
 			unresolved.clear()
+		snapshot_version = result.get("version") if complete else null
 		var fits: bool = char_limit > 0 and item.Message.length() <= char_limit and complete
 		evidence = {"status": "retained_snapshot" if fits else "retrieve_required",
 			"index": i if fits else -1, "note_id": item.ToolArtifactNoteId,
