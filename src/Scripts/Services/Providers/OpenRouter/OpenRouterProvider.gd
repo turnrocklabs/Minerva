@@ -141,6 +141,9 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 			"allow_fallbacks": false
 		}
 	}
+	var cache_id := _prompt_cache_chat_id()
+	if not cache_id.is_empty():
+		request_body["session_id"] = cache_id
 
 	if SingletonObject.verbose_logging:
 		print("[OpenRouter] Requesting model: %s" % api_model_id)

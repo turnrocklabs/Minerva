@@ -146,6 +146,9 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 		"stream": true,
 		"include": ["reasoning.encrypted_content"],
 	}
+	var cache_id := _prompt_cache_chat_id()
+	if not cache_id.is_empty():
+		request_body["prompt_cache_key"] = cache_id
 
 	var reasoning := _build_reasoning_options()
 	var reasoning_override: Dictionary = additional_params.get("reasoning", {})
@@ -175,6 +178,8 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 		"originator: codex_cli_rs",
 		"accept: text/event-stream",
 	]
+	if not cache_id.is_empty() and not cache_id.contains("\r") and not cache_id.contains("\n"):
+		headers.append("session-id: %s" % cache_id)
 
 	var response := await make_request(url, HTTPClient.METHOD_POST, body_str, headers)
 

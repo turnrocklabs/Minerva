@@ -152,6 +152,9 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 		"model": model_name,
 		"messages": messages,
 	}
+	var cache_id := _prompt_cache_chat_id()
+	if not cache_id.is_empty():
+		request_body["prompt_cache_key"] = cache_id
 
 	# Add reasoning effort for models that support it
 	if not reasoning_effort.is_empty() and not additional_params.has("reasoning_effort"):

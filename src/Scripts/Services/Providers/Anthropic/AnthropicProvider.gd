@@ -117,25 +117,12 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 			"cache_control": {"type": "ephemeral"}
 		}]
 
-	var request_messages: Array[Variant] = prompt.duplicate(true)
-	if not request_messages.is_empty():
-		var first_message = request_messages[0]
-		if first_message is Dictionary:
-			var content = first_message.get("content", [])
-			if content is Array and not content.is_empty():
-				var content_blocks: Array = content.duplicate(true)
-				var first_block = content_blocks[0]
-				if first_block is Dictionary and first_block.get("type", "") == "text":
-					first_block["cache_control"] = {"type": "ephemeral"}
-					content_blocks[0] = first_block
-					first_message["content"] = content_blocks
-					request_messages[0] = first_message
-
 	var request_body = {
 		"model": api_model_id,
-		"messages": request_messages,
+		"messages": prompt,
 		"max_tokens": output_limit,
-		"system": system_payload
+		"system": system_payload,
+		"cache_control": {"type": "ephemeral"}
 	}
 
 	# Add tools if enabled

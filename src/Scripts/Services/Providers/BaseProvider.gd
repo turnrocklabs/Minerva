@@ -148,6 +148,10 @@ var active_requests: Array[HTTPRequest]
 ## The HistoryId of the ChatHistory that owns this provider (set by ServiceHistory._init)
 var owner_history_id: String = ""
 
+## Use the request's chat when a provider is borrowed from a different history.
+func _prompt_cache_chat_id() -> String:
+	return chat_id if not chat_id.is_empty() else owner_history_id
+
 #region METHODS TO REIMPLEMENT
 
 # moved chat_response signal to SingletonObject
