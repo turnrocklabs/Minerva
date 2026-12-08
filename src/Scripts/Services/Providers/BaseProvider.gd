@@ -27,6 +27,12 @@ var short_name = "NA"
 ## Cost per million input tokens in $
 var input_token_cost: float = 0.0
 
+## Cost per million cached input tokens in dollars. Negative uses the ordinary rate.
+var cached_input_token_cost: float = -1.0
+
+## Cost per million cache-write tokens when billed separately from input.
+var cache_write_token_cost: float = 0.0
+
 ## Cost per million output tokens in $
 var output_token_cost: float = 0.0
 

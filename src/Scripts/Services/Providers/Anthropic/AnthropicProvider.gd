@@ -29,6 +29,8 @@ func _init():
 	model_name = "claude-sonnet-4.5"
 	short_name = "CS"
 	input_token_cost = 3.00   # $3 per million input tokens
+	cached_input_token_cost = 0.30
+	cache_write_token_cost = 3.75  # Requests use the default five-minute TTL.
 	output_token_cost = 15.00  # $15 per million output tokens
 
 	# Request timeout - complex reasoning tasks can take time
@@ -571,6 +573,8 @@ static func create_from_config(config: Dictionary) -> AnthropicProvider:
 	p.short_name = config.get("short_name", "A")
 	p.max_tokens = config.get("max_tokens", p.max_tokens)
 	p.input_token_cost = config.get("input_token_cost", 0.0)
+	p.cached_input_token_cost = config.get("cached_input_token_cost", -1.0)
+	p.cache_write_token_cost = config.get("cache_write_token_cost", 0.0)
 	p.output_token_cost = config.get("output_token_cost", 0.0)
 	return p
 
@@ -589,6 +593,8 @@ class Haiku extends AnthropicProvider:
 		short_name = "CH"
 		max_tokens = 8192
 		input_token_cost = 0.80   # $0.80 per million input tokens
+		cached_input_token_cost = 0.10
+		cache_write_token_cost = 1.25
 		output_token_cost = 4.00   # $4 per million output tokens
 
 
@@ -615,4 +621,6 @@ class Opus extends AnthropicProvider:
 		short_name = "CO"
 		max_tokens = 32000
 		input_token_cost = 5.00   # $5 per million input tokens
+		cached_input_token_cost = 0.50
+		cache_write_token_cost = 6.25
 		output_token_cost = 25.00  # $25 per million output tokens

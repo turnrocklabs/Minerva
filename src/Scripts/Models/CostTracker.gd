@@ -51,6 +51,37 @@ func _init() -> void:
 	if so != null and so.has_signal("chat_completed"):
 		so.chat_completed.connect(_on_chat_completed)
 
+## Price the input portion before scaling the per-million rates to dollars.
+static func _input_charge(response: BotResponse) -> float:
+	var provider: BaseProvider = response.provider
+	var input_tokens: int = response.prompt_tokens
+	var cached_rate: float = provider.cached_input_token_cost
+	if cached_rate < 0.0:
+		return input_tokens * provider.input_token_cost
+	var cached: int = maxi(response.cache_read_tokens, 0)
+	if provider.PROVIDER == SingletonObject.API_PROVIDER.ANTHROPIC:
+		# Anthropic's input_tokens excludes both reads and writes.
+		return (input_tokens * provider.input_token_cost + cached * cached_rate
+			+ maxi(response.cache_creation_tokens, 0) * provider.cache_write_token_cost)
+	cached = mini(cached, maxi(input_tokens, 0))
+	return (input_tokens - cached) * provider.input_token_cost + cached * cached_rate
+
+
+## Use the same input charge for the chat bubble and the ledger.
+static func input_cost_usd(response: BotResponse) -> float:
+	return _input_charge(response) / 1_000_000.0
+
+
+static func _response_cost_usd(response: BotResponse) -> float:
+	return (_input_charge(response) + response.completion_tokens * response.provider.output_token_cost) / 1_000_000.0
+
+
+static func _has_billable_usage(response: BotResponse) -> bool:
+	return (response.prompt_tokens != 0 or response.completion_tokens != 0
+		or (response.provider.PROVIDER == SingletonObject.API_PROVIDER.ANTHROPIC
+			and response.provider.cached_input_token_cost >= 0.0
+			and (response.cache_read_tokens > 0 or response.cache_creation_tokens > 0)))
+
 
 ## Record a cost entry from a BotResponse (signal handler for non-ChatPane calls)
 func _on_chat_completed(bot_response: BotResponse) -> void:
@@ -60,17 +91,14 @@ func _on_chat_completed(bot_response: BotResponse) -> void:
 	if not bot_response.provider.chat_id.is_empty():
 		return
 	# Skip if no tokens (error responses, tool-only responses)
-	if bot_response.prompt_tokens == 0 and bot_response.completion_tokens == 0:
+	if not _has_billable_usage(bot_response):
 		return
 	# Skip local provider (free)
 	if bot_response.provider.PROVIDER == SingletonObject.API_PROVIDER.LOCAL:
 		return
 
 	var provider = bot_response.provider
-	var cost_usd: float = (
-		bot_response.prompt_tokens * provider.input_token_cost +
-		bot_response.completion_tokens * provider.output_token_cost
-	) / 1_000_000.0
+	var cost_usd: float = _response_cost_usd(bot_response)
 
 	var provider_name: String = SingletonObject.PROVIDER_DISPLAY_NAMES.get(
 		provider.PROVIDER, "Unknown"
@@ -93,16 +121,13 @@ func _on_chat_completed(bot_response: BotResponse) -> void:
 func record_chat_cost(bot_response: BotResponse, chat_id: String, purpose: String = "") -> void:
 	if bot_response == null or bot_response.provider == null:
 		return
-	if purpose.is_empty() and bot_response.prompt_tokens == 0 and bot_response.completion_tokens == 0:
+	if purpose.is_empty() and not _has_billable_usage(bot_response):
 		return
 	if purpose.is_empty() and bot_response.provider.PROVIDER == SingletonObject.API_PROVIDER.LOCAL:
 		return
 
 	var provider = bot_response.provider
-	var cost_usd: float = (
-		bot_response.prompt_tokens * provider.input_token_cost +
-		bot_response.completion_tokens * provider.output_token_cost
-	) / 1_000_000.0
+	var cost_usd: float = _response_cost_usd(bot_response)
 
 	var provider_name: String = SingletonObject.PROVIDER_DISPLAY_NAMES.get(
 		provider.PROVIDER, "Unknown"

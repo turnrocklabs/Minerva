@@ -1228,6 +1228,13 @@ func _accumulate_cache_telemetry(bot_response: BotResponse, history: ChatHistory
 		history.AgentContextTelemetry = telemetry
 
 
+static func _record_message_input(item: ChatHistoryItem, response: BotResponse) -> void:
+	item.InputTokens = response.prompt_tokens
+	item.reported_input_cost_usd = -1.0
+	if response.provider != null and response.provider.cached_input_token_cost >= 0.0:
+		item.reported_input_cost_usd = CostTracker.input_cost_usd(response)
+
+
 ## Bug 019e5bc8: when a user stops a hung chat and dispatches a new one,
 ## _on_audio_stop_1_pressed queue_free's the loading model_msg_node, but
 ## the awaiting coroutine in execute_regular_chat / execute_hcp_chat /
@@ -1249,7 +1256,8 @@ func update_ui_after_response(user_history_item: ChatHistoryItem, user_msg_node:
 		return
 	if bot_response != null:
 		# Update user message node with input tokens (prompt tokens for this turn)
-		user_history_item.InputTokens = bot_response.prompt_tokens
+		var response: BotResponse = bot_response
+		_record_message_input(user_history_item, response)
 		_accumulate_cache_telemetry(bot_response, history)
 		user_msg_node.render()
 
@@ -1289,7 +1297,8 @@ func update_ui_after_response_no_signal(user_history_item: ChatHistoryItem, user
 		return
 	if bot_response != null:
 		# Update user message node with input tokens (prompt tokens for this turn)
-		user_history_item.InputTokens = bot_response.prompt_tokens
+		var response: BotResponse = bot_response
+		_record_message_input(user_history_item, response)
 		_accumulate_cache_telemetry(bot_response, history)
 		user_msg_node.render()
 
@@ -2249,6 +2258,12 @@ func regenerate_response(chi: ChatHistoryItem) -> void:
 	existing_response.provider = history.provider
 	existing_response.Complete = bot_response.complete
 	existing_response.OutputTokens = bot_response.completion_tokens
+	if chi.reported_input_cost_usd >= 0.0 or (
+		bot_response.provider != null and bot_response.provider.cached_input_token_cost >= 0.0
+	):
+		_record_message_input(chi, bot_response)
+		if is_instance_valid(chi.rendered_node):
+			chi.rendered_node.render()
 	_copy_plugin_reply_metadata(bot_response, existing_response)
 	if bot_response.image:
 		existing_response.Images = ([bot_response.image] as Array[Image])
@@ -4001,7 +4016,7 @@ func create_message_new(inputs_idx: int) -> void:
 
 	# Update user message node with input tokens (prompt tokens for this turn)
 	if bot_response != null:
-		user_history_item.InputTokens = bot_response.prompt_tokens
+		_record_message_input(user_history_item, bot_response)
 
 	run.mutex.lock()
 	history.HistoryItemList.append(user_history_item)

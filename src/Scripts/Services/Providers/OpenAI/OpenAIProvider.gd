@@ -32,6 +32,7 @@ func _init():
 	model_name = "gpt-5.2"
 	short_name = "G5"
 	input_token_cost = 5.00   # $5 per million input tokens
+	cached_input_token_cost = 0.175  # OpenAI API standard GPT-5.2 rate.
 	output_token_cost = 15.00  # $15 per million output tokens
 
 	# Request timeout - reasoning models can be slow
@@ -423,6 +424,7 @@ static func create_from_config(config: Dictionary) -> OpenAIProvider:
 	p.reasoning_effort = config.get("default_reasoning_level", "")
 	p.supported_reasoning_levels = config.get("supported_reasoning_levels", [])
 	p.input_token_cost = config.get("input_token_cost", 0.0)
+	p.cached_input_token_cost = config.get("cached_input_token_cost", -1.0)
 	p.output_token_cost = config.get("output_token_cost", 0.0)
 	# Determine reasoning model status from config or infer from reasoning_effort
 	var is_reasoning: bool = config.get("is_reasoning_model", not p.reasoning_effort_levels().is_empty())
@@ -448,6 +450,7 @@ class Nano extends OpenAIProvider:
 		short_name = "G5N"
 		reasoning_effort = ""  # Inherit the API default.
 		input_token_cost = 0.10   # $0.10 per million input tokens
+		cached_input_token_cost = 0.005  # OpenAI API standard GPT-5 Nano rate.
 		output_token_cost = 0.40   # $0.40 per million output tokens
 
 		is_reasoning_model = true
