@@ -730,9 +730,13 @@ func _project_history_for_prompt(history: ServiceHistory) -> Array:
 	return projected
 
 
-## Growing knowledge and changing evidence belong after the newest message.
+## After the first retirement, growing knowledge and changing evidence belong after the newest message.
 func prompt_context_tail(history: ServiceHistory, include_history_evidence: bool = true) -> String:
 	if not enabled:
+		return ""
+	var state := history.AgentToolMemoryState
+	var retired: Dictionary = state.get("retired_batches", {})
+	if retired.is_empty():
 		return ""
 	var parts := PackedStringArray()
 	var knowledge := _build_knowledge_injection_text(history)
@@ -740,7 +744,6 @@ func prompt_context_tail(history: ServiceHistory, include_history_evidence: bool
 		parts.append(knowledge)
 	if not include_history_evidence:
 		return "\n\n".join(parts)
-	var state := history.AgentToolMemoryState
 	var guidance := _build_tool_memory_header_text(state)
 	if not guidance.is_empty():
 		parts.append(guidance)
