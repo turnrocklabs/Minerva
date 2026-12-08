@@ -30,7 +30,11 @@ func _finish(value: Dictionary) -> void:
 	deadline.cancel()
 	client.close()
 	if _context != null and value.has("error") and not value.has("rpc_error"):
-		_context.fail(value, "connection_error")
+		# This failure can be delivered directly from the context on cancellation.
+		# Keep the parsed wire in the transport result, not the application error.
+		var application_error := value.duplicate()
+		application_error.erase("wire")
+		_context.fail(application_error, "connection_error")
 
 
 func _finish_retryable(value: Dictionary) -> void:

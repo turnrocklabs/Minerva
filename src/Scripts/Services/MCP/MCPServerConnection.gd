@@ -826,7 +826,9 @@ func _call_tool_http_outcome_op(tool_name: String, arguments: Dictionary,
 	if owner != _http_transport or owner.generation != owner_generation:
 		return ToolCallOutcome.failure("HTTP connection superseded")
 	if response.has("error"):
-		return ToolCallOutcome.from_error(response)
+		var application_error := response.duplicate()
+		application_error.erase("wire")
+		return ToolCallOutcome.from_error(application_error)
 	if context != null and context.is_stopped():
 		var stopped = ToolCallOutcome.new()
 		stopped.application = context.stopped_result()

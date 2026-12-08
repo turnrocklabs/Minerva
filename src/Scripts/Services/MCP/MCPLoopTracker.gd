@@ -10,6 +10,7 @@ const NONTERMINAL_STATUSES: Array[String] = ["pending", "running"]
 ## from erasing repeated failures. All counters have the same lifetime.
 class ToolStreak extends RefCounted:
 	var last_call_hash := ""
+	var last_result_hash := ""
 	var consecutive_count := 0
 	var consecutive_error_count := 0
 	var error_hash := 0
@@ -49,9 +50,14 @@ func check(tool_name: String, arguments: Dictionary, result: Dictionary) -> Dict
 			else:
 				result["error"] = inner_error
 
+	var payload := _payload(result)
+	var is_error: bool = _is_error(result) or _is_error(payload)
 	var call_hash: String = (tool_name + JSON.stringify(arguments)).sha256_text()
+	# Compare the settled application result before injecting tracker messages.
+	# JSON.stringify sorts keys, so dictionary insertion order is immaterial.
+	var result_hash := JSON.stringify(result).sha256_text()
 	var same_call := call_hash == streak.last_call_hash
-	if same_call:
+	if same_call and result_hash == streak.last_result_hash:
 		streak.consecutive_count += 1
 		if streak.consecutive_count >= 3:
 			result["warning"] = "This tool has been called %d times with identical arguments. You are likely stuck in a loop. Stop and reassess your plan." % (streak.consecutive_count + 1)
@@ -60,10 +66,9 @@ func check(tool_name: String, arguments: Dictionary, result: Dictionary) -> Dict
 	else:
 		streak.consecutive_count = 0
 	streak.last_call_hash = call_hash
+	streak.last_result_hash = result_hash
 
 	# Track consecutive errors on repeated calls (now sees cobrowser errors too)
-	var payload := _payload(result)
-	var is_error: bool = _is_error(result) or _is_error(payload)
 	if is_error:
 		streak.consecutive_error_count = streak.consecutive_error_count + 1 if same_call else 1
 	else:

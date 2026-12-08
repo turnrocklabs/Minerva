@@ -1,7 +1,7 @@
 extends RefCounted
 const JsonSerialization = preload("res://Scripts/Services/MCP/MCPJsonSerialization.gd")
-## HTTP profiles belong to an endpoint generation. No failed tool call is replayed:
-## a missing reply after submission does not prove that execution did not occur.
+## HTTP profiles belong to an endpoint generation. Only a correlated legacy
+## session refusal before dispatch permits replay. Missing replies never do.
 const Request = preload("res://Scripts/Services/MCP/MCPHttpRequest.gd")
 const Headers = preload("res://Scripts/Services/MCP/MCPHttpHeaders.gd")
 const Negotiation = preload("res://Scripts/Services/MCP/MCPStdioNegotiation.gd")
@@ -19,11 +19,15 @@ var generation := 0
 var _counter := 0
 var _active: Dictionary = {}
 var _watch_request = null
+var _working_directory := ""
+var _session_recovery: MCPExecutionContext.Completion
 
 func disconnect_transport() -> void:
 	generation += 1
 	profile = Profile.new()
 	session = ""
+	var previous_recovery := _session_recovery
+	_session_recovery = null
 	var previous := _active.values()
 	_active.clear()
 	for request in previous:
@@ -32,6 +36,8 @@ func disconnect_transport() -> void:
 	_watch_request = null
 	if previous_watch != null:
 		previous_watch.cancel("HTTP connection disconnected")
+	if previous_recovery != null:
+		previous_recovery.finish({"error": "HTTP connection superseded"})
 
 func configure_custom(url: String) -> void:
 	disconnect_transport()
@@ -97,6 +103,7 @@ func _id() -> String:
 func connect_endpoint(url: String, working_directory: String = "") -> Dictionary:
 	disconnect_transport()
 	endpoint = url
+	_working_directory = working_directory
 	var owner := generation
 	var startup_end := Time.get_ticks_msec() + 12000
 	var probe: Dictionary = await _send(Negotiation.discovery_request(_id()), Protocol.MODERN_VERSION, {}, 5.0)
@@ -125,35 +132,56 @@ func connect_endpoint(url: String, working_directory: String = "") -> Dictionary
 		or (probe_status in [200, 400, 404, 405] and probe_rpc_code in [-32600, -32601])
 	if not legacy_rejection:
 		return probe
-	var initialized: Dictionary = await _send(Negotiation.legacy_initialize_request(_id(), working_directory), "2025-06-18", {}, maxf(0.001, float(startup_end - Time.get_ticks_msec()) / 1000.0))
+	var handshake := await _initialize_legacy(owner, startup_end)
+	if owner != generation:
+		return {"error": "HTTP connection superseded"}
+	if handshake.has("initialize_failure"):
+		handshake["discovery_fallback"] = {
+			"http_status": probe_status,
+			"rpc_code": probe_rpc_code,
+		}
+	if handshake.has("error"):
+		return handshake
+	var initialized: Dictionary = handshake.result
+	profile = Profile.legacy(initialized.protocolVersion, initialized.capabilities, owner)
+	session = handshake.session
+	return {"result": initialized}
+
+
+func _initialize_legacy(owner: int, startup_end: int) -> Dictionary:
+	var initialized := await _send(Negotiation.legacy_initialize_request(_id(), _working_directory),
+		"2025-06-18", {}, _time_left(startup_end), null, "")
 	if owner != generation:
 		return {"error": "HTTP connection superseded"}
 	var validated := Negotiation.validate_legacy_initialize(initialized)
 	if validated.has("error"):
-		validated["discovery_fallback"] = {
-			"http_status": probe_status,
-			"rpc_code": probe_rpc_code,
-		}
 		validated["initialize_failure"] = _failure_category(initialized)
 		return validated
-	profile = Profile.legacy(validated.result.protocolVersion, validated.result.capabilities, owner)
+	var candidate_session := ""
 	for header: String in initialized.get("headers", PackedStringArray()):
 		if header.to_lower().begins_with("mcp-session-id:"):
-			session = header.substr(15).strip_edges()
-	var acknowledged: Dictionary = await _send({"jsonrpc": "2.0", "method": "notifications/initialized"}, profile.protocol_version, {}, maxf(0.001, float(startup_end - Time.get_ticks_msec()) / 1000.0))
+			candidate_session = header.substr(15).strip_edges()
+	var protocol_version: String = validated.result.protocolVersion
+	var acknowledged := await _send({"jsonrpc": "2.0", "method": "notifications/initialized"},
+		protocol_version, {}, _time_left(startup_end), null, candidate_session)
 	if owner != generation:
 		return {"error": "HTTP connection superseded"}
-	if _is_unsupported_initialized_notification(acknowledged):
-		return validated
-	return acknowledged if acknowledged.has("error") else validated
+	if acknowledged.has("error") and not _is_unsupported_initialized_notification(acknowledged, candidate_session):
+		return acknowledged
+	validated["session"] = candidate_session
+	return validated
 
 
-func _is_unsupported_initialized_notification(response: Dictionary) -> bool:
+static func _time_left(deadline_ms: int) -> float:
+	return maxf(0.001, float(deadline_ms - Time.get_ticks_msec()) / 1000.0)
+
+
+func _is_unsupported_initialized_notification(response: Dictionary, acknowledged_session: String) -> bool:
 	# Some session-based legacy servers complete initialize but implement HTTP
 	# dispatch as request-only, returning Method Not Found for this notification.
 	# Accept only that exact, validated JSON-RPC response shape. Transport,
 	# authentication, framing, numeric and all other RPC failures remain fatal.
-	if session.is_empty() or int(response.get("status", 0)) != 200 \
+	if acknowledged_session.is_empty() or int(response.get("status", 0)) != 200 \
 			or response.get("legacy_initialized_rejection") != true:
 		return false
 	var rpc_error: Variant = response.get("rpc_error")
@@ -191,7 +219,7 @@ func request_method(method: String, params: Dictionary, schema: Variant = {}, co
 		return context.fail(response, "connection_error")
 	return response
 
-func _request_method_op(method: String, params: Dictionary, schema: Variant = {}, context: MCPExecutionContext = null) -> Dictionary:
+func _request_method_op(method: String, params: Dictionary, schema: Variant, context: MCPExecutionContext) -> Dictionary:
 	if profile.era == Profile.Era.UNKNOWN:
 		return {"error": "HTTP MCP connection is not negotiated"}
 	var request := {"jsonrpc": "2.0", "id": _id(), "method": method, "params": params}
@@ -199,14 +227,71 @@ func _request_method_op(method: String, params: Dictionary, schema: Variant = {}
 		request = Negotiation.modern_request(method, request.id, params)
 		if method in ["tools/call", "tools/list"] and not profile.supports("tools"):
 			return {"error": "HTTP peer does not advertise tools"}
-	return await _send(request, profile.protocol_version, schema, context.remaining_seconds() if context != null else 120.0, context)
+	if method == "set_working_directory" and params.get("directory") is String:
+		_working_directory = params.directory
+	var owner := generation
+	var requested_session := session
+	var response := await _send(request, profile.protocol_version, schema, context.remaining_seconds(),
+		context, requested_session)
+	if generation != owner or context.is_stopped() or requested_session.is_empty() \
+			or profile.era != Profile.Era.INITIALIZED_LEGACY or not _is_expired_session(response):
+		return response
+	if session == requested_session:
+		var renewal := _session_recovery
+		if renewal == null:
+			renewal = MCPExecutionContext.Completion.new()
+			_session_recovery = renewal
+			_renew_session(owner, renewal)
+		var recovery := await context.run(_await_renewal.bind(renewal))
+		if context.is_stopped():
+			return context.stopped_result()
+		if recovery.has("error") or generation != owner:
+			return response
+	# The peer rejected the old session before dispatch. Use a new request ID
+	# and replay only once, even if the replacement is also refused.
+	request["id"] = _id()
+	return await _send(request, profile.protocol_version, schema, context.remaining_seconds(), context)
 
-func _send(message: Dictionary, version: String, schema: Variant, timeout: float, context: MCPExecutionContext = null) -> Dictionary:
+
+static func _is_expired_session(response: Dictionary) -> bool:
+	# HTTP request decoding has already validated JSON-RPC and matched the ID.
+	# Other Invalid Request errors do not prove that a tool was never dispatched.
+	var rpc_error: Dictionary = response.get("rpc_error", {})
+	return response.get("status") == 200 and rpc_error.get("code") == -32600 \
+		and rpc_error.get("message") == "Invalid or expired session"
+
+
+static func _await_renewal(renewal: MCPExecutionContext.Completion) -> Dictionary:
+	if not renewal.done:
+		await renewal.finished
+	return renewal.result
+
+
+func _renew_session(owner: int, renewal: MCPExecutionContext.Completion) -> void:
+	var handshake := await _initialize_legacy(owner, Time.get_ticks_msec() + 12000)
+	if owner != generation or renewal != _session_recovery:
+		return
+	_session_recovery = null
+	if handshake.has("error"):
+		renewal.finish(handshake)
+		return
+	var replacement: String = handshake.session
+	if replacement.is_empty() or replacement == session \
+			or handshake.result.protocolVersion != profile.protocol_version:
+		renewal.finish({"error": "HTTP MCP session renewal did not return a compatible session"})
+		return
+	session = replacement
+	renewal.finish({})
+
+
+func _send(message: Dictionary, version: String, schema: Variant, timeout: float,
+		context: MCPExecutionContext = null, request_session: Variant = null) -> Dictionary:
 	if _active.size() >= 32:
 		return {"error": "HTTP request admission limit reached", "error_code": "queue_full"}
 	if context != null and context.is_stopped():
 		return context.stopped_result()
-	var built := Headers.build(message, schema, version, session if version != Protocol.MODERN_VERSION else "")
+	var session_header: String = session if request_session == null else request_session
+	var built := Headers.build(message, schema, version, session_header if version != Protocol.MODERN_VERSION else "")
 	if built.has("error"):
 		return built
 	var owner := generation

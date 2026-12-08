@@ -7,6 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOCK = threading.Lock()
 REQUESTS = []
+RENEWAL_COUNTS: dict[str, int] = {}
+RENEWAL_EXECUTIONS: list[str] = []
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -46,7 +48,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/legacy":
                 self.reply({"jsonrpc": "2.0", "id": request_id,
                             "error": {"code": -32601, "message": "legacy"}}, 400)
-            elif self.path in ("/legacy-session-2025", "/legacy-session-2024", "/legacy-notification-empty-headers",
+            elif self.path.startswith("/legacy-renewal") or self.path in ("/legacy-session-2025", "/legacy-session-2024", "/legacy-notification-empty-headers",
                                "/legacy-session-notification-unsupported",
                                "/legacy-notification-no-session",
                                "/legacy-session-notification-wrong-id",
@@ -90,11 +92,22 @@ class Handler(BaseHTTPRequestHandler):
                 version = "1900-01-01"
             extra = [] if self.path in ("/legacy-notification-no-session", "/legacy-notification-empty-headers") else [
                 ("Mcp-Session-Id", "legacy-session")]
+            if self.path.startswith("/legacy-renewal"):
+                with LOCK:
+                    count = RENEWAL_COUNTS.get(self.path, 0) + 1
+                    RENEWAL_COUNTS[self.path] = count
+                if count > 1:
+                    time.sleep(0.4)
+                extra = [("Mcp-Session-Id", f"renewal-{count}")]
             self.reply(result({"protocolVersion": version, "capabilities": {"tools": {}},
                                "serverInfo": {"name": "probe", "version": "1"}}),
                        extra=extra)
             return
         if method == "notifications/initialized":
+            if self.path == "/legacy-renewal-bad-ack" and self.headers.get("Mcp-Session-Id") == "renewal-2":
+                self.reply({"jsonrpc": "2.0", "id": None,
+                            "error": {"code": -32001, "message": "renewal acknowledgement refused"}}, 401)
+                return
             if self.path == "/legacy-notification-empty-headers":
                 self.wfile.write(b"HTTP/1.1 202 Accepted\r\n\r\n")
                 self.wfile.flush()
@@ -132,16 +145,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = request.get("params", {}).get("name", "")
         args = request.get("params", {}).get("arguments", {})
+        if self.path.startswith("/legacy-renewal"):
+            self.handle_renewal_tool(request_id, name)
+            return
         if name == "records":
             with LOCK:
                 snapshot = list(REQUESTS)
-            self.reply(result({"records": snapshot}))
+                executed = list(RENEWAL_EXECUTIONS)
+                renewed = dict(RENEWAL_COUNTS)
+            self.reply(result({"records": snapshot, "renewal_executions": executed,
+                               "renewal_counts": renewed}))
         elif name == "sleep":
             time.sleep(args.get("ms", 100) / 1000)
             self.reply(result({"slept": True}))
         elif name == "lost":
             self.close_connection = True
             self.connection.shutdown(2)
+        elif name == "http-status":
+            self.reply(result({"unexpected_success_body": True}), 409)
         elif name == "truncated":
             body = json.dumps(result({"must_not_accept": True})).encode()
             self.send_response(200)
@@ -200,6 +221,22 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         else:
             self.reply(result({"echo": args, "headers": dict(self.headers)}))
+
+    def handle_renewal_tool(self, request_id: str, name: str) -> None:
+        session = self.headers.get("Mcp-Session-Id")
+        if name == "generic-invalid":
+            error = "Invalid tool request"
+        elif session == "renewal-1" or name == "always-expired":
+            if name == "late-refusal" and session == "renewal-1":
+                time.sleep(0.8)
+            error = "Invalid or expired session"
+        else:
+            with LOCK:
+                RENEWAL_EXECUTIONS.append(name)
+            self.reply({"jsonrpc": "2.0", "id": request_id, "result": {"session": session}})
+            return
+        self.reply({"jsonrpc": "2.0", "id": request_id,
+                    "error": {"code": -32600, "message": error}})
 
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 server.daemon_threads = True

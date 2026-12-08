@@ -107,6 +107,11 @@ func _run() -> void:
 	check("unsafe response numbers fail before application envelope", unsafe.has("error") and envelopes.size() == accepted_envelopes)
 	var wrong: Dictionary = await modern.call_tool("wrong-id", {})
 	check("response IDs remain request correlated", wrong.has("error"))
+	var status_context = context_script.create("http-status-fixture", "", "", 5.0)
+	var status_failure: Dictionary = await modern.call_tool_with_context("http-status", {}, status_context)
+	check("local HTTP failure preserves status without storing internal wire in the caller lifetime",
+		status_failure.get("status") == 409 and status_failure.get("error_code") == "connection_error"
+		and not status_failure.has("wire") and not status_context.stopped_result().has("wire"))
 	var first: Array = []
 	var sibling: Array = []
 	var context = context_script.create("http-fixture", "", "", 5.0)
@@ -177,6 +182,7 @@ func _run() -> void:
 	check("legacy notification interop performs one handshake without replay",
 		limited_initialize_count == 1 and limited_notification_count == 1)
 	notification_limited.disconnect_from_server()
+	await _test_session_renewal(connection_script, context_script, modern)
 	var no_session = connection_script.new("notification-without-session", base)
 	no_session.mcp_endpoint = "/legacy-notification-no-session"
 	var wrong_notification_id = connection_script.new("notification-wrong-id", base)
@@ -255,3 +261,58 @@ func _finish() -> void:
 		peer.queue_free()
 	print("\n=== Results: %d passed, %d failed ===" % [passed, failed])
 	quit(1 if failed else 0)
+
+
+func _test_session_renewal(connection_script, context_script, observer) -> void:
+	var legacy = connection_script.new("renewal-http", base)
+	legacy.mcp_endpoint = "/legacy-renewal"
+	check("renewal fixture negotiates its first session", await legacy.connect_to_server() == OK)
+	var generation: int = legacy.protocol_profile.generation
+	var generic: Dictionary = await legacy.call_tool("generic-invalid", {})
+	check("a generic Invalid Request remains an application error without internal wire",
+		generic.get("error") == "Invalid tool request" and not generic.has("wire")
+		and legacy._http_transport.session == "renewal-1")
+	var cancelled: Array = []
+	var mutation: Array = []
+	var late: Array = []
+	var context = context_script.create("expired-session-fixture")
+	_collect(legacy.call_tool_with_context.bind("cancelled-tool", {}, context), cancelled)
+	_collect(legacy.call_tool.bind("recover-mutation", {}), mutation)
+	_collect(legacy.call_tool.bind("late-refusal", {}), late)
+	var until := Time.get_ticks_msec() + 3000
+	while legacy._http_transport._session_recovery == null and Time.get_ticks_msec() < until:
+		await process_frame
+	check("the expired calls started shared renewal", legacy._http_transport._session_recovery != null)
+	context.cancel()
+	check("shared renewal publishes a fresh session without rotating the endpoint generation",
+		await _wait(mutation, 1) and await _wait(late, 1) and await _wait(cancelled, 1)
+		and mutation[0].get("session") == "renewal-2" and late[0].get("session") == "renewal-2"
+		and cancelled[0].get("error_code") == "cancelled"
+		and legacy.protocol_profile.generation == generation)
+	var before_retry: Dictionary = await observer.call_tool("records", {})
+	check("concurrent and late refusals use one handshake and a mutation runs once",
+		before_retry.get("renewal_counts", {}).get("/legacy-renewal") == 2
+		and before_retry.get("renewal_executions", []).count("recover-mutation") == 1
+		and before_retry.get("renewal_executions", []).count("late-refusal") == 1
+		and "cancelled-tool" not in before_retry.get("renewal_executions", []))
+	var rejected_retry: Dictionary = await legacy.call_tool("always-expired", {})
+	var after_retry: Dictionary = await observer.call_tool("records", {})
+	var attempts: Array = after_retry.get("records", []).filter(func(record: Dictionary) -> bool:
+		return record.path == "/legacy-renewal" and record.request.get("params", {}).get("name") == "always-expired")
+	check("a second session refusal surfaces after one retry with a new ID",
+		rejected_retry.get("error") == "Invalid or expired session" and not rejected_retry.has("wire")
+		and attempts.size() == 2 and attempts[0].request.id != attempts[1].request.id
+		and after_retry.get("renewal_counts", {}).get("/legacy-renewal") == 3)
+	legacy.disconnect_from_server()
+
+	var bad_ack = connection_script.new("renewal-bad-ack-http", base)
+	bad_ack.mcp_endpoint = "/legacy-renewal-bad-ack"
+	check("failed-ack fixture negotiates its first session", await bad_ack.connect_to_server() == OK)
+	var failed_renewal: Dictionary = await bad_ack.call_tool("blocked-mutation", {})
+	var after_failure: Dictionary = await observer.call_tool("records", {})
+	check("failed acknowledgement retains the old session and never executes the mutation",
+		failed_renewal.get("error") == "Invalid or expired session"
+		and bad_ack._http_transport.session == "renewal-1"
+		and after_failure.get("renewal_counts", {}).get("/legacy-renewal-bad-ack") == 2
+		and "blocked-mutation" not in after_failure.get("renewal_executions", []))
+	bad_ack.disconnect_from_server()

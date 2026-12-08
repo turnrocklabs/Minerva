@@ -87,6 +87,17 @@ func _skills(node: Node, mcp, archive: String) -> void:
 	var seeder: Script = load("res://Scripts/Services/Plugins/PluginSkillSeeder.gd")
 	var caller_script: Script = load("res://Scripts/Services/Plugins/PluginSeedingDocket.gd")
 	var caller = caller_script.new(host)
+	var browser_skill: Dictionary = await caller.call_tool("docket_get", {
+		"id": "019d5c00000000000000000000000005", "include": []})
+	var browser_deps: Array = browser_skill.get("tool_deps", [])
+	_check("the installed browser skill includes tab listing, reading and closing",
+		"cobrowser_tab_list" in browser_deps and "cobrowser_read" in browser_deps
+		and "cobrowser_tab_close" in browser_deps)
+	for skill_id: String in ["019d5c00000000000000000000000006", "019d8ad9047579b59256247bfc129822"]:
+		var shipped: Dictionary = await caller.call_tool("docket_get", {"id": skill_id, "include": []})
+		var steps: String = shipped.get("steps", "")
+		_check("installed document skill names the native range arguments: " + skill_id,
+			steps.contains("start_line/end_line") and not steps.contains("offset/limit"))
 	var relay_manifest: Dictionary = JSON.parse_string(
 		FileAccess.get_file_as_string("res://plugins/agent-relay/manifest.json"))
 	var relay: Dictionary = relay_manifest.skills[0]

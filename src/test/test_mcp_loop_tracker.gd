@@ -33,6 +33,20 @@ func _init() -> void:
 	tracker.check("export", {}, {"success": true})
 	tracker.check("export", {}, {"error": "bad source"})
 	check("success resets error streak", tracker._streaks["export"].consecutive_error_count == 1)
+	var range_arguments := {"start_line": 5, "end_line": 8}
+	var initial_read := tracker.check("read", range_arguments,
+		{"success": true, "result": {"version": 1, "text": "before"}})
+	var repeated_read := tracker.check("read", range_arguments,
+		{"result": {"text": "before", "version": 1}, "success": true})
+	tracker.check("write", {}, {"success": true, "version": 2})
+	var changed_read := tracker.check("read", range_arguments,
+		{"success": true, "result": {"version": 2, "text": "after"}})
+	var repeated_change := tracker.check("read", range_arguments,
+		{"success": true, "result": {"version": 2, "text": "after"}})
+	check("unchanged reads warn even when dictionary keys arrive in a different order",
+		not initial_read.has("warning") and repeated_read.has("warning"))
+	check("a changed read starts a fresh warning streak after a write",
+		not changed_read.has("warning") and repeated_change.has("warning"))
 	var not_ready := {"success": false, "error": "Docket is being installed/started — retry shortly",
 		"error_code": "docket_not_ready", "retryable": true}
 	for retry in [not_ready, {"success": true, "result": not_ready}]:
