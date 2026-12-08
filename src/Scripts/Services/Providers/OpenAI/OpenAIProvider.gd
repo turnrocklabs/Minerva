@@ -329,8 +329,9 @@ func to_bot_response(data: Variant) -> BotResponse:
 	response.prompt_tokens = usage["prompt_tokens"]
 	response.completion_tokens = usage["completion_tokens"]
 	if PROVIDER == SingletonObject.API_PROVIDER.OPENAI:
-		var prompt_details: Variant = usage.get("prompt_tokens_details")
-		if prompt_details is Dictionary:
+		var details_value: Variant = usage.get("prompt_tokens_details")
+		if details_value is Dictionary:
+			var prompt_details: Dictionary = details_value
 			response.cache_read_tokens = _parse_cache_read_count(prompt_details.get("cached_tokens"))
 
 	# Get text content (may be null for tool-only responses)
