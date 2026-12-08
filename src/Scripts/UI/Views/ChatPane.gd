@@ -497,6 +497,7 @@ func _context_input_estimate(history: ChatHistory, prepared_prompt: Array, provi
 		for item: ChatHistoryItem in projected:
 			if item.Role != ChatHistoryItem.ChatRole.SYSTEM:
 				input += item.context_input_tokens()
+		input += ContextTokenEstimate.tokens(history.tool_memory_manager.prompt_context_tail(history))
 	else:
 		input = ContextTokenEstimate.tokens(prepared_prompt)
 		if "system_prompt" in provider:
@@ -567,36 +568,50 @@ func _prepare_context(history: ChatHistory, append_item: ChatHistoryItem, refres
 	if prepared.get("turn") == turn_token:
 		prepared_item = prepared.get("item")
 		history.remove_meta("context_prepared_append")
-	var system_prompt: String = _context_system_prompt(history)
-	var has_system_prompt: bool = "system_prompt" in history.provider
-	var saved_system_prompt: String = str(history.provider.get("system_prompt")) if has_system_prompt else ""
 	if not recovery_note.is_empty():
-		system_prompt += "\n\n" + recovery_note
-		if has_system_prompt and history.provider.supports_system_prompt:
-			history.provider.set("system_prompt", system_prompt)
-		prompt = _build_history_list_with_system_prompt(history, history.provider, system_prompt, predicate, history.AgentModeEnabled)
-		if prepared_item != null:
-			var recovery_append: Variant = history.provider.Format(prepared_item)
-			if recovery_append != null:
-				prompt.append(recovery_append)
+		prompt = _rebuild_prepared_prompt(history, prepared_item, predicate, recovery_note)
 	var status := check_agent_context_limits(history, prompt)
+	if status.warning:
+		var estimated: int = status.estimated_tokens
+		var threshold: int = status.summarize_threshold
+		if history.tool_memory_manager.retire_for_budget(history, history.provider, estimated,
+				maxi(1, int(threshold * 0.5)), predicate):
+			prompt = _rebuild_prepared_prompt(history, prepared_item, predicate, recovery_note)
+			status = check_agent_context_limits(history, prompt)
 	if status.warning or not status.ok:
 		var compacted := await compact_chat(history, 0, turn_token)
 		if _turn_stopped(history, turn_token):
-			if has_system_prompt and not recovery_note.is_empty():
-				history.provider.set("system_prompt", saved_system_prompt)
 			return []
 		if compacted:
-			prompt = _build_history_list_with_system_prompt(history, history.provider, system_prompt, predicate, history.AgentModeEnabled)
-			if prepared_item != null:
-				var formatted: Variant = history.provider.Format(prepared_item)
-				if formatted != null:
-					prompt.append(formatted)
+			prompt = _rebuild_prepared_prompt(history, prepared_item, predicate, recovery_note)
 	elif history.has_meta("compaction_no_progress"):
 		history.remove_meta("compaction_no_progress")
-	if has_system_prompt and not recovery_note.is_empty():
-		history.provider.set("system_prompt", saved_system_prompt)
 	return prompt
+
+
+func _rebuild_prepared_prompt(history: ChatHistory, prepared_item: ChatHistoryItem, predicate: Callable,
+		recovery_note: String) -> Array[Variant]:
+	var provider := history.provider
+	var prompt := _build_history_list_with_system_prompt(history, provider, _context_system_prompt(history),
+		predicate, history.AgentModeEnabled)
+	if prepared_item != null:
+		var formatted: Variant = provider.Format(prepared_item)
+		if formatted != null:
+			prompt.append(formatted)
+	_append_prompt_context_tail(history, provider, prompt, not predicate.is_valid(), recovery_note)
+	return prompt
+
+
+func _append_prompt_context_tail(history: ChatHistory, provider: BaseProvider, prompt: Array[Variant],
+		include_history_evidence: bool, recovery_note: String = "") -> void:
+	var text := history.tool_memory_manager.prompt_context_tail(history, include_history_evidence)
+	if not recovery_note.is_empty():
+		text = recovery_note if text.is_empty() else text + "\n\n" + recovery_note
+	if not text.is_empty():
+		var item := ChatHistoryItem.new(ChatHistoryItem.PartType.TEXT, ChatHistoryItem.ChatRole.USER, text, true)
+		var formatted: Variant = provider.Format(item)
+		if formatted != null:
+			prompt.append(formatted)
 
 
 ## Keep complete recent exchanges up to half the model's threshold, always at
@@ -1961,6 +1976,8 @@ func create_prompt(append_item: ChatHistoryItem = null, refresh_detached: = true
 		var item = provider.Format(append_item)
 		if item: history_list.append(item)
 
+	if history != null:
+		_append_prompt_context_tail(history, provider, history_list, not predicate.is_valid())
 	if history != null and turn_token >= 0:
 		history.set_meta("context_prepared_append", {"turn": turn_token, "item": append_item})
 	return history_list
@@ -3552,12 +3569,6 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			"last_tool_result_windowed": was_windowed,
 			"last_tool_result_shown_chars": shown_chars,
 		})
-		# Keep the normal append-loading indicator visible while we wait on
-		# floating-summary generation so blocked parent chats still show work.
-		if is_instance_valid(model_chi.rendered_node):
-			model_chi.rendered_node.loading_append = true
-		await history.tool_memory_manager.fold_tool_result(history)
-
 		# Yield one frame so Godot can render/process input between tool calls.
 		# Most tool handlers are synchronous, so `await execute_tool()` completes
 		# instantly — without this, the entire for-loop runs in one frame and walls the CPU.

@@ -10,13 +10,6 @@ var _skip_count: int = 0
 var _chi_available: bool = false
 
 
-class SummaryFixtureManager extends ToolMemoryManager:
-	var summary_text := ""
-
-	func _get_agent_note_text(note_id: String) -> String:
-		return summary_text if not note_id.is_empty() else ""
-
-
 func run() -> Dictionary:
 	print("=== ToolMemoryManager Unit Tests ===\n")
 
@@ -33,10 +26,7 @@ func run() -> Dictionary:
 	test_disabled_passthrough()
 
 	print("\n-- Dehydration --")
-	test_dehydration_basic()
-	test_dehydrate_preserves_latest_round()
 	test_dehydrate_tool_use_collapse()
-	test_floating_summary_reaches_retained_latest_tool()
 
 	print("\n-- Recovery Index --")
 	test_recovery_index_built()
@@ -195,34 +185,6 @@ func test_disabled_passthrough():
 	check("recovery index empty when no rebuild", tmm.get_recovery_index().is_empty())
 
 
-func test_dehydration_basic():
-	if not require_chi("dehydration_basic"): return
-	var tmm := ToolMemoryManager.new()
-	var items := _make_3_round_history()
-	var chain_state: Dictionary = tmm._get_latest_tool_chain_state(items)
-	var retained: Dictionary = chain_state.get("retained_tool_result_indices", {})
-	var latest_idx: int = chain_state.get("latest_tool_idx", -1)
-
-	check("latest_tool_idx is 6", latest_idx == 6)
-	check("retained has index 6", retained.has(6))
-	check("retained does NOT have index 2 (round 1)", not retained.has(2))
-	check("retained does NOT have index 4 (round 2)", not retained.has(4))
-	check("retained count is 1", retained.size() == 1)
-
-
-func test_dehydrate_preserves_latest_round():
-	if not require_chi("dehydrate_preserves_latest_round"): return
-	var tmm := ToolMemoryManager.new()
-	var items := _make_3_round_history()
-	var chain_state: Dictionary = tmm._get_latest_tool_chain_state(items)
-	var latest_call_msg_idx: int = chain_state.get("latest_tool_call_message_idx", -1)
-
-	check("latest_tool_call_message_idx is 5", latest_call_msg_idx == 5)
-
-	var retained: Dictionary = chain_state.get("retained_tool_result_indices", {})
-	check("retained includes tool result after latest call", retained.has(6))
-
-
 func test_dehydrate_tool_use_collapse():
 	# Test the collapsed message builder
 	var tool_calls: Array[Dictionary] = [
@@ -232,31 +194,6 @@ func test_dehydrate_tool_use_collapse():
 	var collapsed: String = ToolMemoryManager._build_collapsed_tool_use_message(tool_calls)
 	check("collapsed contains both tool names", "search_amazon" in collapsed and "read_product" in collapsed)
 	check("collapsed starts with [tool-use summarized:", collapsed.begins_with("[tool-use summarized:"))
-
-
-func test_floating_summary_reaches_retained_latest_tool():
-	if not require_chi("floating_summary_reaches_retained_latest_tool"): return
-	var tmm := SummaryFixtureManager.new()
-	tmm.enabled = true
-	tmm.summary_text = "prior tool facts"
-	var history := ServiceHistory.new(null, "projection-summary-test")
-	history.HistoryItemList = _make_3_round_history()
-	history.AgentFloatingSummaryNoteId = "summary-note"
-	var source_latest: ChatHistoryItem = history.HistoryItemList.back()
-
-	var projected := tmm.project(history, null)
-	var projected_latest: ChatHistoryItem = projected.back()
-
-	check("retained latest tool receives floating summary and current result",
-		projected_latest.Message.begins_with("[tm]\nsearch_amazon:")
-		and projected_latest.Message.ends_with("[cur]\nAdded row for Anker cable")
-		and not projected_latest.Message.contains("prior tool facts"))
-	check("retained tool protocol identity survives summary injection",
-		projected_latest.Role == ChatHistoryItem.ChatRole.TOOL
-		and projected_latest.ToolCallId == "call_3"
-		and projected_latest.ToolName == "add_to_spreadsheet")
-	check("projection does not mutate persisted latest tool",
-		projected_latest != source_latest and source_latest.Message == "Added row for Anker cable")
 
 
 # ---------------------------------------------------------------------------

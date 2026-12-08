@@ -60,7 +60,7 @@ func _init(history: ServiceHistory = null) -> void:
 # Public API
 # ---------------------------------------------------------------------------
 
-## Project history for API submission. Applies dehydration, injects memory header.
+## Project history for API submission, keeping retired tool results paired.
 ## When disabled, returns items unmodified.
 func project(history: ServiceHistory, provider: BaseProvider) -> Array:
 	if not enabled:
@@ -489,6 +489,8 @@ func _build_tool_memory_projection_state(history: ServiceHistory, floating_summa
 	}
 	if history.AgentToolMemoryState.has("floating_summary_source"):
 		state["floating_summary_source"] = history.AgentToolMemoryState["floating_summary_source"]
+	if history.AgentToolMemoryState.has("retired_batches"):
+		state["retired_batches"] = history.AgentToolMemoryState["retired_batches"]
 	if history.AgentToolMemoryState != state:
 		history.AgentToolMemoryState = state
 
@@ -545,11 +547,30 @@ class ToolBatch:
 	var results: Array[int] = []
 	var identified: bool = false
 
+	func complete() -> bool:
+		return identified and pending.is_empty() and not results.is_empty()
 
-func _get_latest_tool_chain_state(items: Array[ChatHistoryItem]) -> Dictionary:
+	func retirement_key(items: Array[ChatHistoryItem]) -> String:
+		var result_keys := PackedStringArray()
+		for index: int in results:
+			var item: ChatHistoryItem = items[index]
+			var reference := item.ToolArtifactNoteId
+			if reference.is_empty():
+				# Older chats may have a result but no artifact note.
+				reference = item.Message.sha256_text()
+			result_keys.append("%s:%s" % [item.ToolCallId, reference])
+		result_keys.sort()
+		return JSON.stringify([items[start].Id, result_keys]).sha256_text()
+
+
+class ToolChain:
 	var batches: Array[ToolBatch] = []
-	var owner_by_call: Dictionary[String, int] = {}
 	var unmatched_results: Array[int] = []
+
+
+func _scan_tool_batches(items: Array[ChatHistoryItem]) -> ToolChain:
+	var chain := ToolChain.new()
+	var owner_by_call: Dictionary[String, int] = {}
 	for i: int in range(items.size()):
 		var item: ChatHistoryItem = items[i]
 		if item.IsToolCall and item.Role in [ChatHistoryItem.ChatRole.ASSISTANT, ChatHistoryItem.ChatRole.MODEL]:
@@ -559,17 +580,23 @@ func _get_latest_tool_chain_state(items: Array[ChatHistoryItem]) -> Dictionary:
 				var id := str(tool_call.get("id", ""))
 				if not id.is_empty():
 					batch.pending[id] = true
-					owner_by_call[id] = batches.size()
+					owner_by_call[id] = chain.batches.size()
 			batch.identified = batch.pending.size() == item.ToolCalls.size()
-			batches.append(batch)
+			chain.batches.append(batch)
 		elif item.Role == ChatHistoryItem.ChatRole.TOOL:
 			if not owner_by_call.has(item.ToolCallId):
-				unmatched_results.append(i)
+				chain.unmatched_results.append(i)
 				continue
-			var batch: ToolBatch = batches[owner_by_call[item.ToolCallId]]
+			var batch: ToolBatch = chain.batches[owner_by_call[item.ToolCallId]]
 			batch.results.append(i)
 			batch.pending.erase(item.ToolCallId)
+	return chain
 
+
+func _get_latest_tool_chain_state(items: Array[ChatHistoryItem]) -> Dictionary:
+	var chain := _scan_tool_batches(items)
+	var batches := chain.batches
+	var unmatched_results := chain.unmatched_results
 	var retained_calls: Dictionary[int, bool] = {}
 	var retained_results: Dictionary[int, bool] = {}
 	var retired_results: Array[int] = []
@@ -603,120 +630,121 @@ func _get_latest_tool_chain_state(items: Array[ChatHistoryItem]) -> Dictionary:
 # Main orchestrators
 # ---------------------------------------------------------------------------
 
+## The watermark records batch identities, so deleting a compacted prefix
+## cannot move retirement onto newer tool results.
+func retire_for_budget(history: ServiceHistory, provider: BaseProvider, input: int, target: int,
+		predicate: Callable) -> bool:
+	if not enabled or input <= target:
+		return false
+	var items := history.HistoryItemList
+	if predicate.is_valid():
+		var selected: Array[ChatHistoryItem] = []
+		for item: ChatHistoryItem in items:
+			var selection: Array = predicate.call(item)
+			if selection[0]:
+				selected.append(item)
+			if not selection[1]:
+				break
+		items = selected
+	var state := history.AgentToolMemoryState.duplicate()
+	var previous: Dictionary = state.get("retired_batches", {})
+	var retired := previous.duplicate()
+	var evidence := select_result_evidence(items, max_evidence_chars)
+	var evidence_index: int = -1 if predicate.is_valid() else evidence.get("index", -1)
+	var estimated := input
+	for batch: ToolBatch in _scan_tool_batches(items).batches:
+		if estimated <= target:
+			break
+		if not batch.complete():
+			continue
+		var key := batch.retirement_key(items)
+		if retired.has(key):
+			continue
+		retired[key] = true
+		for index: int in batch.results:
+			var item: ChatHistoryItem = items[index]
+			var stub_tokens := ContextTokenEstimate.tokens(provider.Format(_retired_tool_result(item)))
+			if index == evidence_index:
+				# The exact snapshot stays available at the prompt tail.
+				estimated += stub_tokens
+			else:
+				estimated += stub_tokens - ContextTokenEstimate.tokens(provider.Format(item))
+	if retired == previous:
+		return false
+	state["retired_batches"] = retired
+	history.AgentToolMemoryState = state
+	tool_memory_state = state
+	return true
+
+
+func _retired_tool_result(item: ChatHistoryItem) -> ChatHistoryItem:
+	var summary := _get_tool_projection_message(item, false).replace("\n", " ")
+	if not item.ToolArtifactNoteId.is_empty():
+		summary += " [note_id=%s]" % item.ToolArtifactNoteId
+	var stub := item.duplicate_for_prompt()
+	_set_prompt_item_fields(stub, {"Message": summary})
+	return stub
+
+
 func _project_history_for_prompt(history: ServiceHistory) -> Array:
-	var projected: Array[ChatHistoryItem] = []
-	var knowledge_text := _build_knowledge_injection_text(history)
-	var latest_tool_chain := _get_latest_tool_chain_state(history.HistoryItemList)
-	var retired_indices: Array[int] = latest_tool_chain.retired_tool_result_indices
-	var source := _build_floating_summary_source(history.HistoryItemList, retired_indices)
-	var floating_summary_text := _current_floating_summary(history, source)
-	if floating_summary_text.is_empty():
-		floating_summary_text = source
-	floating_summary_text = floating_summary_text.left(maxi(0, max_floating_summary_chars))
-	var evidence := select_result_evidence(history.HistoryItemList, max_evidence_chars)
-	var evidence_idx: int = evidence.get("index", -1)
-	var projection_state := _build_tool_memory_projection_state(history, floating_summary_text, evidence)
-	var latest_tool_idx := int(latest_tool_chain.get("latest_tool_idx", -1))
-	var retained_tool_result_indices: Dictionary = latest_tool_chain.get("retained_tool_result_indices", {})
-	var retained_tool_call_message_indices: Dictionary = latest_tool_chain.get("retained_tool_call_message_indices", {})
-	var tool_memory_text := _build_tool_memory_header_text(projection_state.get("state", {}))
-	var injected_knowledge := false
-	var dehydrated_items := 0
+	var items := history.HistoryItemList
+	var projected: Array[ChatHistoryItem] = items.duplicate()
+	var retired: Dictionary = history.AgentToolMemoryState.get("retired_batches", {})
+	var evidence := select_result_evidence(items, max_evidence_chars)
+	var evidence_index: int = evidence.get("index", -1)
+	var retired_results := 0
 	var chars_removed := 0
-	var collapsed_tool_use_items := 0
-	var collapsed_tool_result_items := 0
+	if not retired.is_empty():
+		for batch: ToolBatch in _scan_tool_batches(items).batches:
+			if not batch.complete() or not retired.has(batch.retirement_key(items)):
+				continue
+			for index: int in batch.results:
+				var stub := _retired_tool_result(items[index])
+				projected[index] = stub
+				retired_results += 1
+				chars_removed += maxi(0, items[index].Message.length() - stub.Message.length())
+				if index == evidence_index:
+					evidence["retired"] = true
 
-	for i in range(history.HistoryItemList.size()):
-		var item := history.HistoryItemList[i]
-		var prompt_item := item
-		var mutated := false
-
-		if item.Role == ChatHistoryItem.ChatRole.USER and not injected_knowledge and not knowledge_text.is_empty():
-			prompt_item = item.duplicate_for_prompt()
-			var notes_copy: Array[Variant] = prompt_item.InjectedNotes.duplicate()
-			notes_copy.append(knowledge_text)
-			if not tool_memory_text.is_empty():
-				notes_copy.append(tool_memory_text)
-			_set_prompt_item_fields(prompt_item, {"InjectedNotes": notes_copy})
-			injected_knowledge = true
-			mutated = true
-		elif item.Role == ChatHistoryItem.ChatRole.USER and not injected_knowledge and not tool_memory_text.is_empty():
-			prompt_item = item.duplicate_for_prompt()
-			var tool_notes_copy: Array[Variant] = prompt_item.InjectedNotes.duplicate()
-			tool_notes_copy.append(tool_memory_text)
-			_set_prompt_item_fields(prompt_item, {"InjectedNotes": tool_notes_copy})
-			injected_knowledge = true
-			mutated = true
-
-		if item.IsToolCall and (item.Role == ChatHistoryItem.ChatRole.ASSISTANT or item.Role == ChatHistoryItem.ChatRole.MODEL):
-			if not retained_tool_call_message_indices.has(i):
-				if not mutated:
-					prompt_item = item.duplicate_for_prompt()
-					mutated = true
-				_set_prompt_item_fields(prompt_item, {
-					"IsToolCall": false,
-					"ToolCalls": [],
-					"ToolExecutions": [],
-					"Message": _build_collapsed_tool_use_message(item.ToolCalls),
-				})
-				collapsed_tool_use_items += 1
-				chars_removed += maxi(0, item.Message.length() - prompt_item.Message.length())
-
-		if item.Role == ChatHistoryItem.ChatRole.TOOL and not retained_tool_result_indices.has(i):
-			var compact_message := _get_tool_projection_message(item, not floating_summary_text.is_empty())
-			if i == evidence_idx:
-				compact_message = "[Exact result snapshot: %s call=%s]\n%s" % [item.ToolName, item.ToolCallId, item.Message]
-			if not mutated:
-				prompt_item = item.duplicate_for_prompt()
-				mutated = true
-			_set_prompt_item_fields(prompt_item, {
-				"Role": ChatHistoryItem.ChatRole.USER,
-				"ToolCallId": "",
-				"ToolName": "",
-				"ToolCalls": [],
-				"IsToolCall": false,
-				"ToolExecutions": [],
-				"Message": compact_message,
-			})
-			dehydrated_items += 1
-			collapsed_tool_result_items += 1
-			chars_removed += maxi(0, item.Message.length() - compact_message.length())
-
-		# The latest tool result is deliberately retained above. Attach prior tool
-		# memory here so it reaches the model without changing the live history item.
-		if item.Role == ChatHistoryItem.ChatRole.TOOL and i == latest_tool_idx and not floating_summary_text.is_empty():
-			if not mutated:
-				prompt_item = item.duplicate_for_prompt()
-				mutated = true
-			_set_prompt_item_fields(prompt_item, {
-				"Message": "[tm]\n%s\n\n[cur]\n%s" % [floating_summary_text, prompt_item.Message],
-			})
-
-		projected.append(prompt_item)
-
-	var prefix_parts := PackedStringArray()
-	if not knowledge_text.is_empty():
-		prefix_parts.append(knowledge_text)
-	if not tool_memory_text.is_empty():
-		prefix_parts.append(tool_memory_text)
-
+	_build_tool_memory_projection_state(history, "", evidence)
 	_record_agent_context_telemetry(history, {
 		"result_evidence": evidence,
 		"result_evidence_limit_chars": max_evidence_chars,
-		"last_projection_items_dehydrated": dehydrated_items,
+		"last_projection_items_dehydrated": retired_results,
 		"last_projection_chars_removed": chars_removed,
 		"knowledge_items": history.AcquiredKnowledge.size(),
-		"floating_summary_active": not floating_summary_text.is_empty(),
-		"tool_memory_header_chars": tool_memory_text.length(),
-		"knowledge_hash": _hash_projection_fragment(knowledge_text),
-		"tool_memory_hash": _hash_projection_fragment(tool_memory_text),
-		"floating_summary_hash": _hash_projection_fragment(floating_summary_text),
-		"floating_summary_prompt_chars": floating_summary_text.length(),
-		"projection_prefix_hash": _hash_projection_fragment("\n".join(prefix_parts)),
-		"collapsed_tool_use_items": collapsed_tool_use_items,
-		"collapsed_tool_result_items": collapsed_tool_result_items,
+		"floating_summary_active": false,
+		"tool_memory_header_chars": 0,
+		"tool_memory_hash": "",
+		"floating_summary_hash": "",
+		"floating_summary_prompt_chars": 0,
+		"projection_prefix_hash": "",
+		"collapsed_tool_use_items": 0,
+		"collapsed_tool_result_items": retired_results,
 	})
 	return projected
+
+
+## Growing knowledge and changing evidence belong after the newest message.
+func prompt_context_tail(history: ServiceHistory, include_history_evidence: bool = true) -> String:
+	if not enabled:
+		return ""
+	var parts := PackedStringArray()
+	var knowledge := _build_knowledge_injection_text(history)
+	if not knowledge.is_empty():
+		parts.append(knowledge)
+	if not include_history_evidence:
+		return "\n\n".join(parts)
+	var state := history.AgentToolMemoryState
+	var guidance := _build_tool_memory_header_text(state)
+	if not guidance.is_empty():
+		parts.append(guidance)
+	var evidence: Dictionary = state.get("evidence", {})
+	if evidence.get("retired", false):
+		var index: int = evidence["index"]
+		var item: ChatHistoryItem = history.HistoryItemList[index]
+		parts.append("[Exact result snapshot: %s call=%s]\n%s" % [item.ToolName, item.ToolCallId, item.Message])
+	return "\n\n".join(parts)
 
 
 func _refresh_floating_tool_summary(history: ServiceHistory) -> void:

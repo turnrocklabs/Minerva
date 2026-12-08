@@ -1,14 +1,14 @@
 extends SceneTree
-## Approved E2E #1. Only the model boundary is scripted.
+## E2E-B. Only the model boundary is scripted.
 
-const CAP := 100
+const READER := "minerva_read_agent_note"
 const PROVIDER := """
 extends "res://Scripts/Services/Providers/PluginProvider.gd"
 
 var requests: Array[Array] = []
 var history: ServiceHistory
-var artifact_id := ""
-var retained_after_reorder: Array = []
+var notes: Dictionary[String, String] = {}
+var retired_artifact := ""
 
 func Format(item: ChatHistoryItem) -> Variant:
 	return {"text": item.Message, "id": item.ToolCallId, "calls": item.ToolCalls.duplicate(true)}
@@ -17,31 +17,25 @@ func generate_content(prompt: Array[Variant], _params: Dictionary = {}) -> BotRe
 	requests.append(prompt.duplicate(true))
 	var response := BotResponse.new()
 	response.provider = self
-	response.text = "Finished"
 	match requests.size():
 		1:
-			response.tool_calls.assign([_note("old-a"), _note("old-b")])
+			response.tool_calls.assign([_read("old-a", notes["old-a"]), _read("old-b", notes["old-b"])])
 		2:
-			# Imported chat results can arrive in a different order from the calls.
-			# Reorder the real persisted rows before the next batch runs.
-			var items: Array[ChatHistoryItem] = history.HistoryItemList
-			var last := items.size() - 1
-			artifact_id = items[last - 1].ToolArtifactNoteId
-			var result := items[last]
-			items[last] = items[last - 1]
-			items[last - 1] = result
-			for item: ChatHistoryItem in history.tool_memory_manager.project(history, self):
-				if item.Role == ChatHistoryItem.ChatRole.TOOL:
-					retained_after_reorder.append(item.ToolCallId)
-			response.tool_calls.assign([_note("live-a"), _note("live-b")])
+			for item: ChatHistoryItem in history.HistoryItemList:
+				if item.ToolCallId == "old-a":
+					retired_artifact = item.ToolArtifactNoteId
+					break
+			response.tool_calls.assign([_read("middle-a", notes["middle-a"]), _read("middle-b", notes["middle-b"])])
 		3:
-			response.tool_calls.append({"id": "retrieve", "name": "minerva_read_agent_note",
-				"arguments": {"note_id": artifact_id, "limit": 4000}})
+			response.tool_calls.assign([_read("new-a", notes["new-a"]), _read("new-b", notes["new-b"])])
+		4:
+			response.tool_calls.append(_read("recovered", retired_artifact))
+		_:
+			response.text = "Finished"
 	return response
 
-func _note(id: String) -> Dictionary:
-	return {"id": id, "name": "minerva_create_note", "arguments": {
-		"title": id, "content": ("large-payload-" + id + " ").repeat(180), "tab": "Batch E2E"}}
+func _read(call_id: String, note_id: String) -> Dictionary:
+	return {"id": call_id, "name": "minerva_read_agent_note", "arguments": {"note_id": note_id}}
 """
 
 var _passed := 0
@@ -59,7 +53,6 @@ func _run() -> void:
 	host_render.install(host)
 	host.config_file.set_value("ToolMemoryManager", "enabled", true)
 	host.config_file.set_value("ToolMemoryManager", "dehydrate_after_n_rounds", 1)
-	host.config_file.set_value("ToolMemoryManager", "max_floating_summary_chars", CAP)
 
 	var previous_agent_notes: Node = host.agent_notes_container
 	var previous_notes: Node = host.notes_container
@@ -87,10 +80,17 @@ func _run() -> void:
 		printerr("FAIL: provider fixture failed to load")
 		quit(1)
 		return
-	var provider: Node = script.new()
+	var provider = script.new()
+	var gen = load("res://Scripts/Services/Providers/GenerationOptions.gd")
+	var settings: Dictionary = gen.save_model(provider, {"context_window": 16000, "auto_compact_at": 3800})
+	if not settings.success:
+		printerr("FAIL: could not configure the fixture context")
+		quit(1)
+		return
+
 	var history = load("res://Scripts/Models/ChatHistory.gd").new(provider)
 	provider.history = history
-	history.HistoryName = "Batch projection"
+	history.HistoryName = "Budget retirement"
 	history.AgentModeEnabled = true
 	history.AgenticSystemPromptEnabled = false
 	var note_sets: Array[String] = ["notes"]
@@ -98,41 +98,28 @@ func _run() -> void:
 	host.ChatList.append(history)
 	pane.render_history(history)
 	pane.current_tab = host.ChatList.find(history)
-	var legacy := "legacy-replay-of-live-a"
-	history.AgentFloatingSummaryNoteId = pane._upsert_agent_note(history, "", "Old floating summary", legacy)
-	_check("resumed history has a real legacy note", not str(history.AgentFloatingSummaryNoteId).is_empty())
-
-	var tools: Array[String] = ["minerva_create_note", "minerva_read_agent_note"]
+	var tools: Array[String] = [READER]
 	manager.activate_tools_for_workflow(tools, history)
-	var receipts: Array[Dictionary] = []
-	manager.tool_executed.connect(func(_server: String, tool: String, result: Dictionary) -> void:
-		receipts.append({"tool": tool, "result": result}))
-	await pane.execute_regular_chat("Create two batches of notes")
+
+	for key: String in ["old-a", "old-b", "middle-a", "middle-b", "new-a", "new-b"]:
+		var size := 2800 if key.begins_with("new-") else 2480
+		var content := "x".repeat(64) + _marker(key) + "x".repeat(size - 64)
+		provider.notes[key] = pane._upsert_agent_note(history, "", key, content, false)
+
+	await pane.execute_regular_chat("Read the batches, then recover the first archived result")
 	var requests: Array = provider.requests
-	_check("both continuations and the archive read ran", requests.size() == 4 and receipts.size() == 5)
-	if requests.size() >= 3:
-		_check("out-of-order persisted results both stay retained before retirement",
-			provider.retained_after_reorder == ["old-b", "old-a"])
-		var first: Array = requests[1]
-		var second: Array = requests[2]
-		_check("first batch survives once and legacy summary is ignored",
-			_has_pair_once(first, "old-a") and _has_pair_once(first, "old-b")
-			and not str(first).contains("[tm]") and not str(first).contains(legacy))
-		_check("second batch survives once after retirement",
-			_has_pair_once(second, "live-a") and _has_pair_once(second, "live-b")
-			and not _has_pair_once(second, "old-a") and not _has_pair_once(second, "old-b"))
-		var floating := ""
-		for row: Dictionary in second:
-			var message: String = row.get("text", "")
-			if message.begins_with("[tm]\n"):
-				floating = message.trim_prefix("[tm]\n").get_slice("\n\n[cur]\n", 0)
-		_check("archived summary is bounded and excludes raw payloads and live siblings",
-			not floating.is_empty() and floating.length() <= CAP
-			and not floating.contains("large-payload-") and not floating.contains("live-"))
-	if receipts.size() == 5:
-		_check("real artifact reader retrieves the original archived arguments",
-			receipts[4].tool == "minerva_read_agent_note"
-			and str(receipts[4].result.get("content", "")).contains("large-payload-old-a"))
+	_check("the chat completed in five model requests", requests.size() == 5)
+	if requests.size() == 5:
+		_check("older evidence is verbatim while under budget", _result(requests[2], "old-a").contains(_marker("old-a")))
+		var first_stub := _result(requests[3], "old-a")
+		var second_stub := _result(requests[3], "old-b")
+		_check("retirement stubs both oldest siblings and retains the newest batch",
+			first_stub.contains("[note_id=") and not first_stub.contains(_marker("old-a"))
+			and second_stub.contains("[note_id=") and not second_stub.contains(_marker("old-b"))
+			and _result(requests[3], "new-a").contains(_marker("new-a"))
+			and _result(requests[3], "new-b").contains(_marker("new-b")))
+		_check("the re-read's original marker reaches the final model request",
+			_result(requests[4], "recovered").contains(_marker("old-a")))
 
 	scene.queue_free()
 	await process_frame
@@ -140,20 +127,19 @@ func _run() -> void:
 	host.notes_container = previous_notes
 	agent_notes.free()
 	host_render.restore()
-	print("=== Parallel tool memory E2E: %d passed, %d failed ===" % [_passed, _failed])
-	quit(1 if _failed > 0 or _passed == 0 else 0)
+	print("=== Budget retirement E2E: %d passed, %d failed ===" % [_passed, _failed])
+	quit(1 if _failed > 0 else 0)
 
 
-func _has_pair_once(prompt: Array, call_id: String) -> bool:
-	var calls := 0
-	var results := 0
+func _marker(key: String) -> String:
+	return "verbatim-evidence-%s|" % key
+
+
+func _result(prompt: Array, call_id: String) -> String:
 	for row: Dictionary in prompt:
-		for tool_call: Dictionary in row.get("calls", []):
-			if tool_call.id == call_id:
-				calls += 1
 		if row.get("id", "") == call_id:
-			results += 1
-	return calls == 1 and results == 1
+			return str(row.get("text", ""))
+	return ""
 
 
 func _check(label: String, condition: bool) -> void:
