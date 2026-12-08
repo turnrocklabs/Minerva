@@ -85,9 +85,11 @@ HERMETIC_TESTS=(
 	test/test_mcp_stdio_profiles.gd
 	test/test_plugin_startup_retry.gd
 	test/test_mcp_parent_context.gd
+	test/test_mcp_execution_context.gd
 	test/test_plugin_natural_exit.gd
 	test/test_service_account_prompt.gd
 	test/test_mcp_http_transport.gd
+	test/test_mcp_public_plugin_chain.gd
 	test/test_mcp_catalog_watch.gd
 	# test_mcp_public_subscriptions.gd and test_plugin_dependencies.gd set the
 	# deleted MinervaMCPServer._enabled_tool_sets; out until rewritten (01a17dde41be).

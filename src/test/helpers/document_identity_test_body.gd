@@ -52,7 +52,7 @@ class CountingToolManager extends RefCounted:
 	var workflow_activations: Array[Array] = []
 	var workflow_response: Dictionary = {}
 	func execute_tool(_tool_name: String, _arguments: Dictionary,
-			_caller_chat_id: String) -> Dictionary:
+			_caller_chat_id: String, _context: MCPExecutionContext = null) -> Dictionary:
 		calls += 1
 		return response.duplicate(true)
 	func activate_tools_for_workflow(names: Array[String], _history = null) -> Dictionary:

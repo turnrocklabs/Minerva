@@ -3327,13 +3327,17 @@ static func _live_document_identity(tool_name: String, arguments: Dictionary) ->
 ## not execute.
 static func _execute_with_document_recovery(mcp_manager, unsupported_guard,
 		tool_name: String, tool_args: Dictionary, live_identity: Dictionary,
-		current_round: int, caller_chat_id: String, history = null) -> Dictionary:
+		current_round: int, caller_chat_id: String, history = null,
+		turn: ChatEventPayloads.TurnReport = null) -> Dictionary:
 	var recovery_stop: Dictionary = unsupported_guard.blocked_result(
 		tool_name, live_identity, current_round)
 	if not recovery_stop.is_empty():
 		return recovery_stop
+	var context := MCPExecutionContext.create("internal", caller_chat_id)
+	if turn != null:
+		context.loop_tracker = turn.tool_loop_tracker
 	var result: Dictionary = await mcp_manager.execute_tool(
-		tool_name, tool_args, caller_chat_id)
+		tool_name, tool_args, caller_chat_id, context)
 	unsupported_guard.record_result(tool_name, live_identity, result, current_round)
 	if str(result.get("error_code", "")) == "operation_unsupported" \
 			and not bool(result.get("retryable", true)):
@@ -3486,7 +3490,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			else:
 				result = await _execute_with_document_recovery(mcp_manager,
 					unsupported_guard, tool_name, tool_args, live_document_identity,
-					current_round, history.HistoryId, history)
+					current_round, history.HistoryId, history, _turn_report(history, turn_token))
 				_batch_cache[call_hash] = result
 
 		print("[Agent] Tool result: %s" % str(result).left(200))

@@ -3,6 +3,8 @@ extends RefCounted
 ## Native call provenance and one shared lifetime across nested dispatch.
 ## This is host-owned state, never authority supplied in tool arguments.
 
+const LoopTracker = preload("res://Scripts/Services/MCP/MCPLoopTracker.gd")
+
 class Lifetime extends RefCounted:
 	signal cancelled
 	var reason := ""
@@ -51,6 +53,8 @@ var plugin_id := ""
 var provider_plugin_id := ""
 var call_id := Crypto.new().generate_random_bytes(16).hex_encode()
 var lifetime := Lifetime.new()
+## A chat turn replaces this default request scope with its shared tracker.
+var loop_tracker := LoopTracker.new()
 
 
 static func create(source: String, chat_id: String = "", external_agent: String = "",
@@ -73,6 +77,7 @@ func for_plugin(owner: String) -> MCPExecutionContext:
 	child.provider_plugin_id = provider_plugin_id
 	child.call_id = call_id
 	child.lifetime = lifetime
+	child.loop_tracker = loop_tracker
 	return child
 
 

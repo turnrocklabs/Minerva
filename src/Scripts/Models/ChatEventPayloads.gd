@@ -26,6 +26,7 @@ static var _tool_block_marker := RegEx.create_from_string(r"\{\{TOOL_BLOCK:\d+\}
 ## the turn's reply is produced and consumes it once, at the turn's end.
 class TurnReport:
 	var token: int
+	var tool_loop_tracker := preload("res://Scripts/Services/MCP/MCPLoopTracker.gd").new()
 	## The assistant reply this turn produced; null when it produced none.
 	var reply: ChatHistoryItem = null
 	## Set only by an explicit stop; it outranks everything else.

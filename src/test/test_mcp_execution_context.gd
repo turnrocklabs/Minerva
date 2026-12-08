@@ -126,6 +126,7 @@ func _run() -> void:
 	check("HTTP availability remains independent of internal enablement", not disabled.get("success", true)
 		and available.get("success", false))
 	server.server_enabled = true
+	await _test_turn_loop_scope(manager, broker)
 
 	var gate_a := Gate.new()
 	var gate_b := Gate.new()
@@ -175,6 +176,55 @@ func _run() -> void:
 	manager.free()
 	print("\n=== Results: %d passed, %d failed ===" % [passed, failed])
 	quit(1 if failed else 0)
+
+
+func _test_turn_loop_scope(manager, broker) -> void:
+	var Pane = load("res://Scripts/UI/Views/ChatPane.gd")
+	var History = load("res://Scripts/Models/ChatHistory.gd")
+	var Guard = load("res://Scripts/Services/MCP/MCPUnsupportedOperationGuard.gd")
+	var pane = Pane.new()
+	var first_chat = History.new(null, "loop-chat-A")
+	var other_chat = History.new(null, "loop-chat-B")
+	var first_token: int = pane._begin_chat_turn(first_chat)
+	var other_token: int = pane._begin_chat_turn(other_chat)
+	var first_turn: RefCounted = pane._turn_report(first_chat, first_token)
+	var other_turn: RefCounted = pane._turn_report(other_chat, other_token)
+	var tool := "minerva_get_preference"
+	var args := {"scope": "core"}  # Real validation failure: the preference key is missing.
+	var guard = Guard.new()
+	var direct := func(turn: RefCounted, chat_id: String) -> Dictionary:
+		return await Pane._execute_with_document_recovery(manager, guard, tool, args,
+			{}, 1, chat_id, null, turn)
+	var proxy := func() -> Dictionary:
+		var context := Context.create("internal", first_chat.HistoryId)
+		context.loop_tracker = first_turn.tool_loop_tracker
+		return await broker.dispatch("probe", "mcp.proxy:" + tool, args,
+			context.for_provider("probe"))
+
+	var first: Dictionary = await direct.call(first_turn, first_chat.HistoryId)
+	var repeat: Dictionary = await proxy.call()
+	var other: Dictionary = await direct.call(other_turn, other_chat.HistoryId)
+	var third: Dictionary = await direct.call(first_turn, first_chat.HistoryId)
+	var fourth: Dictionary = await proxy.call()
+	var fifth: Dictionary = await direct.call(first_turn, first_chat.HistoryId)
+	pane._silence_turn(first_chat, first_token)
+	pane._release_chat_turn(first_chat, first_token)
+	var next_token: int = pane._begin_chat_turn(first_chat)
+	var next: Dictionary = await direct.call(pane._turn_report(first_chat, next_token),
+		first_chat.HistoryId)
+
+	check("the first failed call is quiet", not first.get("success", true) and not first.has("warning"))
+	check("a proxied second call sees exactly one earlier failure",
+		str(repeat.get("warning", "")).begins_with("Identical call repeated")
+		and repeat.has("retry_hint") and not repeat.has("blocked"))
+	check("alternating direct and capability calls stops on three and blocks on five",
+		str(third.get("warning", "")).contains("called this tool 3 times")
+		and str(fourth.get("warning", "")).contains("called this tool 4 times")
+		and not fourth.has("blocked") and fifth.get("blocked", false))
+	check("a second chat and a subsequent turn start with independent history",
+		not other.get("success", true) and not other.has("warning") and not other.has("retry_hint")
+		and not next.get("success", true) and not next.has("warning") and not next.has("retry_hint"))
+	pane.free()
 
 
 func _test_connection_context() -> void:

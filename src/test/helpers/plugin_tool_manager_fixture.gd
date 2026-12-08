@@ -13,4 +13,5 @@ func get_connection(id: String) -> MCPServerConnection:
 
 
 func get_plugin_status(id: String) -> Dictionary:
-	return {"running": connections.has(id)}
+	var running := connections.has(id)
+	return {"running": running, "ready": running}

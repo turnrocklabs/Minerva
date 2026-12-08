@@ -455,7 +455,7 @@ func _handle_mcp_proxy(plugin_id: String, capability: String, args: Dictionary, 
 
 	print("[CapabilityBroker] Plugin '%s' invoking mcp.proxy:%s" % [plugin_id, tool_name])
 
-	var result: Dictionary = await minerva_server.call_tool(tool_name, args, context)
+	var result: Dictionary = await minerva_server.call_tool(tool_name, args, context, {}, true)
 
 	# Wrap the MCP tool result in our standard success/failure format.
 	# MinervaMCPServer tools return {"success": true/false, ...} or {"error": "..."}.

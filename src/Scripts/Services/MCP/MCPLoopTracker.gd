@@ -1,5 +1,5 @@
 extends RefCounted
-## Consecutive-call and repeated-error accounting shared by HTTP and internal MCP.
+## Consecutive-call and repeated-error accounting within one caller's turn or request.
 
 ## Statuses a result can carry to say the work it describes has not finished.
 ## A tool opts out of loop accounting by shaping its own result this way; the
@@ -25,8 +25,7 @@ func check(tool_name: String, arguments: Dictionary, result: Dictionary) -> Dict
 		_streaks.erase(tool_name)
 		return result
 	# The internal agent loop handles explicit non-retryable document refusals
-	# with turn/document identity. This tracker is server-global and must not
-	# carry that recovery state into another chat or document.
+	# with turn/document identity. Leave those calls to its recovery guard.
 	if str(result.get("error_code", "")) == "operation_unsupported" \
 			and not bool(result.get("retryable", true)):
 		return result

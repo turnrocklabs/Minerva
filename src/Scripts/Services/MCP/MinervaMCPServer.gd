@@ -60,9 +60,6 @@ var auto_tool_management: bool = false  # toggled via preferences
 ## Policy engine — evaluates tool calls against Docket-sourced rules
 var policy_engine: PolicyEngine
 
-const _LoopTracker = preload("res://Scripts/Services/MCP/MCPLoopTracker.gd")
-var _loop_tracker := _LoopTracker.new()
-
 const ExecutionContext = preload("res://Scripts/Services/MCP/MCPExecutionContext.gd")
 
 ## Domain modules
@@ -323,7 +320,7 @@ func execute_tool(tool_name: String, arguments: Dictionary, caller_chat_id: Stri
 	if context.is_stopped():
 		return result
 	_maybe_capture_chat_knowledge(tool_name, result, context.caller_chat_id)
-	return _check_duplicate_call(tool_name, arguments, result)
+	return result
 
 
 ## HTTP deliberately does not require the internal connection to be enabled.
@@ -347,12 +344,6 @@ func execute_tool_for_http_outcome(tool_name: String, arguments: Dictionary, age
 		# Keep its envelope for diagnostics, but never expose it as this request's
 		# authoritative wire result after the request lifetime has ended.
 		outcome.wire_authoritative = false
-	else:
-		var before_wrapper := result.duplicate(true)
-		var wrapped := _check_duplicate_call(tool_name, arguments, result)
-		if wrapped != before_wrapper:
-			outcome.wire_authoritative = false
-		result = wrapped
 	outcome.application = result
 	outcome.alias_of = str(holder.get("alias_of", ""))
 	return outcome
@@ -362,11 +353,12 @@ func execute_tool_for_http_outcome(tool_name: String, arguments: Dictionary, age
 ## `write_binding`, when given, belongs to this one call only: a plugin tool
 ## hands it to its plugin's backend tool guard (DocketHost._guard holds a
 ## skill write to its target with it). Nothing it calls inherits it.
+## A public capability proxy counts as a tool invocation in the caller's scope.
 func call_tool(tool_name: String, arguments: Dictionary, context: ExecutionContext = null,
-		write_binding: Dictionary = {}) -> Dictionary:
+		write_binding: Dictionary = {}, track_loop := false) -> Dictionary:
 	if context == null:
 		context = ExecutionContext.create("module")
-	return await _execute_tool_impl(tool_name, arguments, context, {}, true, write_binding)
+	return await _execute_tool_impl(tool_name, arguments, context, {}, true, write_binding, track_loop)
 
 
 ## Shared pure lookup for transport metadata and execution; aliases never chain.
@@ -409,7 +401,8 @@ func docket_tool_unavailable_result(tool_name: String, origin: String) -> Dictio
 
 ## Internal tool execution — routes to modules, plugins, or tool search
 func _execute_tool_impl(tool_name: String, arguments: Dictionary, context: ExecutionContext = null,
-		outcome_holder: Dictionary = {}, coerce_arguments := true, write_binding: Dictionary = {}) -> Dictionary:
+		outcome_holder: Dictionary = {}, coerce_arguments := true, write_binding: Dictionary = {},
+		track_loop := true) -> Dictionary:
 	# Resolve once, before policy, coercion and dispatch; aliases never chain.
 	if context == null:
 		context = ExecutionContext.create("module")
@@ -421,6 +414,12 @@ func _execute_tool_impl(tool_name: String, arguments: Dictionary, context: Execu
 	if canonical != tool_name:
 		print("[MinervaMCPServer] Alias %s -> %s" % [tool_name, canonical])
 	var result := await context.run(_execute_canonical_tool.bind(canonical, resolved_arguments, context, outcome_holder, coerce_arguments, write_binding))
+	if track_loop and not context.is_stopped():
+		var outcome: MCPToolCallOutcome = outcome_holder.get("outcome")
+		var original := result.duplicate(true) if outcome != null else {}
+		result = context.loop_tracker.check(canonical, resolved_arguments, result)
+		if outcome != null and result != original:
+			outcome.wire_authoritative = false
 	if canonical != tool_name:
 		result = result.duplicate()
 		result["alias_of"] = canonical
@@ -745,9 +744,6 @@ func _extract_knowledge_entries(tool_name: String, result: Dictionary) -> Array[
 	var empty_entries: Array[Dictionary] = []
 	return empty_entries
 
-
-func _check_duplicate_call(tool_name: String, arguments: Dictionary, result: Dictionary) -> Dictionary:
-	return _loop_tracker.check(tool_name, arguments, result)
 
 #endregion
 
