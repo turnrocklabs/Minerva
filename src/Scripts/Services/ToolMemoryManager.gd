@@ -556,8 +556,8 @@ class ToolBatch:
 			var item: ChatHistoryItem = items[index]
 			var artifact_key := item.ToolArtifactNoteId
 			if artifact_key.is_empty():
-				# Older chats may have a result but no artifact note.
-				artifact_key = item.Message.sha256_text()
+				# A legacy result without an archive cannot be retrieved from a stub.
+				return ""
 			result_keys.append("%s:%s" % [item.ToolCallId, artifact_key])
 		result_keys.sort()
 		return JSON.stringify(result_keys).sha256_text()
@@ -663,7 +663,7 @@ func retire_for_budget(history: ServiceHistory, provider: BaseProvider, input: i
 		if not batch.complete():
 			continue
 		var key := batch.retirement_key(items)
-		if retired.has(key):
+		if key.is_empty() or retired.has(key):
 			continue
 		retired[key] = true
 		for index: int in batch.results:
