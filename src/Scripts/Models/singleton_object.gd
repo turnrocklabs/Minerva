@@ -2312,7 +2312,7 @@ func resolve_model_alias(saved_name: String) -> String:
 
 #region Cost Tracking
 
-var cost_tracker
+var cost_tracker: CostTracker
 
 #endregion
 

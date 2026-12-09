@@ -470,7 +470,11 @@ static func Deserialize(data: Dictionary) -> ChatHistoryItem:
 				value = value if value is Dictionary else {}
 
 			"RecordedCostUsd":
-				value = float(value) if value is float or value is int else -1.0
+				if value is int:
+					var integer_cost: int = value
+					value = float(integer_cost)
+				elif not value is float:
+					value = -1.0
 
 			"ToolCalls":
 				# Convert to typed array for backwards compatibility

@@ -754,7 +754,8 @@ func _compact_chat_locked(history: ChatHistory, keep_recent: int, turn_token: in
 	if turn_token >= 0 and _turn_stopped(history, turn_token):
 		return false
 	var summary_text: String = summary.get("text", "")
-	earlier_cost_usd += float(summary.get("cost_usd", 0.0))
+	var summary_cost_usd: float = summary.get("cost_usd", 0.0)
+	earlier_cost_usd += summary_cost_usd
 	var summary_source: String = "model" if not summary_text.is_empty() else "fallback"
 	if summary_text.is_empty():
 		# Naive fallback
@@ -871,7 +872,7 @@ func _try_llm_summarize(history: ChatHistory, conversation_parts: PackedStringAr
 	var result := await _summarize_conversation_with_provider(
 		history.provider, conversation_parts, msg_count, history.HistoryId)
 	var usage: Dictionary = result.get("usage", {})
-	var cost_usd := float(usage.get("cost_usd", 0.0))
+	var cost_usd: float = usage.get("cost_usd", 0.0)
 
 	if not result.get("ok", false):
 		var reason: String = str(result.get("error_code", "failed"))
@@ -949,7 +950,7 @@ func _summarize_conversation_with_provider(provider: BaseProvider, conversation_
 		return {"ok": false, "text": "", "error": "no_response", "error_code": "no_response", "usage": {"available": false}}
 	var usage := {"available": true, "prompt_tokens": bot_response.prompt_tokens, "completion_tokens": bot_response.completion_tokens}
 	if SingletonObject.cost_tracker and not cost_history_id.is_empty():
-		usage["cost_usd"] = (SingletonObject.cost_tracker as CostTracker).record_chat_cost(
+		usage["cost_usd"] = SingletonObject.cost_tracker.record_chat_cost(
 			bot_response, cost_history_id, "compaction_summary")
 	if not bot_response.error.is_empty():
 		return {"ok": false, "text": "", "error": bot_response.error,
@@ -1093,7 +1094,7 @@ func generate_content_from_provider(history: ChatHistory, history_list: Array, r
 		history.termination_message = str(bot_response.error)
 
 	# Record cost with chat context
-	_record_reply_cost(SingletonObject.cost_tracker as CostTracker, bot_response, history.HistoryId)
+	_record_reply_cost(SingletonObject.cost_tracker, bot_response, history.HistoryId)
 
 	print("[ChatPane] generate_content_from_provider returning bot_response (null=%s)" % (bot_response == null))
 	return bot_response
@@ -1180,7 +1181,7 @@ func _resume_core_jobs(history: ChatHistory) -> void:
 		var token: int = _begin_chat_turn(history)
 		history.provider.chat_id = history.HistoryId
 		var response: BotResponse = await _generate_core_job(history, history.provider, [], {}, item)
-		_record_reply_cost(SingletonObject.cost_tracker as CostTracker, response, history.HistoryId)
+		_record_reply_cost(SingletonObject.cost_tracker, response, history.HistoryId)
 		if _turn_stopped(history, token):
 			return
 		_note_turn_response(history, token, item, response)
@@ -2495,7 +2496,7 @@ func execute_hcp_chat(send_id: int = 0, origin: Dictionary = {}):
 
 	var hcp_provider: CoreProvider = history.provider
 
-	var bot_response := await hcp_provider.generate_content(history_list)
+	var bot_response: BotResponse = await hcp_provider.generate_content(history_list)
 	if bot_response != null:
 		ModelResolver.show_provider_refusal(str(bot_response.get_meta("error_code", "")), str(bot_response.error))
 
