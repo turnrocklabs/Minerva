@@ -1158,6 +1158,33 @@ func _show_custom_model_dialog(existing_config: Dictionary = {}, existing_manage
 	cost_hbox.add_child(out_spin)
 	vbox.add_child(cost_hbox)
 
+	var editing_anthropic: bool = is_edit and existing_manager == SingletonObject.anthropic_model_manager
+	var cache_rates := HBoxContainer.new()
+	cache_rates.add_theme_constant_override("separation", 8)
+	var cache_fields: Dictionary[String, LineEdit] = {}
+	var cache_labels := {"cached_input_token_cost": "Cache read $/M", "cache_write_token_cost": "Cache write $/M"}
+	for key: String in AnthropicProvider.CACHE_PRICE_KEYS:
+		var label := Label.new()
+		label.text = cache_labels[key]
+		cache_rates.add_child(label)
+		var field := LineEdit.new()
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.placeholder_text = "Default"
+		field.tooltip_text = "Leave blank to use the input price." if key == "cached_input_token_cost" else "Leave blank to use 1.25 times the input price for five-minute cache writes."
+		var stored: Variant = existing_config.get(key)
+		if stored is int or stored is float:
+			var rate: float = stored
+			if is_finite(rate) and rate >= 0.0:
+				field.text = str(rate)
+		cache_fields[key] = field
+		cache_rates.add_child(field)
+	cache_rates.visible = editing_anthropic or not is_edit
+	if provider_option != null:
+		provider_option.item_selected.connect(func(index: int) -> void:
+			cache_rates.visible = provider_option.get_item_id(index) == 0
+		)
+	vbox.add_child(cache_rates)
+
 	# Reasoning model checkbox
 	var reasoning_check := CheckButton.new()
 	reasoning_check.text = "Reasoning model"
@@ -1187,7 +1214,7 @@ func _show_custom_model_dialog(existing_config: Dictionary = {}, existing_manage
 			return
 
 		var new_config: Dictionary = existing_config.duplicate(true) if is_edit else {}
-		var selected_provider_id := provider_option.get_selected_id()
+		var selected_provider_id := -1 if is_edit else provider_option.get_selected_id()
 		new_config.merge({
 			"model_name": model_name,
 			"display_name": dn_edit.text.strip_edges() if not dn_edit.text.strip_edges().is_empty() else model_name,
@@ -1196,14 +1223,28 @@ func _show_custom_model_dialog(existing_config: Dictionary = {}, existing_manage
 			"output_token_cost": out_spin.value,
 			"is_reasoning_model": reasoning_check.button_pressed,
 		}, true)
-		if selected_provider_id == 1:  # OpenAI
+		if editing_anthropic or selected_provider_id == 0:
+			for key: String in AnthropicProvider.CACHE_PRICE_KEYS:
+				var field: LineEdit = cache_fields[key]
+				var raw_rate := field.text.strip_edges()
+				if raw_rate.is_empty():
+					new_config.erase(key)
+					continue
+				var rate := raw_rate.to_float() if raw_rate.is_valid_float() else -1.0
+				if not is_finite(rate) or rate < 0.0:
+					SingletonObject.create_toast_notification("%s must be a non-negative number or blank." % cache_labels[key], ToastNotification.Type.ERROR)
+					field.grab_focus()
+					return
+				new_config[key] = rate
+
+		if selected_provider_id == 1 or (is_edit and existing_manager == SingletonObject.openai_model_manager):
 			new_config["provider_kind"] = SingletonObject.classify_openai_model(model_name)
 			if new_config["provider_kind"] == "image":
 				new_config["supports_response_format"] = not SingletonObject.is_openai_image_model(model_name)
 
 		# For Anthropic, also set api_model_id (used by generate_content)
 		if is_edit:
-			if existing_config.has("api_model_id"):
+			if editing_anthropic or existing_config.has("api_model_id"):
 				new_config["api_model_id"] = model_name
 			existing_manager.update_model(existing_config["id"], new_config)
 		else:

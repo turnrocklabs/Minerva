@@ -60,6 +60,16 @@ func register_tools() -> void:
 					"type": "number",
 					"description": "Cost per million output tokens in USD (default: 0)"
 				},
+				"cached_input_token_cost": {
+					"type": ["number", "null"],
+					"minimum": 0,
+					"description": "Anthropic only. USD per million cache-read tokens. Omit or pass null to use the input price."
+				},
+				"cache_write_token_cost": {
+					"type": ["number", "null"],
+					"minimum": 0,
+					"description": "Anthropic only. USD per million five-minute cache-write tokens. Omit or pass null to use 1.25 times the input price."
+				},
 				"is_reasoning_model": {
 					"type": "boolean",
 					"description": "Whether this is a reasoning/thinking model (default: false)"
@@ -93,6 +103,16 @@ func register_tools() -> void:
 				"output_token_cost": {
 					"type": "number",
 					"description": "New cost per million output tokens in USD"
+				},
+				"cached_input_token_cost": {
+					"type": ["number", "null"],
+					"minimum": 0,
+					"description": "Anthropic only. USD per million cache-read tokens. Omit to keep the stored rate or pass null to inherit the input price."
+				},
+				"cache_write_token_cost": {
+					"type": ["number", "null"],
+					"minimum": 0,
+					"description": "Anthropic only. USD per million five-minute cache-write tokens. Omit to keep the stored rate or pass null to inherit 1.25 times the input price."
 				},
 				"is_reasoning_model": {
 					"type": "boolean",
@@ -600,6 +620,10 @@ func _add_model(args: Dictionary) -> Dictionary:
 	if args.has("is_reasoning_model"):
 		config["is_reasoning_model"] = args.get("is_reasoning_model", false)
 
+	var cache_prices := _apply_cache_prices(args, config, provider == "anthropic")
+	if not cache_prices.success:
+		return cache_prices
+
 	var model_id: int = manager.add_model(config)
 	return {"success": true, "model_id": model_id, "message": "Model '%s' added to %s" % [display_name, provider]}
 
@@ -623,19 +647,46 @@ func _update_model(args: Dictionary) -> Dictionary:
 	if existing.is_empty():
 		return MCPToolUtils.error("Model with id %d not found" % model_id)
 
-	# Merge provided fields into existing config
+	# Work on a copy so an invalid cache price does not mutate the live model.
+	existing = existing.duplicate(true)
+	var anthropic: bool = manager == SingletonObject.anthropic_model_manager
+	var cache_prices := _apply_cache_prices(args, existing, anthropic)
+	if not cache_prices.success:
+		return cache_prices
+
 	var updatable_fields: Array = ["display_name", "short_name", "input_token_cost", "output_token_cost", "is_reasoning_model"]
-	var updated := false
+	var updated: bool = cache_prices.changed
 	for field in updatable_fields:
 		if args.has(field):
 			existing[field] = args[field]
 			updated = true
 
 	if not updated:
+		if anthropic:
+			updatable_fields.append_array(AnthropicProvider.CACHE_PRICE_KEYS)
 		return MCPToolUtils.error("No updatable fields provided. Updatable fields: %s" % str(updatable_fields))
 
 	manager.update_model(model_id, existing)
 	return {"success": true, "model_id": model_id, "message": "Model %d updated" % model_id}
+
+
+static func _apply_cache_prices(args: Dictionary, config: Dictionary, anthropic: bool) -> Dictionary:
+	var changed := false
+	for key: String in AnthropicProvider.CACHE_PRICE_KEYS:
+		if not args.has(key):
+			continue
+		if not anthropic:
+			return {"success": false, "error": "%s is only available for Anthropic models." % key}
+		var value: Variant = args[key]
+		if value == null:
+			config.erase(key)
+		else:
+			var rate: float = value if value is int or value is float else -1.0
+			if not is_finite(rate) or rate < 0.0:
+				return {"success": false, "error": "%s must be a non-negative finite number or null." % key}
+			config[key] = rate
+		changed = true
+	return {"success": true, "changed": changed}
 
 
 func _remove_model(args: Dictionary) -> Dictionary:

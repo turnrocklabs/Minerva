@@ -56,13 +56,13 @@ static func _input_charge(response: BotResponse) -> float:
 	var provider: BaseProvider = response.provider
 	var input_tokens: int = response.prompt_tokens
 	var cached_rate: float = provider.cached_input_token_cost
-	if cached_rate < 0.0:
-		return input_tokens * provider.input_token_cost
 	var cached: int = maxi(response.cache_read_tokens, 0)
 	if provider.PROVIDER == SingletonObject.API_PROVIDER.ANTHROPIC:
-		# Anthropic's input_tokens excludes both reads and writes.
+		# Anthropic supplies effective cache rates and reports cache usage separately.
 		return (input_tokens * provider.input_token_cost + cached * cached_rate
 			+ maxi(response.cache_creation_tokens, 0) * provider.cache_write_token_cost)
+	if cached_rate < 0.0:
+		return input_tokens * provider.input_token_cost
 	cached = mini(cached, maxi(input_tokens, 0))
 	return (input_tokens - cached) * provider.input_token_cost + cached * cached_rate
 
@@ -74,7 +74,6 @@ static func _response_cost_usd(response: BotResponse) -> float:
 static func _has_billable_usage(response: BotResponse) -> bool:
 	return (response.prompt_tokens != 0 or response.completion_tokens != 0
 		or (response.provider.PROVIDER == SingletonObject.API_PROVIDER.ANTHROPIC
-			and response.provider.cached_input_token_cost >= 0.0
 			and (response.cache_read_tokens > 0 or response.cache_creation_tokens > 0)))
 
 

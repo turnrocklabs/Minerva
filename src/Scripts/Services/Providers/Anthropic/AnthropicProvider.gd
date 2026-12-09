@@ -4,6 +4,7 @@ extends BaseProvider
 ## Supports multimodal content (text, images).
 
 const REFUSAL_ERROR_CODE := "anthropic_refusal"
+const CACHE_PRICE_KEYS: Array[String] = ["cached_input_token_cost", "cache_write_token_cost"]
 
 var system_prompt: String
 var api_model_id: String
@@ -26,6 +27,7 @@ func _init():
 	PROVIDER = SingletonObject.API_PROVIDER.ANTHROPIC
 
 	max_tokens = 64000
+	cached_input_token_cost = 0.0
 
 	# Request timeout - complex reasoning tasks can take time
 	default_timeout = 120.0
@@ -560,7 +562,18 @@ static func create_from_config(config: Dictionary) -> AnthropicProvider:
 	p.short_name = config.get("short_name", "A")
 	p.max_tokens = config.get("max_tokens", p.max_tokens)
 	p.input_token_cost = config.get("input_token_cost", 0.0)
-	p.cached_input_token_cost = config.get("cached_input_token_cost", -1.0)
-	p.cache_write_token_cost = config.get("cache_write_token_cost", 0.0)
+	p.cached_input_token_cost = _cache_price(config, "cached_input_token_cost", p.input_token_cost)
+	p.cache_write_token_cost = _cache_price(config, "cache_write_token_cost", 1.25 * p.input_token_cost)
 	p.output_token_cost = config.get("output_token_cost", 0.0)
 	return p
+
+
+## An unset cache price inherits the published fallback. An explicit
+## zero is a configured rate.
+static func _cache_price(config: Dictionary, key: String, fallback: float) -> float:
+	var configured: Variant = config.get(key)
+	if configured is int or configured is float:
+		var rate: float = configured
+		if is_finite(rate) and rate >= 0.0:
+			return rate
+	return fallback
