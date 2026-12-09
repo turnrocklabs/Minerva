@@ -3,7 +3,7 @@ extends RefCounted
 ## Single source of truth for host-owned, user/LLM-editable settings.
 ##
 ## Two scope families:
-##   "core", "core:cef" — built-in settings groups defined in CORE_SCHEMAS.
+##   "core", "core:cef", "core:providers" — built-in settings groups defined in CORE_SCHEMAS.
 ##   "plugin:<id>" — declared in a plugin manifest's `settings` array.
 ##
 ## Every consumer (Preferences UI, MCP preference tools, host.settings capability)
@@ -14,6 +14,8 @@ extends RefCounted
 const DEFAULT_SUMMARIZATION_MODEL := "gpt-5.4-mini"
 const DEFAULT_SUMMARIZATION_PROMPT := "Summarize this conversation. Preserve: key decisions, facts learned, action items, important code snippets, and any unresolved questions. Be concise but complete."
 const CefDebugSettingsScript := preload("res://Scripts/Services/Plugins/CefDebugSettings.gd")
+const PROVIDER_SCOPE := "core:providers"
+const PROVIDER_SECTION := "EnabledProviders"
 
 ## Core settings that already have controls on the Agent Context page.
 const TOOL_MEMORY_FIELDS := {
@@ -60,6 +62,20 @@ const CORE_SCHEMAS := {
 				"default": DEFAULT_SUMMARIZATION_PROMPT,
 				"help": "Instruction text; the conversation transcript is appended automatically.",
 			},
+		],
+	},
+	PROVIDER_SCOPE: {
+		"config_section": PROVIDER_SECTION,
+		"manual_fields": true,
+		"fields": [
+			{"key": "google", "type": "bool", "label": "Google", "default": false},
+			{"key": "openai", "type": "bool", "label": "OpenAI", "default": false},
+			{"key": "anthropic", "type": "bool", "label": "Anthropic", "default": false},
+			{"key": "local", "type": "bool", "label": "Local", "default": false},
+			{"key": "turnrock", "type": "bool", "label": "TurnRock", "default": false},
+			{"key": "openrouter", "type": "bool", "label": "OpenRouter", "default": false},
+			{"key": "claude_code", "type": "bool", "label": "Claude Code", "default": false},
+			{"key": "chatgpt", "type": "bool", "label": "ChatGPT", "default": false},
 		],
 	},
 	CefDebugSettingsScript.SCOPE: CefDebugSettingsScript.SCHEMA,
@@ -109,6 +125,9 @@ func list_settings(scope: String, include_manual_fields: bool = false) -> Dictio
 	if not _scope_known(scope):
 		return _err("unknown scope '%s'" % scope)
 	var out: Array[Dictionary] = []
+	var group: Dictionary = CORE_SCHEMAS.get(scope, {})
+	if not include_manual_fields and group.get("manual_fields", false):
+		return {"success": true, "scope": scope, "tab": scope_tab(scope), "section": scope_section(scope), "fields": out}
 	for field in _schema(scope):
 		if not (field is Dictionary):
 			continue
