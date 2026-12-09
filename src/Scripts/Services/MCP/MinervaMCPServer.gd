@@ -55,7 +55,7 @@ var _tool_budget_defaults: Dictionary[String, int] = {
 	"idle_turns": ToolBudgetManager.DEFAULT_MAX_IDLE_TURNS,
 }
 var _tool_budget_seeds: Array[String] = []
-var auto_tool_management: bool = false  # toggled via preferences
+var auto_tool_management: bool = true  # toggled via preferences
 
 ## Policy engine — evaluates tool calls against Docket-sourced rules
 var policy_engine: PolicyEngine
@@ -79,7 +79,7 @@ func _init(manager = null, aliases: Dictionary[String, String] = LEGACY_TOOL_ALI
 	mcp_manager = manager
 	# Load auto tool management setting
 	if SingletonObject and SingletonObject.config_file:
-		auto_tool_management = SingletonObject.config_file.get_value("Tools", "auto_tool_management", false)
+		auto_tool_management = SingletonObject.config_file.get_value("Tools", "auto_tool_management", true)
 		var budget: int = SingletonObject.config_file.get_value("Tools", "tool_token_budget", ToolBudgetManager.DEFAULT_BUDGET)
 		set_tool_budget(budget)
 		var idle_turns: int = SingletonObject.config_file.get_value("Tools", "tool_max_idle_turns", ToolBudgetManager.DEFAULT_MAX_IDLE_TURNS)

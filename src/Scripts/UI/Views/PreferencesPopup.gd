@@ -1797,7 +1797,7 @@ func _load_tools_settings() -> void:
 
 	# Auto tool management
 	if _auto_tool_check:
-		var atm_enabled: bool = SingletonObject.config_file.get_value("Tools", "auto_tool_management", false)
+		var atm_enabled: bool = SingletonObject.config_file.get_value("Tools", "auto_tool_management", true)
 		_auto_tool_check.button_pressed = atm_enabled
 		var budget: int = SingletonObject.config_file.get_value("Tools", "tool_token_budget", ToolBudgetManager.DEFAULT_BUDGET)
 		_tool_budget_spin.value = budget
