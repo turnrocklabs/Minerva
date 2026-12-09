@@ -112,14 +112,14 @@ func _on_chat_completed(bot_response: BotResponse) -> void:
 	_record_entry(entry)
 
 
-## Record a cost entry with an explicit chat_id (called from ChatPane)
-func record_chat_cost(bot_response: BotResponse, chat_id: String, purpose: String = "") -> void:
+## Record a cost entry with an explicit chat_id and return the amount charged.
+func record_chat_cost(bot_response: BotResponse, chat_id: String, purpose: String = "") -> float:
 	if bot_response == null or bot_response.provider == null:
-		return
+		return 0.0
 	if purpose.is_empty() and not _has_billable_usage(bot_response):
-		return
+		return 0.0
 	if purpose.is_empty() and bot_response.provider.PROVIDER == SingletonObject.API_PROVIDER.LOCAL:
-		return
+		return 0.0
 
 	var provider = bot_response.provider
 	var cost_usd: float = _response_cost_usd(bot_response)
@@ -141,6 +141,7 @@ func record_chat_cost(bot_response: BotResponse, chat_id: String, purpose: Strin
 	}
 
 	_record_entry(entry)
+	return cost_usd
 
 
 ## Internal: add entry to ledger, update chat costs, check budgets

@@ -23,6 +23,7 @@ static var SERIALIZER_FIELDS = [
 	"TokenCost",
 	"InputTokens",
 	"OutputTokens",
+	"RecordedCostUsd",
 	"Visible",
 	"Expanded",
 	"LastYSize",
@@ -138,6 +139,14 @@ var InputTokens: int = 0:
 ## Number of output tokens (completion tokens) for this turn
 var OutputTokens: int = 0:
 	set(value): _queue_save_state(); OutputTokens = value
+
+## Ledger cost assigned to this message. A negative value keeps the legacy estimate.
+var RecordedCostUsd: float = -1.0:
+	set(value): _queue_save_state(); RecordedCostUsd = value
+
+func add_recorded_cost(amount_usd: float) -> void:
+	if amount_usd >= 0.0:
+		RecordedCostUsd = maxf(RecordedCostUsd, 0.0) + amount_usd
 
 ## Amount of tokens of this history item (legacy - now computed from InputTokens + OutputTokens)
 var TokenCost: int:
@@ -356,6 +365,8 @@ func Serialize() -> Dictionary:
 		# Request metadata for debugging
 		"RequestMetadata": RequestMetadata
 	}
+	if RecordedCostUsd >= 0.0:
+		save_dict["RecordedCostUsd"] = RecordedCostUsd
 	return save_dict
 
 
@@ -458,6 +469,9 @@ static func Deserialize(data: Dictionary) -> ChatHistoryItem:
 			"PendingJob":
 				value = value if value is Dictionary else {}
 
+			"RecordedCostUsd":
+				value = float(value) if value is float or value is int else -1.0
+
 			"ToolCalls":
 				# Convert to typed array for backwards compatibility
 				var calls: Array[Dictionary] = []
@@ -527,6 +541,7 @@ func source_for_prompt() -> ChatHistoryItem:
 ## Merges two history items together
 func merge(item: ChatHistoryItem) -> void:
 	CompactionNotes.append_array(item.CompactionNotes)
+	add_recorded_cost(item.RecordedCostUsd)
 	if Message and item.Message and Images.is_empty() and item.Images.is_empty():
 		# Merge text messages
 		var separator = "\u200B\u200C\u200D"  # Combination of invisible characters

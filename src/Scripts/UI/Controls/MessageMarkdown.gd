@@ -312,14 +312,13 @@ func _exit_edit_mode():
 	message_labels_container.visible = true
 
 func _update_tokens_cost() -> void:
-	var cost_dollars := 0.0
-	if history_item.provider:
-		var p = history_item.provider
-		# Cost = (input_tokens * input_rate + output_tokens * output_rate) / 1_000_000
+	var cost_dollars := history_item.RecordedCostUsd
+	if cost_dollars < 0.0:
+		var provider: BaseProvider = history_item.provider
 		cost_dollars = (
-			history_item.InputTokens * p.input_token_cost +
-			history_item.OutputTokens * p.output_token_cost
-		) / 1_000_000.0
+			history_item.InputTokens * provider.input_token_cost +
+			history_item.OutputTokens * provider.output_token_cost
+		) / 1_000_000.0 if provider != null else 0.0
 
 	tokens_cost.visible = true
 	var cost_text := _format_cost(cost_dollars)
@@ -338,6 +337,8 @@ func _update_tokens_cost() -> void:
 		tokens_cost.tooltip_text = "Input: %d, Output: %d (%s)" % [
 			history_item.InputTokens, history_item.OutputTokens, cost_text
 		]
+	if history_item.Role == ChatHistoryItem.ChatRole.USER and history_item.RecordedCostUsd > 0.0:
+		tokens_cost.tooltip_text = "Earlier requests: %s" % cost_text
 
 
 ## Format cost for display - uses cents for small amounts, dollars for larger

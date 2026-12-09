@@ -25,6 +25,8 @@ var prompt_tokens: int
 var completion_tokens: int
 var cache_creation_tokens: int
 var cache_read_tokens: int
+## Set by the chat ledger boundary. A negative value means no receipt is available.
+var recorded_cost_usd: float = -1.0
 
 var total_tokens: int:
 	get: return prompt_tokens + completion_tokens

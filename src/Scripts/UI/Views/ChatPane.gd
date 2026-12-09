@@ -721,9 +721,11 @@ func _compact_chat_locked(history: ChatHistory, keep_recent: int, turn_token: in
 	var tool_calls_count := 0
 	var user_messages_count := 0
 	var assistant_messages_count := 0
+	var earlier_cost_usd: float = 0.0
 
 	for i in range(summarize_start, summarize_end):
 		var item: ChatHistoryItem = history.HistoryItemList[i]
+		earlier_cost_usd += maxf(item.RecordedCostUsd, 0.0)
 		for note: Variant in item.InjectedNotes:
 			if note is String:
 				conversation_text.append("Reference: %s" % note)
@@ -748,9 +750,11 @@ func _compact_chat_locked(history: ChatHistory, keep_recent: int, turn_token: in
 				conversation_text.append("Tool result (%s): %s" % [item.ToolName, item.Message.substr(0, 500)])
 
 	# Try LLM summarization, fall back to naive
-	var summary_text := await _try_llm_summarize(history, conversation_text, summarize_end - summarize_start)
+	var summary := await _try_llm_summarize(history, conversation_text, summarize_end - summarize_start)
 	if turn_token >= 0 and _turn_stopped(history, turn_token):
 		return false
+	var summary_text: String = summary.get("text", "")
+	earlier_cost_usd += float(summary.get("cost_usd", 0.0))
 	var summary_source: String = "model" if not summary_text.is_empty() else "fallback"
 	if summary_text.is_empty():
 		# Naive fallback
@@ -802,6 +806,10 @@ Key points from earlier conversation:
 		if not injected and item.Role == ChatHistoryItem.ChatRole.USER:
 			item.CompactionNotes.append(injection_text)
 			item.InjectedNotes.append(injection_text)
+			if earlier_cost_usd > 0.0:
+				item.add_recorded_cost(earlier_cost_usd)
+				if is_instance_valid(item.rendered_node):
+					item.rendered_node.render()
 			injected = true
 		new_history.append(item)
 	# If no USER message found in kept history, create one to carry the summary
@@ -812,6 +820,8 @@ Key points from earlier conversation:
 		summary_item.CompactionNotes.append(injection_text)
 		summary_item.InjectedNotes.append(injection_text)
 		summary_item.provider = history.provider
+		if earlier_cost_usd > 0.0:
+			summary_item.add_recorded_cost(earlier_cost_usd)
 		new_history.insert(1 if has_system_prompt else 0, summary_item)
 
 	# Only archived nodes leave the view. The live accumulator and all retained
@@ -854,23 +864,28 @@ func _compaction_no_progress(history: ChatHistory, reason: String) -> void:
 
 ## Attempt LLM summarization with the history being compacted, including when
 ## another chat is currently on screen. Failure uses the existing naive summary.
-func _try_llm_summarize(history: ChatHistory, conversation_parts: PackedStringArray, msg_count: int) -> String:
+func _try_llm_summarize(history: ChatHistory, conversation_parts: PackedStringArray, msg_count: int) -> Dictionary:
 	if not is_instance_valid(history.provider):
-		return ""
+		return {}
 
 	var result := await _summarize_conversation_with_provider(
 		history.provider, conversation_parts, msg_count, history.HistoryId)
+	var usage: Dictionary = result.get("usage", {})
+	var cost_usd := float(usage.get("cost_usd", 0.0))
 
 	if not result.get("ok", false):
 		var reason: String = str(result.get("error_code", "failed"))
 		if reason.length() > 64 or not (reason.is_valid_identifier() or reason.is_valid_int()):
 			reason = "failed"
 		print("[Compact] Summary fallback: %s" % reason)
-		return ""
+		return {"cost_usd": cost_usd}
 
 	var summary_text := str(result.get("text", ""))
 	print("[Compact] LLM summarization succeeded (%d chars)" % summary_text.length())
-	return "### Conversation Summary (LLM) ###\n%s\n### End Summary ###" % summary_text
+	return {
+		"text": "### Conversation Summary (LLM) ###\n%s\n### End Summary ###" % summary_text,
+		"cost_usd": cost_usd,
+	}
 
 
 ## Shared summarization core — ONE generate_content call over a prepared
@@ -934,7 +949,8 @@ func _summarize_conversation_with_provider(provider: BaseProvider, conversation_
 		return {"ok": false, "text": "", "error": "no_response", "error_code": "no_response", "usage": {"available": false}}
 	var usage := {"available": true, "prompt_tokens": bot_response.prompt_tokens, "completion_tokens": bot_response.completion_tokens}
 	if SingletonObject.cost_tracker and not cost_history_id.is_empty():
-		SingletonObject.cost_tracker.record_chat_cost(bot_response, cost_history_id, "compaction_summary")
+		usage["cost_usd"] = (SingletonObject.cost_tracker as CostTracker).record_chat_cost(
+			bot_response, cost_history_id, "compaction_summary")
 	if not bot_response.error.is_empty():
 		return {"ok": false, "text": "", "error": bot_response.error,
 			"error_code": str(bot_response.get_meta("error_code", "request_failed")), "usage": usage}
@@ -1039,7 +1055,7 @@ static func _dispatch_refusal(provider: BaseProvider, history_list: Array) -> Di
 func generate_content_from_provider(history: ChatHistory, history_list: Array, request_options: Variant = null, provider_override: BaseProvider = null, pending_item: ChatHistoryItem = null) -> Variant:
 	var provider: BaseProvider = provider_override if provider_override != null else history.provider
 	print("[ChatPane] generate_content_from_provider called, provider: %s" % provider.provider_name)
-	var bot_response
+	var bot_response: BotResponse
 
 	# Set chat_id on provider for budget enforcement
 	provider.chat_id = history.HistoryId
@@ -1077,11 +1093,15 @@ func generate_content_from_provider(history: ChatHistory, history_list: Array, r
 		history.termination_message = str(bot_response.error)
 
 	# Record cost with chat context
-	if bot_response and SingletonObject.cost_tracker:
-		SingletonObject.cost_tracker.record_chat_cost(bot_response, history.HistoryId)
+	_record_reply_cost(SingletonObject.cost_tracker as CostTracker, bot_response, history.HistoryId)
 
 	print("[ChatPane] generate_content_from_provider returning bot_response (null=%s)" % (bot_response == null))
 	return bot_response
+
+
+static func _record_reply_cost(tracker: CostTracker, response: BotResponse, chat_id: String) -> void:
+	if tracker != null and response != null:
+		response.recorded_cost_usd = tracker.record_chat_cost(response, chat_id)
 
 # Process bot response into chat history item
 func _checkpoint_core_job(_item: ChatHistoryItem) -> void:
@@ -1158,7 +1178,9 @@ func _resume_core_jobs(history: ChatHistory) -> void:
 		if item.PendingJob.is_empty():
 			continue
 		var token: int = _begin_chat_turn(history)
+		history.provider.chat_id = history.HistoryId
 		var response: BotResponse = await _generate_core_job(history, history.provider, [], {}, item)
+		_record_reply_cost(SingletonObject.cost_tracker as CostTracker, response, history.HistoryId)
 		if _turn_stopped(history, token):
 			return
 		_note_turn_response(history, token, item, response)
@@ -1170,6 +1192,7 @@ func _resume_core_jobs(history: ChatHistory) -> void:
 		item.Complete = response.complete
 		item.InputTokens = response.prompt_tokens
 		item.OutputTokens = response.completion_tokens
+		item.add_recorded_cost(response.recorded_cost_usd)
 		if is_instance_valid(item.rendered_node):
 			item.rendered_node.loading = false
 			item.rendered_node.loading_append = false
@@ -1211,6 +1234,7 @@ func process_bot_response(bot_response: BotResponse, _history_provider: BaseProv
 		chi.Error = bot_response.error
 		chi.Complete = bot_response.complete
 		chi.OutputTokens = bot_response.completion_tokens
+		chi.RecordedCostUsd = bot_response.recorded_cost_usd
 		_copy_plugin_reply_metadata(bot_response, chi)
 		if bot_response.has_reasoning():
 			chi.Reasoning = bot_response.reasoning
@@ -1244,7 +1268,7 @@ static func _are_ui_args_valid(user_history_item, user_msg_node, model_msg_node)
 
 func update_ui_after_response(user_history_item: ChatHistoryItem, user_msg_node: Control,
 							 model_msg_node: Control, chi: ChatHistoryItem,
-							 bot_response, history: ChatHistory, turn_token: int = -1, origin: Dictionary = {}) -> void:
+							 bot_response: BotResponse, history: ChatHistory, turn_token: int = -1, origin: Dictionary = {}) -> void:
 	var speech_origin: Dictionary = _turn_origin(history, turn_token) if turn_token >= 0 else origin.duplicate(true)
 	if not _are_ui_args_valid(user_history_item, user_msg_node, model_msg_node):
 		push_warning("[ChatPane] update_ui_after_response: late response dropped — UI node freed (bug 019e5bc8, likely stop+redispatch)")
@@ -1252,6 +1276,8 @@ func update_ui_after_response(user_history_item: ChatHistoryItem, user_msg_node:
 	if bot_response != null:
 		# Update user message node with input tokens (prompt tokens for this turn)
 		user_history_item.InputTokens = bot_response.prompt_tokens
+		if bot_response.recorded_cost_usd >= 0.0:
+			user_history_item.add_recorded_cost(0.0)
 		_accumulate_cache_telemetry(bot_response, history)
 		user_msg_node.render()
 
@@ -1285,13 +1311,15 @@ func update_ui_after_response(user_history_item: ChatHistoryItem, user_msg_node:
 ## Used for agent mode tool chains where we only want the signal at the end.
 func update_ui_after_response_no_signal(user_history_item: ChatHistoryItem, user_msg_node: Control,
 							 model_msg_node: Control, chi: ChatHistoryItem,
-							 bot_response, history: ChatHistory) -> void:
+							 bot_response: BotResponse, history: ChatHistory) -> void:
 	if not _are_ui_args_valid(user_history_item, user_msg_node, model_msg_node):
 		push_warning("[ChatPane] update_ui_after_response_no_signal: late response dropped — UI node freed (bug 019e5bc8, likely stop+redispatch)")
 		return
 	if bot_response != null:
 		# Update user message node with input tokens (prompt tokens for this turn)
 		user_history_item.InputTokens = bot_response.prompt_tokens
+		if bot_response.recorded_cost_usd >= 0.0:
+			user_history_item.add_recorded_cost(0.0)
 		_accumulate_cache_telemetry(bot_response, history)
 		user_msg_node.render()
 
@@ -2187,6 +2215,7 @@ func regenerate_response(chi: ChatHistoryItem) -> void:
 	for i in range(index + 1, history.HistoryItemList.size()):
 		items_to_remove.append(history.HistoryItemList[i])
 	for item in items_to_remove:
+		chi.add_recorded_cost(item.RecordedCostUsd)
 		if is_instance_valid(item.rendered_node):
 			item.rendered_node.queue_free()
 		history.HistoryItemList.erase(item)
@@ -2251,6 +2280,11 @@ func regenerate_response(chi: ChatHistoryItem) -> void:
 	existing_response.provider = history.provider
 	existing_response.Complete = bot_response.complete
 	existing_response.OutputTokens = bot_response.completion_tokens
+	existing_response.add_recorded_cost(bot_response.recorded_cost_usd)
+	if bot_response.recorded_cost_usd >= 0.0:
+		chi.add_recorded_cost(0.0)
+		if is_instance_valid(chi.rendered_node):
+			chi.rendered_node.render()
 	_copy_plugin_reply_metadata(bot_response, existing_response)
 	if bot_response.image:
 		existing_response.Images = ([bot_response.image] as Array[Image])
@@ -2461,7 +2495,7 @@ func execute_hcp_chat(send_id: int = 0, origin: Dictionary = {}):
 
 	var hcp_provider: CoreProvider = history.provider
 
-	var bot_response = await hcp_provider.generate_content(history_list)
+	var bot_response := await hcp_provider.generate_content(history_list)
 	if bot_response != null:
 		ModelResolver.show_provider_refusal(str(bot_response.get_meta("error_code", "")), str(bot_response.error))
 
@@ -2916,6 +2950,10 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 	# Stop invalidates the turn and frees its loading message. A late response
 	# must not pass that freed node into the relay or write into a newer turn.
 	if _turn_stopped(history, turn_token):
+		if bot_response != null and history.HistoryItemList.has(user_history_item):
+			user_history_item.add_recorded_cost(bot_response.recorded_cost_usd)
+			if is_instance_valid(user_msg_node):
+				user_msg_node.render()
 		if _pt_status != null:
 			_pt_status.finish("cancelled")
 		return
@@ -3627,6 +3665,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 		finish_with_signal.call()
 		return
 
+	model_chi.add_recorded_cost(continuation_response.recorded_cost_usd)
+
 	# Check for errors in response — retry once for transient empty-response errors
 	if continuation_response.error:
 		print("[Agent] ERROR in response: %s" % continuation_response.error)
@@ -3637,6 +3677,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			if turn_token >= 0 and _turn_stopped(history, turn_token):
 				return
 			continuation_response = await generate_content_from_provider(history, continuation_list)
+			if continuation_response:
+				model_chi.add_recorded_cost(continuation_response.recorded_cost_usd)
 			if continuation_response and not continuation_response.error:
 				# Retry succeeded — continue processing below
 				pass
@@ -3677,6 +3719,9 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 		unverified_notice = "Unverified: no fresh artifact evidence was obtained after changes. Treat the following response as unverified."
 	# Process the continuation response
 	var continuation_chi: ChatHistoryItem = process_bot_response(continuation_response, history.provider)
+	# The visible accumulator owns this round's ledger amount.
+	if continuation_chi.RecordedCostUsd >= 0.0:
+		continuation_chi.RecordedCostUsd = 0.0
 	if not unverified_notice.is_empty():
 		continuation_chi.Message = unverified_notice + "\n\n" + continuation_chi.Message
 		continuation_chi.Error = unverified_notice
@@ -4004,6 +4049,8 @@ func create_message_new(inputs_idx: int) -> void:
 	# Update user message node with input tokens (prompt tokens for this turn)
 	if bot_response != null:
 		user_history_item.InputTokens = bot_response.prompt_tokens
+		if bot_response.recorded_cost_usd >= 0.0:
+			user_history_item.add_recorded_cost(0.0)
 
 	run.mutex.lock()
 	history.HistoryItemList.append(user_history_item)
@@ -4053,12 +4100,15 @@ func continue_response(partial_chi: ChatHistoryItem) -> ChatHistoryItem:
 	var history_list: Array[Variant] = await create_prompt(temp_chi, true, provider, Callable(), history, turn_token)
 	if _turn_stopped(history, turn_token):
 		return partial_chi
-	var bot_response = await generate_content_from_provider(history, history_list, request, provider)
+	var bot_response: BotResponse = await generate_content_from_provider(history, history_list, request, provider)
 
 	if not bot_response:
 		return partial_chi
+	partial_chi.add_recorded_cost(bot_response.recorded_cost_usd)
 	if not str(bot_response.error).is_empty():
 		SingletonObject.create_toast_notification(str(bot_response.error), ToastNotification.Type.WARNING)
+		if is_instance_valid(partial_chi.rendered_node):
+			partial_chi.rendered_node.render()
 		return partial_chi
 
 	partial_chi.Message += " %s" % bot_response.text
@@ -6665,6 +6715,8 @@ func clone_chat(tab_idx: int) -> void:
 	for item in chat_to_clone.HistoryItemList:
 		var serialized = item.Serialize().duplicate(true)
 		var cloned_item = ChatHistoryItem.Deserialize(serialized)
+		if cloned_item.RecordedCostUsd >= 0.0:
+			cloned_item.RecordedCostUsd = 0.0
 		new_chat_history.HistoryItemList.append(cloned_item)
 
 	SingletonObject.ChatList.append(new_chat_history)
