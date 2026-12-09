@@ -42,7 +42,7 @@ func register_tools() -> void:
 				},
 				"model_name": {
 					"type": "string",
-					"description": "The API model ID (e.g., 'claude-opus-4-5', 'gpt-5.2', 'gemini-3-flash')"
+					"description": "The API model ID (e.g., 'claude-sonnet-5-5', 'gpt-5.2', 'gemini-3-flash')"
 				},
 				"display_name": {
 					"type": "string",

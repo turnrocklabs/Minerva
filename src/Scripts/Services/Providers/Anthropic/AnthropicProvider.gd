@@ -23,15 +23,7 @@ func _init():
 	BASE_URL = "https://api.anthropic.com/v1"
 	PROVIDER = SingletonObject.API_PROVIDER.ANTHROPIC
 
-	# Default model - subclasses override these
-	api_model_id = "claude-sonnet-4-5-20250929"
 	max_tokens = 64000
-	model_name = "claude-sonnet-4.5"
-	short_name = "CS"
-	input_token_cost = 3.00   # $3 per million input tokens
-	cached_input_token_cost = 0.30
-	cache_write_token_cost = 3.75  # Requests use the default five-minute TTL.
-	output_token_cost = 15.00  # $15 per million output tokens
 
 	# Request timeout - complex reasoning tasks can take time
 	default_timeout = 120.0
@@ -566,9 +558,12 @@ func apply_reasoning_options(params: Dictionary, level: String, enabled: bool) -
 ## Config keys: api_model_id, model_name, display_name, short_name, max_tokens,
 ##              input_token_cost, output_token_cost
 static func create_from_config(config: Dictionary) -> AnthropicProvider:
+	var model_id: Variant = config.get("api_model_id")
+	if not model_id is String or str(model_id).strip_edges().is_empty():
+		return null
 	var p := AnthropicProvider.new()
-	p.api_model_id = config.get("api_model_id", p.api_model_id)
-	p.model_name = config.get("model_name", p.model_name)
+	p.api_model_id = str(model_id).strip_edges()
+	p.model_name = config.get("model_name", p.api_model_id)
 	p.display_name = config.get("display_name", p.model_name)
 	p.short_name = config.get("short_name", "A")
 	p.max_tokens = config.get("max_tokens", p.max_tokens)
@@ -577,50 +572,3 @@ static func create_from_config(config: Dictionary) -> AnthropicProvider:
 	p.cache_write_token_cost = config.get("cache_write_token_cost", 0.0)
 	p.output_token_cost = config.get("output_token_cost", 0.0)
 	return p
-
-
-# ============================================================================
-# Model Variants
-# ============================================================================
-
-## Claude Haiku 4.5: Fast, cost-effective for simple tasks
-class Haiku extends AnthropicProvider:
-	func _init():
-		super()
-		api_model_id = "claude-haiku-4-5"
-		model_name = "claude-haiku-4.5"
-		display_name = "Claude Haiku 4.5"
-		short_name = "CH"
-		max_tokens = 8192
-		input_token_cost = 0.80   # $0.80 per million input tokens
-		cached_input_token_cost = -1.0
-		cache_write_token_cost = 1.25
-		output_token_cost = 4.00   # $4 per million output tokens
-
-
-## Claude Sonnet 4.5: Best balance of speed and capability
-class Sonnet extends AnthropicProvider:
-	func _init():
-		super()
-		api_model_id = "claude-sonnet-4-5"
-		model_name = "claude-sonnet-4.5"
-		display_name = "Claude Sonnet 4.5"
-		short_name = "CS"
-		max_tokens = 64000
-		input_token_cost = 3.00   # $3 per million input tokens
-		output_token_cost = 15.00  # $15 per million output tokens
-
-
-## Claude Opus 4.5: Most capable for complex reasoning
-class Opus extends AnthropicProvider:
-	func _init():
-		super()
-		api_model_id = "claude-opus-4-5"
-		model_name = "claude-opus-4.5"
-		display_name = "Claude Opus 4.5"
-		short_name = "CO"
-		max_tokens = 32000
-		input_token_cost = 5.00   # $5 per million input tokens
-		cached_input_token_cost = 0.50
-		cache_write_token_cost = 6.25
-		output_token_cost = 25.00  # $25 per million output tokens

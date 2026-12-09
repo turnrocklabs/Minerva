@@ -68,7 +68,7 @@ static func check_required(args: Dictionary, keys: Array[String]) -> Variant:
 #region Type Coercion
 
 ## Safely coerce a value to int. Handles JSON floats, strings, and nulls.
-static func coerce_int(value, default: int = 0) -> int:
+static func coerce_int(value: Variant, default: int = 0) -> int:
 	if value == null:
 		return default
 	if value is int:
@@ -330,6 +330,10 @@ static func submit_user_message(history, text: String,
 		defer_when_question_pending: bool = false, urgent: bool = false) -> Dictionary:
 	if history == null:
 		return error("Chat not available")
+	var provider: BaseProvider = history.provider
+	var unavailable := ModelResolver.unavailable_message(provider)
+	if not unavailable.is_empty():
+		return GenerationOptions.failure("model_not_available", unavailable)
 	var chat_pane = SingletonObject.Chats
 	if chat_pane == null:
 		return error("Chat pane not available")

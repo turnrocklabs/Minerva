@@ -7,7 +7,13 @@ static func selection_schema() -> Dictionary:
 	return {"type": "object", "description": "Stable model_spec from minerva_list_models. Kinds: builtin/dynamic with model_id; core_action with service_client_id/action_name; plugin_provider with entry_key (plugin:<plugin_id>:<entry_id>). Plugin alias: {kind:plugin,plugin_id,entry_id}. Takes precedence over provider name/enum."}
 
 
+static func numeric_spec(model_id: int) -> Dictionary:
+	return {"kind": "dynamic" if model_id >= SingletonObject.DYNAMIC_MODEL_ID_BASE else "builtin", "model_id": model_id}
+
+
 static func create(spec: Dictionary, for_plugin: bool = false, allow_disabled: bool = false) -> Dictionary:
+	if spec.get("kind") == "provider_only" and spec.get("provider") == "anthropic":
+		return _failure("model_not_available", "Choose a configured Anthropic model to continue.", spec)
 	var provider: BaseProvider
 	if spec.get("kind") in ["plugin_provider", "plugin"]:
 		if for_plugin:
@@ -42,7 +48,7 @@ static func create(spec: Dictionary, for_plugin: bool = false, allow_disabled: b
 				and SingletonObject.API_MODEL_PROVIDER_SCRIPTS.has(model_id):
 			provider = SingletonObject.API_MODEL_PROVIDER_SCRIPTS[model_id].new()
 		if provider == null:
-			return _failure("model_not_available", "The selected model is not registered", spec)
+			return _failure("model_not_available", UnavailableModelProvider.message_for(model_id), spec)
 	if for_plugin and not provider.supports_chat:
 		provider.free()
 		return _failure("not_chat_model", "The selected model is not a conversational model", spec)
@@ -111,6 +117,9 @@ static func create_by_name(provider_key: String, model_name: String, for_plugin:
 static func spec_for(provider: BaseProvider) -> Dictionary:
 	if provider == null:
 		return {}
+	if provider is UnavailableModelProvider:
+		var unavailable: UnavailableModelProvider = provider
+		return numeric_spec(unavailable.saved_model_id)
 	if provider is PluginProvider:
 		return {"kind": "plugin_provider", "entry_key": provider.entry_key}
 	if provider is CoreProvider:
@@ -123,7 +132,22 @@ static func spec_for(provider: BaseProvider) -> Dictionary:
 	return {}
 
 
+static func unavailable_message(provider: BaseProvider) -> String:
+	if provider is UnavailableModelProvider:
+		var unavailable: UnavailableModelProvider = provider
+		return unavailable.unavailable_message
+	if provider != null and provider.has_meta("dynamic_model_id"):
+		var model_id: int = provider.get_meta("dynamic_model_id")
+		var manager: ProviderModelManager = SingletonObject.get_model_manager_for_id(model_id)
+		if manager == null or manager.get_model(model_id).is_empty():
+			return UnavailableModelProvider.message_for(model_id)
+	return ""
+
+
 static func copy_selection(provider: BaseProvider) -> Dictionary:
+	if provider is UnavailableModelProvider:
+		var unavailable: UnavailableModelProvider = provider
+		return {"success": true, "provider": UnavailableModelProvider.new(unavailable.saved_model_id)}
 	var spec := spec_for(provider)
 	if spec.get("kind") == "core_action":
 		return {"success": true, "provider": restore_core(spec)}
@@ -297,11 +321,14 @@ static func watch_core_changes(callback: Callable) -> void:
 ## Actual request refusals must reach the user as well as the calling tool.
 ## Reuse the single error window; catalog discovery does not call this method.
 static func show_provider_refusal(code: String, message: String) -> void:
-	if code != "provider_disabled":
+	if code not in ["provider_disabled", "model_not_available"]:
 		return
 	if not is_instance_valid(SingletonObject.errorPopup) or not is_instance_valid(SingletonObject.errorTitle) or not is_instance_valid(SingletonObject.errorText):
 		return # UI is not mounted in headless tools or during startup.
-	SingletonObject.ErrorDisplay("Provider unavailable", "%s\n\nCheck the provider settings in Preferences, then try again." % message)
+	if code == "model_not_available":
+		SingletonObject.ErrorDisplay("Model unavailable", message)
+	else:
+		SingletonObject.ErrorDisplay("Provider unavailable", "%s\n\nCheck the provider settings in Preferences, then try again." % message)
 
 
 static func _failure(code: String, message: String, spec: Dictionary = {}) -> Dictionary:

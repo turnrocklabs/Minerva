@@ -955,7 +955,8 @@ func _select_saved_agent_model(agent: AgentDefinition) -> void:
 				break
 
 	if agent_model_dropdown.selected < 0:
-		agent_model_dropdown.add_item("Saved model (unavailable)")
+		var label := "Saved model" if agent.provider_enum_id == SingletonObject.API_MODEL_PROVIDERS.TURNROCK else UnavailableModelProvider.model_label(agent.provider_enum_id)
+		agent_model_dropdown.add_item(label + " (unavailable)")
 		var missing_index := agent_model_dropdown.item_count - 1
 		_model_id_map.append(agent.provider_enum_id)
 		if agent.provider_enum_id == SingletonObject.API_MODEL_PROVIDERS.TURNROCK:

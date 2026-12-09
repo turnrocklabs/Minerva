@@ -49,11 +49,11 @@ func register_tools() -> void:
 				"model_spec": ModelResolver.selection_schema(),
 				"provider": {
 					"type": "string",
-					"description": "Model provider. Use enum name (e.g. claude_sonnet, claude_opus, gpt_standard, gpt_deep, gemini_flash, chatgpt_default) or 'current' to use the calling chat's provider. Native names are case-insensitive. Plugin entry: plugin:<plugin_id>:<entry_id> (exact). Default: current UI selection."
+					"description": "Model provider. Use enum name (e.g. gpt_standard, gemini_flash, or the name of a configured model) or 'current' to use the calling chat's provider. Native names are case-insensitive. Plugin entry: plugin:<plugin_id>:<entry_id> (exact). Default: current UI selection."
 				},
 				"provider_enum_id": {
 					"type": "integer",
-					"description": "Alternative: provider enum ID (e.g. 11=CLAUDE_SONNET, 12=CLAUDE_OPUS, 20=CHATGPT). Use for OpenRouter dynamic models (>=1000). Takes precedence over provider name."
+					"description": "Alternative: a built-in or configured dynamic model ID from minerva_list_models. Takes precedence over provider name."
 				},
 				"group": {
 					"type": "string",
@@ -76,7 +76,7 @@ func register_tools() -> void:
 				"model_spec": ModelResolver.selection_schema(),
 				"provider": {
 					"type": "string",
-					"description": "Model provider (e.g. claude_sonnet, gpt_standard, chatgpt), or exact plugin:<plugin_id>:<entry_id>. Default: current UI selection."
+					"description": "Model provider (e.g. gpt_standard, chatgpt, or a configured model name), or exact plugin:<plugin_id>:<entry_id>. Default: current UI selection."
 				},
 				"provider_enum_id": {
 					"type": "integer",
@@ -534,8 +534,10 @@ func _resolve_chat_provider(args: Dictionary, chat_pane, allow_ui_fallback: bool
 			if chat_pane.current_tab >= 0 and chat_pane.current_tab < SingletonObject.ChatList.size():
 				return ModelResolver.create(ModelResolver.spec_for(SingletonObject.ChatList[chat_pane.current_tab].provider), false, allow_ui_fallback)
 			return {"error": "No current chat provider", "error_code": "model_not_available"}
-		var aliases := {"anthropic": "claude_sonnet", "claude": "claude_sonnet", "google": "gemini_flash", "gemini": "gemini_flash"}
-		var lookup := name.to_lower().replace("-", "_").replace(" ", "_")
+		var aliases := {"google": "gemini_flash", "gemini": "gemini_flash"}
+		var lookup := name.strip_edges().to_lower().replace("-", "_").replace(" ", "_")
+		if lookup in ["anthropic", "claude"]:
+			return GenerationOptions.failure("model_not_available", "Name a configured Anthropic model or supply its model_spec from minerva_list_models.")
 		lookup = aliases.get(lookup, lookup)
 		for key in SingletonObject.API_MODEL_PROVIDERS:
 			if str(key).to_lower() == lookup:

@@ -35,14 +35,13 @@ func _on_new_notes():
 	var tab_name: = "Notes" if last_notes_number == -1 else "Notes %s" % (last_notes_number+1)
 
 	var provider_obj: BaseProvider
-
-	# If there are no open notes tabs, use provider from the dropdown
-	if SingletonObject.NotesList.is_empty():
+	if SingletonObject.NotesList.is_empty() or _provider_option_button.get_selected_id() == ProviderOptionButton.UNAVAILABLE_MODEL_ITEM_ID:
 		provider_obj = _provider_option_button.get_selected_provider()
-	else:
-		# Use first available provider
-		var first_provider: = _provider_option_button.get_item_id(0) as SingletonObject.API_MODEL_PROVIDERS
-		provider_obj = SingletonObject.API_MODEL_PROVIDER_SCRIPTS[first_provider].new()
+	elif _provider_option_button.get_item_count() > 0:
+		provider_obj = _provider_option_button._get_provider_from_id(_provider_option_button.get_item_id(0))
+	if provider_obj == null:
+		SingletonObject.ErrorDisplay("Model unavailable", "Choose a configured model to continue.")
+		return
 
 	# Create new notes history
 	var history: NotesServiceHistory = NotesServiceHistory.new(provider_obj)
@@ -85,8 +84,14 @@ func create_prompt(append_item: ChatHistoryItem = null, provider_fallback: BaseP
 
 func execute_notes_action():
 	ensure_notes_open()
+	if SingletonObject.NotesList.is_empty():
+		return
 
 	var history: NotesServiceHistory = SingletonObject.NotesList[current_tab]
+	var unavailable := ModelResolver.unavailable_message(history.provider)
+	if not unavailable.is_empty():
+		ModelResolver.show_provider_refusal("model_not_available", unavailable)
+		return
 
 	if not history.provider is CoreProvider:
 		push_error("'execute_notes_action' called while current provider is not CoreProvider")
@@ -175,7 +180,9 @@ func render_history(notes_history: NotesServiceHistory):
 	var tab_idx = get_tab_idx_from_control(scroll_container)
 	set_tab_title(tab_idx, _name)
 	
-	# Render existing history items
+	var unavailable := ModelResolver.unavailable_message(notes_history.provider)
+	if not unavailable.is_empty():
+		vboxNotes.add_program_message(unavailable)
 	for item in notes_history.HistoryItemList:
 		vboxNotes.add_history_item(item)
 
@@ -198,8 +205,13 @@ func _on_tab_changed(tab: int):
 		
 		# Update provider dropdown to match the active tab's provider
 		if _provider_option_button and is_instance_valid(active_history.provider):
-			var provider = active_history.provider
-			var provider_index = _provider_option_button.get_item_index_for_provider(provider)
+			_provider_option_button.clear_unavailable_model_item()
+			var provider: BaseProvider = active_history.provider
+			var spec := ModelResolver.spec_for(provider)
+			if spec.get("kind") in ["builtin", "dynamic"] and not ModelResolver.unavailable_message(provider).is_empty():
+				_provider_option_button.show_unavailable_model(MCPToolUtils.coerce_int(spec["model_id"], -1))
+				return
+			var provider_index := _provider_option_button.get_item_index_for_provider(provider)
 			if provider_index != -1:
 				_provider_option_button.select(provider_index)
 

@@ -2075,10 +2075,10 @@ enum API_MODEL_PROVIDERS {
 	GEMINI_PRO,
 	# Google Images
 	NANO_BANANA_PRO,
-	# Anthropic
-	CLAUDE_HAIKU,
-	CLAUDE_SONNET,
-	CLAUDE_OPUS,
+	# Reserved for old saved Anthropic selections. Never register or reuse these IDs.
+	CLAUDE_HAIKU = 10,
+	CLAUDE_SONNET = 11,
+	CLAUDE_OPUS = 12,
 	# TurnRock
 	TURNROCK,
 	# Claude Code (Max/Pro) — explicit values to preserve backward compat
@@ -2105,10 +2105,6 @@ var API_MODEL_PROVIDER_SCRIPTS: = {
 	API_MODEL_PROVIDERS.GEMINI_PRO: GoogleProviderScript.Pro,
 	# Google Images
 	API_MODEL_PROVIDERS.NANO_BANANA_PRO: GoogleImageProviderScript.NanaBananaPro,
-	# Anthropic - Claude 4.5
-	API_MODEL_PROVIDERS.CLAUDE_HAIKU: AnthropicProviderScript.Haiku,
-	API_MODEL_PROVIDERS.CLAUDE_SONNET: AnthropicProviderScript.Sonnet,
-	API_MODEL_PROVIDERS.CLAUDE_OPUS: AnthropicProviderScript.Opus,
 	# TurnRock
 	API_MODEL_PROVIDERS.TURNROCK: CoreProvider,
 	# Claude Code (Max/Pro)
@@ -2137,10 +2133,6 @@ var MODEL_TO_PROVIDER: Dictionary = {
 	API_MODEL_PROVIDERS.GEMINI_FLASH: API_PROVIDER.GOOGLE,
 	API_MODEL_PROVIDERS.GEMINI_PRO: API_PROVIDER.GOOGLE,
 	API_MODEL_PROVIDERS.NANO_BANANA_PRO: API_PROVIDER.GOOGLE,
-	# Anthropic
-	API_MODEL_PROVIDERS.CLAUDE_HAIKU: API_PROVIDER.ANTHROPIC,
-	API_MODEL_PROVIDERS.CLAUDE_SONNET: API_PROVIDER.ANTHROPIC,
-	API_MODEL_PROVIDERS.CLAUDE_OPUS: API_PROVIDER.ANTHROPIC,
 	# TurnRock
 	API_MODEL_PROVIDERS.TURNROCK: API_PROVIDER.TURNROCK,
 	# Claude Code
@@ -2281,11 +2273,6 @@ const MODEL_ALIASES: Dictionary = {
 	# Old Google names -> New
 	"gemini-2.5-flash": "gemini-3-flash-preview",
 	"gemini-3-flash": "gemini-3-flash-preview",
-	# Old Anthropic names -> New
-	"claude-45-sonnet": "claude-sonnet-4.5",
-	"claude-sonnet-45": "claude-sonnet-4.5",
-	"claude-sonnet-4-5-20250929": "claude-sonnet-4.5",
-	"claude-opus-4-1": "claude-opus-4.5",
 	# Old image model names
 	"dall-e-2": "dall-e-3",
 }

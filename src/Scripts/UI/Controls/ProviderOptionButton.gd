@@ -1,6 +1,8 @@
 class_name ProviderOptionButton
 extends OptionButton
 
+const UNAVAILABLE_MODEL_ITEM_ID := 998
+
 ## Emitted when a provider is selected from the dropdown
 signal provider_selected(provider: BaseProvider)
 
@@ -364,11 +366,9 @@ func _setup_default_provider_set():
 		var instance: BaseProvider
 		# Dynamic models need config applied via factory
 		if key >= SingletonObject.DYNAMIC_MODEL_ID_BASE:
-			var dynamic_instance = SingletonObject.create_dynamic_provider(key)
-			if dynamic_instance:
-				instance = dynamic_instance
-			else:
-				instance = script.new()
+			instance = SingletonObject.create_dynamic_provider(key)
+			if instance == null:
+				continue
 		else:
 			instance = script.new()
 		var item := ProviderItem.new(instance.display_name, key, script, null, "")
@@ -456,6 +456,8 @@ func _rebuild_dropdown():
 	if not current_spec.is_empty() and not select_provider_spec(current_spec):
 		if current_spec.get("kind") == "core_action":
 			_show_unavailable_core(current_spec, previous_label)
+		elif current_spec.get("kind") in ["builtin", "dynamic"]:
+			show_unavailable_model(MCPToolUtils.coerce_int(current_spec["model_id"], -1))
 		elif current_spec.get("kind") == "plugin_provider":
 			if _locked:
 				_ensure_locked_entry_displayed()
@@ -488,12 +490,30 @@ func _show_unavailable_core(spec: Dictionary, label: String) -> void:
 	select(index)
 
 
+func show_unavailable_model(model_id: int) -> void:
+	clear_unavailable_model_item()
+	add_item(UnavailableModelProvider.model_label(model_id) + " (unavailable)", UNAVAILABLE_MODEL_ITEM_ID)
+	var index := item_count - 1
+	set_item_metadata(index, ModelResolver.numeric_spec(model_id))
+	set_item_disabled(index, true)
+	set_item_tooltip(index, UnavailableModelProvider.message_for(model_id))
+	select(index)
+
+
+func clear_unavailable_model_item() -> void:
+	var index := get_item_index(UNAVAILABLE_MODEL_ITEM_ID)
+	if index >= 0:
+		remove_item(index)
+
+
 ## Converts dropdown item ID back to actual provider instance
 func _get_provider_from_id(item_id: int) -> BaseProvider:
 	if item_id == -1:
 		return null
 
 	var metadata = get_item_metadata(get_item_index(item_id))
+	if item_id == UNAVAILABLE_MODEL_ITEM_ID:
+		return UnavailableModelProvider.new(MCPToolUtils.coerce_int(metadata["model_id"], -1))
 	var provider: BaseProvider
 
 	# Plugin chat-provider entry (chat-passthrough W1): metadata is the registry
@@ -533,49 +553,38 @@ func get_provider_for_tab(tab: int) -> BaseProvider:
 	else:
 		return SingletonObject.ChatList[tab].provider
 
-## Old OpenRouter enum IDs (14-17) mapped to their api_model_id for migration
-const _LEGACY_OR_IDS := {
-	14: "z-ai/glm-4.7",
-	15: "minimax/minimax-m2.1",
-	16: "moonshotai/kimi-k2.5",
-	17: "x-ai/grok-4.1-fast",
-}
-
 ## Loads previously saved provider selection from config
 func _load_saved_provider():
-	var saved_spec: Variant = SingletonObject.get_config_file_value("Providers", "DefaultModelSpec")
-	if saved_spec is Dictionary and saved_spec.get("kind") == "plugin_provider":
+	var saved_spec_value: Variant = SingletonObject.get_config_file_value("Providers", "DefaultModelSpec")
+	var saved_spec: Dictionary = saved_spec_value if saved_spec_value is Dictionary else {}
+	if saved_spec.get("kind") == "plugin_provider":
 		return  # Session bindings are restored by their chat, never as a default model.
-	if saved_spec is Dictionary and saved_spec.get("kind") == "core_action":
+	if saved_spec.get("kind") == "core_action":
 		if not select_provider_spec(saved_spec):
 			_show_unavailable_core(saved_spec, str(saved_spec.get("action_name", "TurnRock")))
 		return
 	if not SingletonObject.config_has_saved_section("Providers"):
 		return
 
-	var provider_id = SingletonObject.get_config_file_value("Providers", "DefaultProviderId")
-	if provider_id == null:
+	var saved_id_value: Variant = SingletonObject.get_config_file_value("Providers", "DefaultProviderId")
+	if saved_id_value == null:
+		if saved_spec.get("kind") in ["builtin", "dynamic"]:
+			var saved_id := MCPToolUtils.coerce_int(saved_spec.get("model_id"), -1)
+			if not select_provider_spec(saved_spec):
+				show_unavailable_model(saved_id)
 		return
+	var provider_id := MCPToolUtils.coerce_int(saved_id_value, -1)
 	if provider_id == SingletonObject.API_MODEL_PROVIDERS.GPT_DEEP:
 		provider_id = SingletonObject.API_MODEL_PROVIDERS.GPT_STANDARD
 		SingletonObject.save_to_config_file("Providers", "DefaultProviderId", SingletonObject.API_MODEL_PROVIDERS.GPT_STANDARD)
 		SingletonObject.save_to_config_file("Providers", "DefaultModelSpec", {"kind": "builtin", "model_id": SingletonObject.API_MODEL_PROVIDERS.GPT_STANDARD})
 
-	# Migrate old OpenRouter enum IDs (14-17) to dynamic model IDs
-	if provider_id in _LEGACY_OR_IDS:
-		var api_model_id: String = _LEGACY_OR_IDS[provider_id]
-		var config: Dictionary = SingletonObject.openrouter_model_manager.get_model_by_api_id(api_model_id)
-		if not config.is_empty():
-			provider_id = config["id"]
-			SingletonObject.save_to_config_file("Providers", "DefaultProviderId", provider_id)
-
 	# Legacy plugin defaults are session bindings too; only a bound chat restores them.
-	if int(provider_id) >= SingletonObject.PLUGIN_PROVIDER_ID_BASE:
+	if provider_id >= SingletonObject.PLUGIN_PROVIDER_ID_BASE:
 		return
 
-	var index := _find_item_index_by_id(provider_id)
-	if index != -1:
-		select(index)
+	if not select_provider_spec(ModelResolver.numeric_spec(provider_id)):
+		show_unavailable_model(provider_id)
 
 
 ## Finds the dropdown index whose plugin entry-key metadata matches (chat-
@@ -691,5 +700,6 @@ func _on_provider_option_button_item_selected(index: int):
 		if not provider is PluginProvider:
 			clear_plugin_display_items()
 		provider_selected.emit(provider)
+		clear_unavailable_model_item()
 
 #endregion

@@ -797,7 +797,7 @@ func _refresh_floating_tool_summary(history: ServiceHistory) -> void:
 	var summary_text := str(primary_result.get("text", ""))
 	var fallback_result: Dictionary = {}
 
-	if summary_text.is_empty() and fallback_summary_call_fn.is_valid():
+	if summary_text.is_empty() and primary_result.get("error_code", "") != "model_not_available" and fallback_summary_call_fn.is_valid():
 		fallback_result = await fallback_summary_call_fn.call(settings.get("fallback_provider", {}), settings, prompt_text)
 		summary_text = str(fallback_result.get("text", ""))
 

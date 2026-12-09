@@ -424,7 +424,7 @@ func _store_tool_artifact(history: ChatHistory, tool_name: String, tool_args: Di
 func _create_agent_context_summary_provider(provider_spec: Dictionary, settings: Dictionary) -> Dictionary:
 	var result := ModelResolver.create(provider_spec)
 	if not result.success:
-		return {"provider": null, "error": result.error_message, "provider_label": ""}
+		return {"provider": null, "error": result.error_message, "error_code": result.error_code, "provider_label": ""}
 	var provider: BaseProvider = result.provider
 	if provider_spec.get("model_id", -1) == SingletonObject.API_MODEL_PROVIDERS.HUMAN:
 		provider.free()
@@ -448,6 +448,7 @@ func _call_agent_context_summary_provider(provider_spec: Dictionary, settings: D
 			"ok": false,
 			"text": "",
 			"error": str(provider_result.get("error", "provider_creation_failed")),
+			"error_code": str(provider_result.get("error_code", "")),
 			"provider_label": str(provider_result.get("provider_label", "")),
 		}
 
@@ -676,6 +677,8 @@ func _starts_context_exchange(item: ChatHistoryItem) -> bool:
 ## Compact older exchanges using THIS history's provider and archive to Ledger.
 ## keep_recent=0 selects the token budget; positive values add a message minimum.
 func compact_chat(history: ChatHistory, keep_recent: int = 0, turn_token: int = -1) -> bool:
+	if not ModelResolver.unavailable_message(history.provider).is_empty():
+		return false
 	if turn_token >= 0:
 		if _turn_stopped(history, turn_token):
 			return false
@@ -895,6 +898,9 @@ func _try_llm_summarize(history: ChatHistory, conversation_parts: PackedStringAr
 ## with a different provider instead of duplicating a parallel path.
 ## Returns {ok: bool, text: String, error: String}.
 func _summarize_conversation_with_provider(provider: BaseProvider, conversation_parts: PackedStringArray, msg_count: int, cost_history_id: String = "", prompt_override: String = "") -> Dictionary:
+	var unavailable := ModelResolver.unavailable_message(provider)
+	if not unavailable.is_empty():
+		return {"ok": false, "text": "", "error": unavailable, "error_code": "model_not_available"}
 	var transcript := "\n".join(conversation_parts)
 	var prompt_text: String
 	if prompt_override.is_empty():
@@ -1043,6 +1049,9 @@ static func _is_cancelled_response(bot_response: BotResponse) -> bool:
 ## when it may be. The gate generate_content_from_provider applies, and the one
 ## a box send's admission follows.
 static func _dispatch_refusal(provider: BaseProvider, history_list: Array) -> Dictionary:
+	var unavailable := ModelResolver.unavailable_message(provider)
+	if not unavailable.is_empty():
+		return {"code": "model_not_available", "message": unavailable}
 	var refusal := _prompt_refusal(history_list)
 	if not refusal.is_empty():
 		return {"code": "system_prompt_unavailable", "message": refusal}
@@ -2195,6 +2204,11 @@ func regenerate_response(chi: ChatHistoryItem) -> void:
 		push_warning("Trying to regenerate response for history item %s not present in any history item list" % chi)
 		return
 	
+	var unavailable := ModelResolver.unavailable_message(history.provider)
+	if not unavailable.is_empty():
+		ModelResolver.show_provider_refusal("model_not_available", unavailable)
+		return
+
 	# Turn admission, BEFORE the first await and before anything is mutated.
 	# A regeneration is not queueable — the queue carries text to send, not a
 	# history item to redo — so a busy chat REFUSES it. Without this the
@@ -2358,6 +2372,11 @@ func _on_send_message_button_item_selected(index: int, plugin_id: String = "") -
 	_last_box_send_id += 1
 	var send_id := _last_box_send_id
 	var origin: Dictionary = {"plugin_id": plugin_id, "send_id": send_id} if not plugin_id.is_empty() else {}
+	var unavailable := ModelResolver.unavailable_message(history.provider)
+	if not unavailable.is_empty():
+		ModelResolver.show_provider_refusal("model_not_available", unavailable)
+		_settle_box_send(history, send_id, "model_not_available")
+		return
 	if history.provider is CoreProvider and not ServiceAccountPrompt.require_account():
 		_settle_box_send(history, send_id, "account_required")
 		return
@@ -2830,6 +2849,11 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 	print("[ChatPane] execute_regular_chat called, text length: %d" % text.length())
 	var _history: ChatHistory = SingletonObject.ChatList[current_tab]
 	print("[ChatPane] current_tab=%d, AgentModeEnabled=%s, provider=%s" % [current_tab, _history.AgentModeEnabled, _history.provider.provider_name if _history.provider else "null"])
+	var unavailable := ModelResolver.unavailable_message(_history.provider)
+	if not unavailable.is_empty():
+		ModelResolver.show_provider_refusal("model_not_available", unavailable)
+		_settle_box_send(_history, send_id, "model_not_available")
+		return
 
 	# Check if it's a CoreProvider that requires HCP-style execution
 	if SingletonObject.ChatList[current_tab].provider is CoreProvider:
@@ -4332,6 +4356,9 @@ func render_history(chat_history: ChatHistory):
 
 	if not chat_history.model_migration_notice.is_empty():
 		vboxChat.add_program_message(chat_history.model_migration_notice)
+	var unavailable := ModelResolver.unavailable_message(chat_history.provider)
+	if not unavailable.is_empty():
+		vboxChat.add_program_message(unavailable)
 	call_deferred("_resume_core_jobs", chat_history)
 
 
@@ -4629,6 +4656,9 @@ func update_token_estimation(provider: BaseProvider = null):
 			provider = _provider_option_button.get_selected_provider()
 		else:
 			provider = active.provider
+
+	if provider == null:
+		return
 
 	# Use fast estimation that avoids expensive base64 encoding
 	var token_count = await _estimate_tokens_fast(provider)
@@ -6499,7 +6529,8 @@ func sync_provider_picker_to_chat(tab_or_chat_id: Variant = -1) -> void:
 		return
 
 	_provider_option_button.clear_plugin_display_items()
-	var item_index = _provider_option_button.get_item_index_for_provider(active_provider)
+	_provider_option_button.clear_unavailable_model_item()
+	var item_index := -1 if not ModelResolver.unavailable_message(active_provider).is_empty() else _provider_option_button.get_item_index_for_provider(active_provider)
 	if item_index >= 0:
 		_provider_option_button.select(item_index)
 	else:
@@ -6522,6 +6553,10 @@ func _refresh_open_settings() -> void:
 
 
 func _add_temporary_provider_picker_item(active_provider: BaseProvider) -> int:
+	var spec := ModelResolver.spec_for(active_provider)
+	if spec.get("kind") in ["builtin", "dynamic"] and not ModelResolver.unavailable_message(active_provider).is_empty():
+		_provider_option_button.show_unavailable_model(MCPToolUtils.coerce_int(spec["model_id"], -1))
+		return _provider_option_button.selected
 	if active_provider is PluginProvider:
 		_provider_option_button._show_plugin_selection(active_provider.entry_key, active_provider.display_name)
 		return _provider_option_button.selected

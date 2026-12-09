@@ -296,7 +296,10 @@ const PLUGIN_PROVIDER_SENTINEL := -1
 
 
 ## Get the API_MODEL_PROVIDERS enum value for a provider instance
-static func _get_provider_enum(prov) -> int:
+static func _get_provider_enum(prov: BaseProvider) -> int:
+	if prov is UnavailableModelProvider:
+		var unavailable: UnavailableModelProvider = prov
+		return unavailable.saved_model_id
 	if not prov:
 		return SingletonObject.API_MODEL_PROVIDERS.HUMAN
 	if prov.has_meta("dynamic_model_id"):
@@ -479,7 +482,7 @@ static func Deserialize(data: Dictionary) -> ServiceHistory:
 	var service_type_value = data.get("ServiceType", ServiceType.CHAT)
 	
 	# will be float if loaded from json, cast it to int
-	var provider_enum_index = int(data.get("Provider", 0))
+	var provider_enum_index: int = int(data.get("Provider", 0))
 	var retired_deep: bool = provider_enum_index == SingletonObject.API_MODEL_PROVIDERS.GPT_DEEP
 	if retired_deep:
 		provider_enum_index = SingletonObject.API_MODEL_PROVIDERS.GPT_STANDARD
@@ -494,13 +497,9 @@ static func Deserialize(data: Dictionary) -> ServiceHistory:
 	if not plugin_provider_key.is_empty():
 		provider_obj = ModelResolver.restore_plugin(plugin_provider_key)
 
-	if provider_obj == null and provider_enum_index >= SingletonObject.DYNAMIC_MODEL_ID_BASE:
-		provider_obj = SingletonObject.create_dynamic_provider(provider_enum_index)
-	if provider_obj == null and SingletonObject.API_MODEL_PROVIDER_SCRIPTS.has(provider_enum_index):
-		provider_obj = SingletonObject.API_MODEL_PROVIDER_SCRIPTS[provider_enum_index].new()
 	if provider_obj == null:
-		# Fallback to second defined model, skipping the human provider
-		provider_obj = SingletonObject.API_MODEL_PROVIDER_SCRIPTS.values()[1].new()
+		var restored := ModelResolver.create(ModelResolver.numeric_spec(provider_enum_index), false, true)
+		provider_obj = restored.provider if restored.success else UnavailableModelProvider.new(provider_enum_index)
 
 	# Create the appropriate service history type based on service_type
 	var history: ServiceHistory

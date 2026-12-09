@@ -33,10 +33,10 @@ static func spawn_agent(agent_def: AgentDefinition, initial_message: String = ""
 			return {"error": unwanted}
 
 	# 1. Create provider
-	var provider: BaseProvider = _create_provider(agent_def)
-	if not provider:
-		push_error("[AgentSpawner] Could not create provider for enum_id %d" % agent_def.provider_enum_id)
-		return {"error": "no provider could be created for model %d" % agent_def.provider_enum_id}
+	var model := _resolve_provider(agent_def)
+	if not model.success:
+		return {"error": model.error_message}
+	var provider: BaseProvider = model.provider
 
 	# 2. Create ChatHistory
 	var history: ChatHistory = ChatHistory.new(provider)
@@ -116,22 +116,16 @@ static func spawn_agent(agent_def: AgentDefinition, initial_message: String = ""
 	return {"history": history}
 
 
-static func _create_provider(agent_def: AgentDefinition) -> BaseProvider:
+static func _resolve_provider(agent_def: AgentDefinition) -> Dictionary:
 	if agent_def.provider_enum_id == SingletonObject.API_MODEL_PROVIDERS.TURNROCK:
-		return _create_core_provider(agent_def.core_service_id, agent_def.core_action_name)
-	var id := agent_def.provider_enum_id
-	var provider: BaseProvider = ModelResolver.create({"kind": "dynamic" if id >= SingletonObject.DYNAMIC_MODEL_ID_BASE else "builtin", "model_id": id}).get("provider")
-	if provider != null and not provider.supports_chat:
-		provider.free()
-		return null
-	return provider
-
-
-static func _create_core_provider(service_id: String, action_name: String) -> BaseProvider:
-	var result := ModelResolver.create({"kind": "core_action", "service_client_id": service_id, "action_name": action_name})
-	if not result.success:
-		push_warning("[AgentSpawner] %s" % result.error_message)
-	return result.get("provider")
+		return ModelResolver.create({"kind": "core_action", "service_client_id": agent_def.core_service_id, "action_name": agent_def.core_action_name})
+	var result := ModelResolver.create(ModelResolver.numeric_spec(agent_def.provider_enum_id))
+	if result.success:
+		var provider: BaseProvider = result.provider
+		if not provider.supports_chat:
+			provider.free()
+			return GenerationOptions.failure("not_chat_model", "Model %d does not support chat." % agent_def.provider_enum_id)
+	return result
 
 
 ## Find MCPSkillTools module through the singleton chain.

@@ -4716,7 +4716,11 @@ func _create_agent_context_tab() -> void:
 func _set_model_picker_to_spec(option: ProviderOptionButton, spec: Dictionary) -> void:
 	if option.select_provider_spec(spec):
 		return
+	if spec.get("kind") in ["builtin", "dynamic"]:
+		option.show_unavailable_model(MCPToolUtils.coerce_int(spec["model_id"], -1))
+		return
 	if not spec.is_empty():
+		option.select(-1)
 		return
 	if option.get_item_count() > 0:
 		option.select(0)
@@ -4842,9 +4846,14 @@ func _save_agent_context_summary_preferences() -> void:
 		4:
 			reasoning_effort = "xhigh"
 
-	SingletonObject.save_to_config_file(AGENT_CONTEXT_SECTION, "primary_provider", _agent_primary_model_picker.get_selected_provider_spec())
-	SingletonObject.save_to_config_file(AGENT_CONTEXT_SECTION, "fallback_enabled", _agent_fallback_enabled_check.button_pressed)
-	SingletonObject.save_to_config_file(AGENT_CONTEXT_SECTION, "fallback_provider", _agent_fallback_model_picker.get_selected_provider_spec() if _agent_fallback_enabled_check.button_pressed else {})
+	var primary_spec := _agent_primary_model_picker.get_selected_provider_spec()
+	if not primary_spec.is_empty():
+		SingletonObject.save_to_config_file(AGENT_CONTEXT_SECTION, "primary_provider", primary_spec)
+	var fallback_enabled := _agent_fallback_enabled_check.button_pressed
+	SingletonObject.save_to_config_file(AGENT_CONTEXT_SECTION, "fallback_enabled", fallback_enabled)
+	var fallback_spec := _agent_fallback_model_picker.get_selected_provider_spec()
+	if not fallback_enabled or not fallback_spec.is_empty():
+		SingletonObject.save_to_config_file(AGENT_CONTEXT_SECTION, "fallback_provider", fallback_spec if fallback_enabled else {})
 	SingletonObject.save_to_config_file(AGENT_CONTEXT_SECTION, "system_prompt", _agent_summary_prompt_edit.text.strip_edges())
 	SingletonObject.save_to_config_file(AGENT_CONTEXT_SECTION, "reasoning_effort", reasoning_effort)
 	SingletonObject.save_to_config_file(AGENT_CONTEXT_SECTION, "temperature", _agent_temperature_spin.value)
@@ -4906,7 +4915,7 @@ func _get_legacy_agent_context_provider_spec(prefix: String) -> Dictionary:
 		SingletonObject.API_PROVIDER.OPENAI:
 			return {"kind": "builtin", "model_id": SingletonObject.API_MODEL_PROVIDERS.GPT_STANDARD}
 		SingletonObject.API_PROVIDER.ANTHROPIC:
-			return {"kind": "builtin", "model_id": SingletonObject.API_MODEL_PROVIDERS.CLAUDE_SONNET}
+			return {"kind": "provider_only", "provider": "anthropic"}
 		SingletonObject.API_PROVIDER.GOOGLE:
 			return {"kind": "builtin", "model_id": SingletonObject.API_MODEL_PROVIDERS.GEMINI_FLASH}
 		SingletonObject.API_PROVIDER.LOCAL:
