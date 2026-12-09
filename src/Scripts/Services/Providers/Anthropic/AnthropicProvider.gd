@@ -3,6 +3,8 @@ extends BaseProvider
 ## Consolidated Anthropic/Claude provider with tool support.
 ## Supports multimodal content (text, images).
 
+const REFUSAL_ERROR_CODE := "anthropic_refusal"
+
 var system_prompt: String
 var api_model_id: String
 var max_tokens: int
@@ -28,11 +30,8 @@ func _init():
 	# Request timeout - complex reasoning tasks can take time
 	default_timeout = 120.0
 
-	# Claude supports temperature (0-1) and top_p, but not both together
-	supports_temperature = true
-	supports_top_p = true
-	temperature_max = 1.0
-	temperature_warning = "Use temperature OR top_p, not both"
+	supports_temperature = false
+	supports_top_p = false
 
 
 ## Set available tools for agentic mode
@@ -98,11 +97,13 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 	if not reasoning_options.success:
 		return generation_options_failure(reasoning_options)
 	additional_params = reasoning_options.values
-	var thinking: Dictionary = additional_params.get("thinking", {})
+	# Shared generation settings omit defaults from the wire. Anthropic uses
+	# the visible Minerva default, which may differ from the API default.
+	if not additional_params.has("thinking"):
+		apply_reasoning_options(additional_params, default_reasoning_effort(), true)
+	for option: String in ["temperature", "top_p", "top_k", "min_p", "typical_p", "frequency_penalty", "presence_penalty", "repetition_penalty", "seed"]:
+		additional_params.erase(option)
 	var output_limit: int = additional_params.get("max_tokens", output_token_limit())
-	if thinking.get("type") == "enabled" and output_limit <= 1024:
-		return generation_options_failure(GenerationOptions.failure("invalid_generation_option",
-			"Thinking requires max output tokens above 1,024. Raise the output limit or turn thinking off."))
 	var system_payload: Variant = system_prompt
 	if not system_prompt.is_empty():
 		system_payload = [{
@@ -150,14 +151,6 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 	if learned > 0:
 		_save_learned_maximum(learned)
 		request_body["max_tokens"] = mini(output_limit, learned)
-		if thinking.get("type") == "enabled":
-			if learned <= 1024:
-				return generation_options_failure(GenerationOptions.failure("invalid_generation_option",
-					"The provider's learned output maximum is too small for thinking. Turn thinking off."))
-			var budget: int = thinking.get("budget_tokens", 1024)
-			thinking = thinking.duplicate(true)
-			thinking["budget_tokens"] = mini(budget, learned - 1)
-			request_body["thinking"] = thinking
 		# One retry only. Reusing the body also preserves every unrelated control.
 		var retry_body := JSON.stringify(request_body)
 		_debug_log_request(retry_body)
@@ -385,28 +378,39 @@ func continue_partial_response(_partial_chi: ChatHistoryItem):
 #   "id": "msg_xxx",
 #   "model": "claude-...",
 #   "role": "assistant",
-#   "stop_reason": "end_turn" | "tool_use" | "max_tokens",
+#   "stop_reason": "end_turn" | "tool_use" | "max_tokens" | "refusal",
 #   "usage": {"input_tokens": 10, "output_tokens": 25}
 # }
 func to_bot_response(data: Variant) -> BotResponse:
-	var response = BotResponse.new()
+	var response := BotResponse.new()
+	var payload: Dictionary = data
 
 	response.provider = self
-	response.id = data["id"]
+	response.id = payload["id"]
 
-	var finish_reason = data["stop_reason"]
+	var finish_reason: String = str(payload.get("stop_reason", ""))
 
 	if finish_reason == "max_tokens":
 		response.complete = false
+	elif finish_reason == "refusal":
+		var details: Variant = payload.get("stop_details")
+		var category := ""
+		if details is Dictionary:
+			var refusal: Dictionary = details
+			var value: Variant = refusal.get("category")
+			if value is String:
+				category = str(value).strip_edges().replace("_", " ")
+		response.error = "Anthropic declined this request." if category.is_empty() else "Anthropic declined this request (%s)." % category
+		response.set_meta("error_code", REFUSAL_ERROR_CODE)
 
-	response.prompt_tokens = data["usage"]["input_tokens"]
-	response.completion_tokens = data["usage"]["output_tokens"]
-	response.cache_creation_tokens = int(data["usage"].get("cache_creation_input_tokens", 0))
-	response.cache_read_tokens = int(data["usage"].get("cache_read_input_tokens", 0))
+	response.prompt_tokens = MCPToolUtils.coerce_int(payload["usage"]["input_tokens"])
+	response.completion_tokens = MCPToolUtils.coerce_int(payload["usage"]["output_tokens"])
+	response.cache_creation_tokens = int(payload["usage"].get("cache_creation_input_tokens", 0))
+	response.cache_read_tokens = int(payload["usage"].get("cache_read_input_tokens", 0))
 
 	# Parse content blocks - can be text and/or tool_use
 	var text_parts: PackedStringArray = []
-	var content_array: Array = data.get("content", [])
+	var content_array: Array = payload.get("content", [])
 
 	for block in content_array:
 		var block_type: String = block.get("type", "")
@@ -414,7 +418,7 @@ func to_bot_response(data: Variant) -> BotResponse:
 		if block_type == "text":
 			text_parts.append(block.get("text", ""))
 
-		elif block_type == "tool_use":
+		elif block_type == "tool_use" and finish_reason != "refusal":
 			# Add tool call to response
 			response.add_tool_call(
 				block.get("id", ""),
@@ -425,7 +429,7 @@ func to_bot_response(data: Variant) -> BotResponse:
 	# Combine all text parts
 	response.text = "\n".join(text_parts)
 
-	extract_reasoning(data, response)
+	extract_reasoning(payload, response)
 
 	return response
 
@@ -455,17 +459,17 @@ func extract_reasoning(data: Variant, bot_response: BotResponse) -> void:
 			bot_response.add_reasoning("", "thinking", true)
 
 
-## Claude 4.x models support extended thinking, so always offer the picker.
+## Supported Claude models use adaptive thinking with configurable effort.
 func uses_reasoning_effort_picker() -> bool:
 	return true
 
 
 func reasoning_effort_levels() -> Array:
-	return ["off", "low", "medium", "high", "max"] if max_tokens > 1024 else ["off"]
+	return ["low", "medium", "high", "xhigh", "max"]
 
 
 func default_reasoning_effort() -> String:
-	return "off"
+	return "medium"
 
 
 func output_token_limit() -> int:
@@ -533,21 +537,9 @@ static func _rejected_output_maximum(response: RequestResults, requested: int) -
 	return limit if limit > 0 and limit < requested else 0
 
 
-## Map the picker's effort onto Anthropic extended thinking. budget_tokens must
-## stay below max_tokens, so cap conservatively.
-func apply_reasoning_options(params: Dictionary, level: String, enabled: bool) -> void:
-	if not enabled:
-		params["thinking"] = {"type": "disabled"}
-		return
-	var budget := 8192
-	var output_limit: int = params.get("max_tokens", max_tokens)
-	match level:
-		"low": budget = 2048
-		"medium": budget = 8192
-		"high": budget = 16384
-		"max": budget = output_limit - 1
-	budget = mini(budget, output_limit - 1)
-	params["thinking"] = {"type": "enabled", "budget_tokens": budget}
+func apply_reasoning_options(params: Dictionary, level: String, _enabled: bool) -> void:
+	params["thinking"] = {"type": "adaptive", "display": "summarized"}
+	params["output_config"] = {"effort": level}
 
 
 # ============================================================================

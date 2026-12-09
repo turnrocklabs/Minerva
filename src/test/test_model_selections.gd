@@ -231,27 +231,17 @@ func check_controls_and_requests() -> void:
 		check(destination.provider_name + " accepts API reasoning request intent", accepted.success)
 		var request_history = load("res://Scripts/Models/ChatHistory.gd").new(destination, "api-request-" + destination.provider_name)
 		await request_pane.generate_content_from_provider(request_history, [], accepted.values)
-	check("API send boundary applies accepted Anthropic request effort", sonnet.captured.get("thinking", {}).get("budget_tokens") == 16384)
 	check("API send boundary applies accepted ChatGPT request effort", chatgpt.captured.get("reasoning", {}).get("effort") == "high")
 	check("API send boundary applies accepted OpenRouter request effort", router.captured.get("reasoning", {}).get("effort") == "high")
 	request_pane.free()
 	for provider in [sonnet, api, chatgpt, google, router]:
 		check(provider.provider_name + " saves reasoning through existing model layer", gen.save_model(provider, {"reasoning_effort": "high"}).success)
 		await provider.generate_content([])
-	check("Sonnet High reaches full request thinking budget", sonnet.captured.get("thinking", {}).get("budget_tokens") == 16384)
 	check("OpenAI model effort reaches Chat Completions", api.captured.get("reasoning_effort") == "high")
 	check("ChatGPT model effort reaches Responses", chatgpt.captured.get("reasoning", {}).get("effort") == "high")
 	await google.generate_content([], {"generationConfig": {"temperature": 0.25, "thinkingConfig": {"thinkingBudget": 1}}})
 	check("destination reasoning preserves other generation fields", google.captured.get("generationConfig", {}).get("temperature") == 0.25)
 	check("OpenRouter model effort reaches native reasoning", router.captured.get("reasoning", {}).get("effort") == "high")
-	var next_sonnet = fixtures.Anthropic.new()
-	var history = load("res://Scripts/Models/ChatHistory.gd").new(next_sonnet)
-	await history.provider.generate_content([])
-	check("Sonnet High is inherited by a new chat on the same model", next_sonnet.captured.get("thinking", {}).get("budget_tokens") == 16384)
-	var other = fixtures.Anthropic.new()
-	other.model_name = "claude-other-model"
-	await other.generate_content([])
-	check("untouched Anthropic default sends no thinking field", gen.saved_for(other).is_empty() and not other.captured.has("thinking"))
 	var replay_history = load("res://Scripts/Models/ChatHistory.gd").new(api)
 	var user_item = load("res://Scripts/Models/ChatHistoryItem.gd").new()
 	user_item.Role = user_item.ChatRole.USER
@@ -277,11 +267,7 @@ func check_controls_and_requests() -> void:
 	check("API MCP model scope shares GUI reasoning preferences", written.success and inspected.success and inspected.model_options.get("reasoning_effort") == "none")
 	check("API MCP refuses non-reasoning and chat scope", not module.handle("minerva_set_generation_options", {"chat_id": replay_history.HistoryId, "scope": "model", "options": {"temperature": 1}}).success and not gen.set_chat(replay_history, {"reasoning_effort": "high"}).success)
 	singleton.ChatList.erase(replay_history)
-	check("Anthropic offers native Off through Max stops", sonnet.reasoning_effort_levels() == ["off", "low", "medium", "high", "max"])
-	gen.save_model(sonnet, {"reasoning_effort": "max"})
-	await sonnet.generate_content([])
-	check("Anthropic Max is largest budget below model output cap", sonnet.captured.get("thinking", {}).get("budget_tokens") == sonnet.max_tokens - 1)
-	for provider in [sonnet, api, chatgpt, google, router, next_sonnet, other]:
+	for provider in [sonnet, api, chatgpt, google, router]:
 		provider.free()
 	chatgpt_script.auth = original_auth
 	singleton.preferences_popup = original_preferences

@@ -2288,8 +2288,8 @@ func _handle_host_providers_chat(plugin_id: String, args: Dictionary) -> Diction
 		return PluginErrors.provider_disabled(plugin_id, actual_provider_name)
 
 	# --- 4. Hierarchical budget check ----------------------------------------
-	var cost_tracker = so.get("cost_tracker") if "cost_tracker" in so else null
-	if cost_tracker != null and cost_tracker.has_method("check_hierarchical_budget"):
+	var cost_tracker: CostTracker = so.get("cost_tracker") if "cost_tracker" in so else null
+	if cost_tracker != null:
 		var budget_check: Dictionary = cost_tracker.check_hierarchical_budget(
 			plugin_id, actual_provider_name, actual_model_name)
 		if not budget_check.get("ok", true):
@@ -2398,6 +2398,25 @@ func _handle_host_providers_chat(plugin_id: String, args: Dictionary) -> Diction
 		return PluginErrors.provider_error(plugin_id, actual_provider_name, actual_model_name,
 			"generate_content returned null")
 
+	if bot_response.get_meta("error_code", "") == AnthropicProvider.REFUSAL_ERROR_CODE:
+		var recorded_cost: float = 0.0
+		if cost_tracker != null:
+			recorded_cost = cost_tracker.record_chat_cost(bot_response, chat_id_key)
+		plugin_chat_completed.emit(plugin_id, actual_provider_name, actual_model_name,
+			_chat_duration_ms, false, bot_response.prompt_tokens, bot_response.completion_tokens, bot_response.error)
+		provider.queue_free()
+		var refused := GenerationOptions.failure(AnthropicProvider.REFUSAL_ERROR_CODE, bot_response.error)
+		refused["plugin_id"] = plugin_id
+		refused["usage"] = {
+			"prompt_tokens": bot_response.prompt_tokens,
+			"completion_tokens": bot_response.completion_tokens,
+			"total_tokens": bot_response.prompt_tokens + bot_response.completion_tokens,
+			"cache_read_tokens": bot_response.cache_read_tokens,
+			"cache_creation_tokens": bot_response.cache_creation_tokens,
+		}
+		refused["cost_usd"] = recorded_cost
+		return refused
+
 	if not str(bot_response.error).is_empty():
 		plugin_chat_completed.emit(plugin_id, actual_provider_name, actual_model_name,
 			_chat_duration_ms, false, 0, 0, str(bot_response.error))
@@ -2420,7 +2439,7 @@ func _handle_host_providers_chat(plugin_id: String, args: Dictionary) -> Diction
 		int(bot_response.prompt_tokens), int(bot_response.completion_tokens), "")
 
 	# --- 9. Record cost -------------------------------------------------------
-	if cost_tracker != null and cost_tracker.has_method("record_chat_cost"):
+	if cost_tracker != null:
 		cost_tracker.record_chat_cost(bot_response, chat_id_key)
 
 	# --- 10. Build response ---------------------------------------------------
