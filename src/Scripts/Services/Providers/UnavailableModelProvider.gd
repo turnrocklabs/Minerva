@@ -17,6 +17,9 @@ func _init(model_id: int) -> void:
 
 
 static func model_label(model_id: int) -> String:
+	var retired := SingletonObject.retired_openai_image_name(model_id)
+	if not retired.is_empty():
+		return retired
 	match model_id:
 		10: return "Claude Haiku 4.5"
 		11: return "Claude Sonnet 4.5"
@@ -25,6 +28,9 @@ static func model_label(model_id: int) -> String:
 
 
 static func message_for(model_id: int) -> String:
+	var retired := SingletonObject.retired_openai_image_name(model_id)
+	if not retired.is_empty():
+		return OpenAIImageProvider.retired_message(retired)
 	return "%s is unavailable. Choose a configured model to continue." % model_label(model_id)
 
 

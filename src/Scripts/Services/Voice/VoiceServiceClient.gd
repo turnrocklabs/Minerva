@@ -4,6 +4,7 @@ extends RefCounted
 ## Uses the standard Core.send_message() / AwaitMessage pattern.
 
 const VOICE_SERVICE_ID := "voice-service"
+const OpenAITranscription = preload("res://Scripts/Services/Voice/OpenAITranscription.gd")
 const TTSStreamRequest = preload("res://Scripts/Services/Providers/Core/CoreAudioStreamRequest.gd")
 ## Successful discovery is cached per exact backend filter and connection lifetime.
 var _voice_inventories: Dictionary = {}
@@ -264,60 +265,30 @@ func get_status() -> Dictionary:
 	return result.status if result.success else result
 
 
-## Transcribe audio using OpenAI Whisper REST API directly (fallback).
-## Returns transcribed text, or "" on error.
+## Direct OpenAI transcription, also used by the saved Whisper fallback option.
 func transcribe_whisper_result(audio_wav: PackedByteArray) -> Dictionary:
 	var api_key := SingletonObject.preferences_popup.get_api_key(SingletonObject.API_PROVIDER.OPENAI)
 	if api_key.is_empty():
-		push_error("[VoiceServiceClient] No OpenAI API key for Whisper fallback")
-		return failure("whisper_failed", "OpenAI Whisper transcription failed.")
+		return failure("whisper_failed", OpenAITranscription.MISSING_KEY)
 
 	var http := HTTPRequest.new()
 	http.use_threads = true
-	Core.add_child(http)  # Need a node in tree for HTTPRequest
-
-	var boundary := "----VoiceBoundary%s" % str(Time.get_ticks_msec())
-	var form_data := PackedByteArray()
-
-	# Model field
-	form_data.append_array(("--%s\r\n" % boundary).to_ascii_buffer())
-	form_data.append_array("Content-Disposition: form-data; name=\"model\"\r\n\r\n".to_ascii_buffer())
-	form_data.append_array("whisper-1\r\n".to_ascii_buffer())
-
-	# Audio file field
-	form_data.append_array(("--%s\r\n" % boundary).to_ascii_buffer())
-	form_data.append_array("Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n".to_ascii_buffer())
-	form_data.append_array("Content-Type: audio/wav\r\n\r\n".to_ascii_buffer())
-	form_data.append_array(audio_wav)
-	form_data.append_array(("\r\n--%s--\r\n" % boundary).to_ascii_buffer())
-
-	var headers := PackedStringArray([
-		"Authorization: Bearer %s" % api_key,
-		"Content-Type: multipart/form-data; boundary=%s" % boundary,
-	])
-
-	var send_error := http.request_raw("https://api.openai.com/v1/audio/transcriptions", headers, HTTPClient.METHOD_POST, form_data)
+	Core.add_child(http)
+	var send_error := OpenAITranscription.send(http, audio_wav, api_key)
 	if send_error != OK:
 		http.queue_free()
-		return failure("send_failed", "Could not send Whisper transcription request.")
+		return failure("send_failed", "Could not send the OpenAI transcription request.")
 
 	var result: Array = await http.request_completed
 	http.queue_free()
-
+	var request_result: int = result[0]
 	var response_code: int = result[1]
 	var body: PackedByteArray = result[3]
-
-	if response_code != 200:
-		var err_text := body.get_string_from_utf8()
-		push_error("[VoiceServiceClient] Whisper API error %d: %s" % [response_code, err_text])
-		return failure("whisper_failed", "OpenAI Whisper transcription failed.")
-
-	var json = JSON.parse_string(body.get_string_from_utf8())
-	if json is Dictionary and json.get("text") is String:
-		return {"success": true, "text": json.text}
-
-	push_error("[VoiceServiceClient] Unexpected Whisper response format")
-	return failure("whisper_failed", "OpenAI Whisper transcription failed.")
+	var outcome := OpenAITranscription.parse_result(request_result, response_code, body)
+	if not outcome.success:
+		# Preserve the fallback error code used by existing callers.
+		outcome.error_code = "whisper_failed"
+	return outcome
 
 
 func transcribe_whisper(audio_wav: PackedByteArray) -> String:
@@ -346,13 +317,13 @@ func transcribe_auto_result(audio_wav: PackedByteArray, voice_config: VoiceConfi
 			operation.voice_owner = "openai"
 		var fallback := await transcribe_whisper_result(audio_wav)
 		fallback["fallback_from"] = result.get("error_code", "core_stt_failed")
-		_log_stt_result(diagnostic_id, "total_after_fallback", started_msec, audio_wav.size(), "openai", "whisper-1", fallback)
+		_log_stt_result(diagnostic_id, "total_after_fallback", started_msec, audio_wav.size(), "openai", OpenAITranscription.MODEL, fallback)
 		return fallback
 	if operation != null:
 		operation.voice_owner = "openai"
-	var whisper := await transcribe_whisper_result(audio_wav)
-	_log_stt_result(diagnostic_id, "whisper", started_msec, audio_wav.size(), "openai", "whisper-1", whisper)
-	return whisper
+	var openai_outcome := await transcribe_whisper_result(audio_wav)
+	_log_stt_result(diagnostic_id, "openai", started_msec, audio_wav.size(), "openai", OpenAITranscription.MODEL, openai_outcome)
+	return openai_outcome
 
 
 func _ensure_stt_diagnostic_id(operation: VoiceOperation, existing: String = "") -> String:
