@@ -2,6 +2,7 @@ extends PersistentWindow
 class_name LicensePopup
 
 func _ready():
+	super._ready()
 	var file = FileAccess.open("res://LICENSE.md", FileAccess.READ)
 	if file:
 		%LicenseScriptMarkdownLabel._set_markdown_text(file.get_as_text())

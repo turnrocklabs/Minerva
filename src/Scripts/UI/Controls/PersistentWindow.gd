@@ -33,6 +33,5 @@ func _sync_content_scale():
 func _apply_content_scale():
 	var scale: float = get_tree().root.content_scale_factor
 	content_scale_factor = scale
-	if scale != 1.0:
-		min_size = Vector2i(Vector2(_base_min_size) * scale)
-		size = Vector2i(Vector2(_base_size) * scale)
+	min_size = Vector2i(Vector2(_base_min_size) * scale)
+	size = Vector2i(Vector2(_base_size) * scale)

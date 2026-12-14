@@ -22,6 +22,7 @@ var audio_file = null
 var image_original_res: Image = null
 
 func _ready() -> void:
+	super._ready()
 	#this connects the note type radio buttons 
 	#so that only only one can be pressed at the time
 	text_note_check_box.button_group.pressed.connect(change_note_type)

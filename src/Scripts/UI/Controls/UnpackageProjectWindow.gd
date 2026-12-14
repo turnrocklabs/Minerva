@@ -50,6 +50,7 @@ var package: ProjectPackage:
 var separation_in_pixels: = 14
 
 func _ready() -> void:
+	super._ready()
 	#var hbox_dialog: HBoxContainer = %Dialog.get_vbox().get_child(0)
 	#hbox_dialog.set("theme_override_constants/separation", 12)
 	
