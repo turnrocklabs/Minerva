@@ -17,12 +17,14 @@ source run of Minerva looks for it.
 """
 import argparse
 import hashlib
+import http.client
 import json
 import platform
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -35,6 +37,7 @@ TRACKED_CONTENT = ("manifest.json", "assets", "propertyInspector")
 DEFAULT_OUT = PLUGIN_SOURCE / "build"
 SMOKE_TIMEOUT_S = 30
 DOWNLOAD_ATTEMPTS = 3
+RETRY_DELAY_S = 2
 SMOKE_EXPECTED = "Stream Deck connection closed. Exiting."
 
 
@@ -118,23 +121,26 @@ def fetch_asset(toolchain: dict, asset: str, cache: Path) -> Path:
     cache.mkdir(parents=True, exist_ok=True)
     url = f"{toolchain['release_url']}/{asset}.zip"
     partial = archive.with_suffix(".zip.partial")
+    problem = ""
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        if attempt > 1:
+            print(f"retrying after: {problem}", file=sys.stderr, flush=True)
+            time.sleep(RETRY_DELAY_S * attempt)
         print(f"Downloading {url} (attempt {attempt}/{DOWNLOAD_ATTEMPTS})", flush=True)
         try:
             with urllib.request.urlopen(url, timeout=120) as response, \
                     partial.open("wb") as out:
                 shutil.copyfileobj(response, out)
-            break
-        except OSError as error:
-            if attempt == DOWNLOAD_ATTEMPTS:
-                raise SystemExit(f"could not download {url}: {error}") from error
-            print(f"download failed: {error}", file=sys.stderr, flush=True)
-    actual = sha256_file(partial)
-    if actual != expected:
+        except (OSError, http.client.HTTPException) as error:
+            problem = f"could not download {url}: {error}"
+            continue
+        actual = sha256_file(partial)
+        if actual == expected:
+            partial.replace(archive)
+            return archive
         partial.unlink()
-        raise SystemExit(f"{asset}.zip sha256 {actual} does not match pinned {expected}")
-    partial.replace(archive)
-    return archive
+        problem = f"{asset}.zip sha256 {actual} does not match pinned {expected}"
+    raise SystemExit(problem)
 
 
 def extract_bun(archive: Path, asset: str, work: Path) -> Path:

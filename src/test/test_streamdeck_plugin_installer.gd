@@ -169,7 +169,9 @@ func _linked_install_is_replaced_without_touching_its_target() -> void:
 	_write(checkout.path_join("work-in-progress.txt"), "keep me")
 	var plugins := _mac_plugins(case_root)
 	DirAccess.make_dir_recursive_absolute(plugins)
-	DirAccess.open(plugins).create_link(checkout, plugins.path_join(FOLDER))
+	var linked := DirAccess.open(plugins).create_link(checkout, plugins.path_join(FOLDER))
+	check("fixture: the plugin folder starts as a link to the checkout",
+		linked == OK and DirAccess.open(plugins).is_link(FOLDER))
 	var result: Installer.Result = Installer.install(env)
 	check("install over a linked plugin folder succeeds: " + result.message, result.ok)
 	check("the link's target is left intact", FileAccess.get_file_as_string(checkout.path_join("work-in-progress.txt")) == "keep me")

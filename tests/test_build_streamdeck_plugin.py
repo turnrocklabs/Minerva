@@ -63,6 +63,7 @@ class ToolchainTest(unittest.TestCase):
             toolchain = {"release_url": served.as_uri(),
                          "assets": {"bun-fake": hashlib.sha256(b"pinned").hexdigest()}}
             cache = root / "cache"
+            BUILDER.RETRY_DELAY_S = 0
             with self.assertRaises(SystemExit) as refusal:
                 BUILDER.fetch_asset(toolchain, "bun-fake", cache)
             self.assertIn("does not match pinned", str(refusal.exception))

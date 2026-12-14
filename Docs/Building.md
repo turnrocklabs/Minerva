@@ -99,7 +99,7 @@ before signing on macOS, since writing into a signed bundle breaks its seal:
 ```bash
 python3 scripts/build-streamdeck-plugin.py --out <export dir>/streamdeck              # Linux, Windows
 python3 scripts/build-streamdeck-plugin.py --out Minerva.app/Contents/Resources/streamdeck
-codesign --force --deep --sign - Minerva.app                                          # macOS, re-seal after staging
+codesign --force --deep --preserve-metadata=entitlements --sign - Minerva.app        # macOS, re-seal after staging
 ```
 
 jsoncons archives are checksum-verified and cached in `.dependency-cache/`

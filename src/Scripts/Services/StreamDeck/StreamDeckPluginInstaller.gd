@@ -213,7 +213,10 @@ static func _exists(path: String) -> bool:
 static func _remove_tree(path: String) -> Error:
 	if not path.get_file() in [PLUGIN_FOLDER, STAGING_FOLDER, PREVIOUS_FOLDER]:
 		return ERR_INVALID_PARAMETER
-	if _is_link(path):
+	var parent := DirAccess.open(path.get_base_dir())
+	if parent == null:
+		return DirAccess.get_open_error()
+	if parent.is_link(path.get_file()):
 		return DirAccess.remove_absolute(path)
 	if not DirAccess.dir_exists_absolute(path):
 		return OK
