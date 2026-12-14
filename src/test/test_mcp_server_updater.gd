@@ -109,7 +109,7 @@ func _unreachable_upstream_keeps_the_installed_version() -> void:
 
 
 func _fixture(name: String) -> Dictionary:
-	var folder := test_folder.path_join(name)
+	var folder := test_root.path_join(name)
 	DirAccess.make_dir_recursive_absolute(folder)
 	var fx := {"origin": folder.path_join("origin.git"), "author": folder.path_join("author"),
 		"install": folder.path_join("install")}
