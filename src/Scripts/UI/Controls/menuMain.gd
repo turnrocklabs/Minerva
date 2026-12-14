@@ -396,78 +396,11 @@ func _show_add_server_dialog() -> void:
 
 
 func _install_streamdeck_plugin() -> void:
-	# Determine platform-specific install directory
-	var install_dir: String
-	match OS.get_name():
-		"macOS":
-			install_dir = OS.get_environment("HOME") + "/Library/Application Support/com.elgato.StreamDeck/Plugins"
-		"Windows":
-			install_dir = OS.get_environment("APPDATA") + "/Elgato/StreamDeck/Plugins"
-		"Linux":
-			# OpenDeck Flatpak plugin directory
-			var flatpak_dir := OS.get_environment("HOME") + "/.var/app/me.amankhanna.opendeck/config/opendeck/plugins"
-			var native_dir := OS.get_environment("HOME") + "/.local/share/OpenDeck/Plugins"
-			if DirAccess.dir_exists_absolute(flatpak_dir):
-				install_dir = flatpak_dir
-			elif DirAccess.dir_exists_absolute(native_dir):
-				install_dir = native_dir
-			else:
-				# Default to Flatpak path and create it
-				install_dir = flatpak_dir
-		_:
-			SingletonObject.create_toast_notification("Unsupported platform: %s" % OS.get_name(), ToastNotification.Type.ERROR)
-			return
-
-	var plugin_name := "com.minerva.streamdeck.sdPlugin"
-	var dest_dir := install_dir + "/" + plugin_name
-
-	# Find the plugin source in the project directory
-	# res:// globalizes to .../Minerva/src/, get_base_dir() gives .../Minerva/src, parent is .../Minerva
-	var project_root := ProjectSettings.globalize_path("res://").get_base_dir().get_base_dir()
-	var source_dir := project_root + "/plugins/elgato"
-	if not DirAccess.dir_exists_absolute(source_dir):
-		SingletonObject.create_toast_notification("Plugin source not found at: %s" % source_dir, ToastNotification.Type.ERROR)
+	var result := StreamDeckPluginInstaller.install(StreamDeckPluginInstaller.environment_for_this_build())
+	if not result.ok:
+		SingletonObject.create_toast_notification("Stream Deck plugin not installed: %s" % result.message, ToastNotification.Type.ERROR)
 		return
-
-	# Create destination directory
-	if not DirAccess.dir_exists_absolute(install_dir):
-		DirAccess.make_dir_recursive_absolute(install_dir)
-
-	# Copy plugin files
-	var err := _copy_dir_recursive(source_dir, dest_dir)
-	if err != OK:
-		SingletonObject.create_toast_notification("Failed to install Stream Deck plugin: %s" % error_string(err), ToastNotification.Type.ERROR)
-		return
-
-	SingletonObject.create_toast_notification("Stream Deck plugin installed to:\n%s\nRestart Stream Deck app to load it." % dest_dir, ToastNotification.Type.INFO)
-
-
-func _copy_dir_recursive(from: String, to: String) -> Error:
-	if not DirAccess.dir_exists_absolute(to):
-		DirAccess.make_dir_recursive_absolute(to)
-
-	var dir := DirAccess.open(from)
-	if not dir:
-		return ERR_CANT_OPEN
-	dir.list_dir_begin()
-	var file_name := dir.get_next()
-	while file_name != "":
-		if file_name == "." or file_name == ".." or file_name == "node_modules" or file_name == "dist":
-			file_name = dir.get_next()
-			continue
-		var src_path := from + "/" + file_name
-		var dst_path := to + "/" + file_name
-		if dir.current_is_dir():
-			var err := _copy_dir_recursive(src_path, dst_path)
-			if err != OK:
-				return err
-		else:
-			var err := DirAccess.copy_absolute(src_path, dst_path)
-			if err != OK:
-				return err
-		file_name = dir.get_next()
-	dir.list_dir_end()
-	return OK
+	SingletonObject.create_toast_notification("Stream Deck plugin installed to:\n%s\nRestart %s to load it." % [result.path, result.host_app], ToastNotification.Type.INFO)
 
 
 ## Handle a user-added server from the dialog
