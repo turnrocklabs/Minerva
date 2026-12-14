@@ -883,7 +883,8 @@ func _init_chatgpt_auth() -> void:
 	chatgpt_auth.load_tokens()
 	var manager: ChatGPTModelManager = SingletonObject.chatgpt_model_manager
 	if manager != null:
-		manager.configure_catalog(chatgpt_auth, get_tree(), config_file)
+		var preferences: ConfigFile = config_file
+		manager.configure_catalog(chatgpt_auth, get_tree(), preferences)
 	_update_chatgpt_status()
 
 #endregion Provider toggles
@@ -1449,8 +1450,9 @@ func _show_provider_browse_dialog(provider_key: String, provider_label: String, 
 		refresh_btn.tooltip_text = "Refresh now. Opening the browser revalidates a catalog older than five minutes."
 		var show_catalog := func() -> void:
 			var snapshot := chatgpt_catalog.catalog_snapshot()
-			if all_models != snapshot.models:
-				all_models.assign(snapshot.models)
+			var choices: Array = snapshot.models
+			if all_models != choices:
+				all_models.assign(choices)
 				_filter_list.call(search_edit.text)
 			refresh_btn.disabled = not snapshot.connected or snapshot.refreshing
 			status_label.text = _chatgpt_catalog_status(snapshot)

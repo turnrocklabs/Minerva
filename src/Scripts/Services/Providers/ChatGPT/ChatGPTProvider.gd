@@ -279,9 +279,10 @@ func _build_reasoning_options() -> Dictionary:
 
 
 func _build_text_options() -> Dictionary:
-	if not support_verbosity or not default_verbosity is String or default_verbosity.is_empty():
+	if not support_verbosity or not default_verbosity is String:
 		return {}
-	return {"verbosity": str(default_verbosity)}
+	var verbosity: String = default_verbosity
+	return {"verbosity": verbosity} if not verbosity.is_empty() else {}
 
 
 func _valid_reasoning_summary(summary: String) -> String:
@@ -299,8 +300,11 @@ func uses_reasoning_effort_picker() -> bool:
 func reasoning_effort_levels() -> Array:
 	var levels: Array = []
 	for preset: Variant in supported_reasoning_levels:
-		if preset is Dictionary and preset.get("effort") is String:
-			levels.append(preset["effort"])
+		if preset is Dictionary:
+			var preset_config: Dictionary = preset
+			var effort: Variant = preset_config.get("effort")
+			if effort is String:
+				levels.append(effort)
 	if levels.is_empty() and not reasoning_effort.is_empty():
 		levels.append(reasoning_effort)
 	return levels
@@ -333,16 +337,16 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 	if response.response_code < 200 or response.response_code > 299:
 		var err_body := response.body.get_string_from_utf8()
 		var err_json: Variant = JSON.parse_string(err_body)
+		var err_data: Dictionary = err_json if err_json is Dictionary else {}
+		var http_error: Variant = err_data.get("error", err_data)
 
 		# Check for rate limiting first
 		if response.response_code == 429:
 			bot_response.is_rate_limited = true
 			bot_response.rate_limit_retry_after = parse_retry_after(response.headers)
-			var usage_error: Variant = err_json.get("error", err_json) if err_json is Dictionary else {}
-			_set_response_error(bot_response, usage_error, "ChatGPT usage limit reached. Check usage in ChatGPT settings.")
+			_set_response_error(bot_response, http_error, "ChatGPT usage limit reached. Check usage in ChatGPT settings.")
 			return bot_response
 
-		var http_error: Variant = err_json.get("error", err_json) if err_json is Dictionary else {}
 		_set_response_error(bot_response, http_error, "ChatGPT API error (HTTP %d)" % response.response_code)
 		return bot_response
 
@@ -377,9 +381,10 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 			if data_str == "[DONE]":
 				continue
 
-			var data = JSON.parse_string(data_str)
-			if data == null or not data is Dictionary:
+			var parsed_event: Variant = JSON.parse_string(data_str)
+			if not parsed_event is Dictionary:
 				continue
+			var data: Dictionary = parsed_event
 
 			# Extract response ID
 			if response_id.is_empty() and "id" in data:
@@ -453,8 +458,9 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 						bot_response.add_tool_call(call_id, func_name, args)
 
 				"response.completed", "response.done":
-					var resp: Variant = data.get("response")
-					if resp is Dictionary:
+					var event_response: Variant = data.get("response")
+					if event_response is Dictionary:
+						var resp: Dictionary = event_response
 						var status: String = str(resp.get("status", ""))
 						if status == "incomplete":
 							_set_incomplete_error(bot_response, resp)
@@ -520,13 +526,17 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 
 				"response.failed", "response.cancelled", "error":
 					var failed: Variant = data.get("response", data)
-					var details: Variant = failed.get("error", failed) if failed is Dictionary else null
+					var details: Variant = null
+					if failed is Dictionary:
+						var failure: Dictionary = failed
+						details = failure.get("error", failure)
 					_set_response_error(bot_response, details, "ChatGPT did not complete the response.")
 					return bot_response
 
 				"response.incomplete":
-					var incomplete: Variant = data.get("response", {})
-					_set_incomplete_error(bot_response, incomplete if incomplete is Dictionary else {})
+					var incomplete: Variant = data.get("response")
+					var incomplete_event: Dictionary = incomplete if incomplete is Dictionary else {}
+					_set_incomplete_error(bot_response, incomplete_event)
 					return bot_response
 
 	if not completed:
@@ -571,14 +581,19 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 func _set_response_error(response: BotResponse, detail: Variant, fallback: String) -> void:
 	response.tool_calls.clear()
 	response.error = fallback
-	if detail is String and not detail.is_empty():
-		response.error = detail
+	if detail is String:
+		var error_text: String = detail
+		if not error_text.is_empty():
+			response.error = error_text
 	elif detail is Dictionary:
-		var message: Variant = detail.get("message")
-		if message is String and not message.is_empty():
+		var error_data: Dictionary = detail
+		var raw_message: Variant = error_data.get("message")
+		var message: String = raw_message if raw_message is String else ""
+		if not message.is_empty():
 			response.error = message
-		var code: Variant = detail.get("code")
-		if code is String and not code.is_empty():
+		var raw_code: Variant = error_data.get("code")
+		var code: String = raw_code if raw_code is String else ""
+		if not code.is_empty():
 			response.set_meta("error_code", code)
 			if code in ["rate_limit_exceeded", "usage_limit_reached", "subscription_sharing_usage_limit_exceeded"]:
 				response.is_rate_limited = true
@@ -586,21 +601,29 @@ func _set_response_error(response: BotResponse, detail: Variant, fallback: Strin
 
 func _set_incomplete_error(response: BotResponse, event: Dictionary) -> void:
 	var details: Variant = event.get("incomplete_details")
-	var reason: Variant = details.get("reason") if details is Dictionary else null
+	var incomplete: Dictionary = details if details is Dictionary else {}
+	var raw_reason: Variant = incomplete.get("reason")
+	var reason: String = raw_reason if raw_reason is String else ""
 	var message := "ChatGPT returned an incomplete response."
-	if reason is String and not reason.is_empty():
+	if not reason.is_empty():
 		message = "ChatGPT returned an incomplete response (%s)." % reason
 	_set_response_error(response, null, message)
 
 
 func _unsupported_input_modality(items: Array) -> String:
 	for item: Variant in items:
-		if not item is Dictionary or not item.get("content") is Array:
+		if not item is Dictionary:
 			continue
-		for part: Variant in item.content:
+		var message: Dictionary = item
+		var raw_content: Variant = message.get("content")
+		if not raw_content is Array:
+			continue
+		var content: Array = raw_content
+		for part: Variant in content:
 			if not part is Dictionary:
 				continue
-			var kind: String = str(part.get("type", ""))
+			var block: Dictionary = part
+			var kind: String = str(block.get("type", ""))
 			if kind in ["input_text", "input_image", "input_audio", "input_video", "input_file"]:
 				var modality := kind.trim_prefix("input_")
 				if modality not in input_modalities:

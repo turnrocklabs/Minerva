@@ -271,11 +271,10 @@ func _exchange_code(code: String, scene_tree: SceneTree) -> void:
 		return
 
 	var token_data: Dictionary = json
-	var new_access_token: Variant = token_data.get("access_token")
-	var new_refresh_token: Variant = token_data.get("refresh_token")
+	var new_access_token := _string_field(token_data, "access_token")
+	var new_refresh_token := _string_field(token_data, "refresh_token")
 
-	if not new_access_token is String or new_access_token.is_empty() \
-			or not new_refresh_token is String or new_refresh_token.is_empty():
+	if new_access_token.is_empty() or new_refresh_token.is_empty():
 		_auth_in_progress = false
 		auth_completed.emit(false, "Token response missing required fields.")
 		return
@@ -382,20 +381,19 @@ func _refresh_access_token(scene_tree: SceneTree, generation: int) -> bool:
 		return false
 
 	var token_data: Dictionary = json
-	var new_access_token: Variant = token_data.get("access_token")
-	if not new_access_token is String or new_access_token.is_empty():
+	var new_access_token := _string_field(token_data, "access_token")
+	if new_access_token.is_empty():
 		return false
 
 	var new_account_id := _extract_account_id(new_access_token)
-	var old_subject: Variant = _token_claims(access_token).get("sub")
-	var new_subject: Variant = _token_claims(new_access_token).get("sub")
-	if old_subject is String and not old_subject.is_empty() \
-			and (not new_subject is String or new_subject != old_subject):
+	var old_subject := _string_field(_token_claims(access_token), "sub")
+	var new_subject := _string_field(_token_claims(new_access_token), "sub")
+	if not old_subject.is_empty() and new_subject != old_subject:
 		return false
 	var workspace_changed := not new_account_id.is_empty() and new_account_id != account_id
-	var new_refresh_token: Variant = token_data.get("refresh_token")
+	var new_refresh_token := _string_field(token_data, "refresh_token")
 	access_token = new_access_token
-	if new_refresh_token is String and not new_refresh_token.is_empty():
+	if not new_refresh_token.is_empty():
 		refresh_token = new_refresh_token
 	expires_at = _token_expiry(token_data.get("expires_in"))
 	if not new_account_id.is_empty():
@@ -410,23 +408,37 @@ func _refresh_access_token(scene_tree: SceneTree, generation: int) -> bool:
 
 
 func _token_expiry(seconds: Variant) -> int:
-	var duration := int(seconds) if seconds is float or seconds is int else 0
+	var duration: int = 0
+	if seconds is int:
+		duration = seconds
+	elif seconds is float:
+		var numeric_seconds: float = seconds
+		duration = int(numeric_seconds)
 	return int(Time.get_unix_time_from_system() * 1000) + duration * 1000
 
 
 ## Extract chatgpt_account_id from JWT access token
 func _extract_account_id(token: String) -> String:
-	var auth_claim: Variant = _token_claims(token).get(JWT_CLAIM_PATH, {})
-	if auth_claim is Dictionary:
-		for field: String in ["chatgpt_account_id", "account_id", "organization_id"]:
-			var value: Variant = auth_claim.get(field, "")
-			if value is String and not value.is_empty():
-				return value
-		var orgs: Variant = auth_claim.get("organizations", [])
-		if orgs is Array and not orgs.is_empty() and orgs[0] is Dictionary:
-			var org_id: Variant = orgs[0].get("id")
-			return org_id if org_id is String else ""
+	var raw_claim: Variant = _token_claims(token).get(JWT_CLAIM_PATH, {})
+	if not raw_claim is Dictionary:
+		return ""
+	var auth_claim: Dictionary = raw_claim
+	for field: String in ["chatgpt_account_id", "account_id", "organization_id"]:
+		var value := _string_field(auth_claim, field)
+		if not value.is_empty():
+			return value
+	var raw_orgs: Variant = auth_claim.get("organizations", [])
+	if raw_orgs is Array:
+		var orgs: Array = raw_orgs
+		if not orgs.is_empty() and orgs[0] is Dictionary:
+			var organization: Dictionary = orgs[0]
+			return _string_field(organization, "id")
 	return ""
+
+
+func _string_field(data: Dictionary, key: String) -> String:
+	var value: Variant = data.get(key)
+	return value if value is String else ""
 
 
 func _token_claims(token: String) -> Dictionary:

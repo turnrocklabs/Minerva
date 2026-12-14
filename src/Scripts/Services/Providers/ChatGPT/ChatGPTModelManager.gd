@@ -109,7 +109,8 @@ func refresh_catalog(force: bool = false) -> Dictionary:
 		_catalog = result
 		_updated_at = int(Time.get_unix_time_from_system())
 		_updated_ticks = Time.get_ticks_msec()
-		refresh_selected(_catalog.models)
+		var available: Array = _catalog.models
+		refresh_selected(available)
 	var snapshot := catalog_snapshot() if _is_current(generation) else _changed_connection_result()
 	pending.finished.emit(snapshot)
 	catalog_changed.emit()
@@ -157,18 +158,24 @@ func _fetch_catalog(generation: int, force: bool) -> Dictionary:
 
 	var response_code: int = result[1]
 	var body: PackedByteArray = result[3]
-	if int(result[0]) != HTTPRequest.RESULT_SUCCESS:
+	var request_result: int = result[0]
+	if request_result != HTTPRequest.RESULT_SUCCESS:
 		return {"error": "Could not reach ChatGPT for model discovery. Try Refresh."}
 	if response_code == 401 or response_code == 403:
 		return {"error": "ChatGPT model access was denied (HTTP %d). Check your account or reconnect in Preferences." % response_code}
 	if response_code < 200 or response_code > 299:
 		return {"error": "ChatGPT model discovery failed (HTTP %d). Try Refresh." % response_code}
 
-	var data: Variant = JSON.parse_string(body.get_string_from_utf8())
-	if not data is Dictionary or not data.get("models") is Array:
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if not parsed is Dictionary:
+		return {"error": "ChatGPT returned an invalid model catalog. Try Refresh."}
+	var data: Dictionary = parsed
+	var entries: Variant = data.get("models")
+	if not entries is Array:
 		return {"error": "ChatGPT returned an invalid model catalog. Try Refresh."}
 
-	var normalized := _normalize_models(data.models)
+	var remote_models: Array = entries
+	var normalized := _normalize_models(remote_models)
 	if normalized.has("error"):
 		return normalized
 	normalized["client_version"] = resolved.version
@@ -204,14 +211,18 @@ func add_model(config: Dictionary) -> int:
 func _normalize_models(remote_models: Array) -> Dictionary:
 	var normalized: Array[Dictionary] = []
 	var seen: Dictionary = {}
-	for item: Variant in remote_models:
-		if not item is Dictionary or not item.get("visibility", "list") is String:
+	for entry: Variant in remote_models:
+		if not entry is Dictionary:
 			return {"error": "ChatGPT returned an invalid model catalog entry. Try Refresh."}
-		var visibility: String = item.get("visibility", "list")
+		var item: Dictionary = entry
+		var raw_visibility: Variant = item.get("visibility", "list")
+		if not raw_visibility is String:
+			return {"error": "ChatGPT returned an invalid model catalog entry. Try Refresh."}
+		var visibility: String = raw_visibility
 		if visibility != "list":
 			continue
-		var slug: Variant = item.get("slug", item.get("model", ""))
-		if not slug is String or slug.is_empty() or slug != slug.strip_edges():
+		var slug := _catalog_string(item, "slug" if item.has("slug") else "model", "")
+		if slug.is_empty() or slug != slug.strip_edges():
 			return {"error": "ChatGPT returned a model without a valid ID. Try Refresh."}
 		if seen.has(slug):
 			continue
@@ -221,7 +232,13 @@ func _normalize_models(remote_models: Array) -> Dictionary:
 		var default_reasoning := _catalog_string(item, "default_reasoning_level", "")
 		var supported_reasoning := _catalog_array(item, "supported_reasoning_levels", [])
 		var default_summary := _normalize_reasoning_summary(_catalog_string(item, "default_reasoning_summary", "auto"))
-		var priority: Variant = item.get("priority", 0)
+		var raw_priority: Variant = item.get("priority", 0)
+		var priority: int = 0
+		if raw_priority is int:
+			priority = raw_priority
+		elif raw_priority is float:
+			var numeric_priority: float = raw_priority
+			priority = int(numeric_priority)
 
 		var base_config := {
 			"model_name": slug,
@@ -241,7 +258,7 @@ func _normalize_models(remote_models: Array) -> Dictionary:
 			"input_modalities": _catalog_array(item, "input_modalities", ["text", "image"]),
 			"visibility": visibility,
 			"supported_in_api": _catalog_flag(item, "supported_in_api"),
-			"priority": int(priority) if priority is float or priority is int else 0,
+			"priority": priority,
 			"context_window": _catalog_positive_number(item, "context_window"),
 			"max_context_window": _catalog_positive_number(item, "max_context_window"),
 			"auto_compact_token_limit": _catalog_positive_number(item, "auto_compact_token_limit"),
@@ -274,9 +291,12 @@ static func _catalog_flag(item: Dictionary, key: String) -> bool:
 
 static func _catalog_positive_number(item: Dictionary, key: String) -> Variant:
 	var value: Variant = item.get(key)
-	if value is float or value is int:
-		if is_finite(float(value)) and value >= 1:
-			return int(value)
+	if value is int and value >= 1:
+		return value
+	if value is float:
+		var number: float = value
+		if is_finite(number) and number >= 1.0:
+			return int(number)
 	return null
 
 
@@ -290,7 +310,8 @@ static func supports_image_generation(config: Dictionary) -> bool:
 			for tool: Variant in _catalog_array(source, key, []):
 				var name: String = tool if tool is String else ""
 				if tool is Dictionary:
-					name = str(tool.get("type", tool.get("name", "")))
+					var tool_config: Dictionary = tool
+					name = str(tool_config.get("type", tool_config.get("name", "")))
 				if name.to_lower() == "image_generation":
 					return true
 	return false

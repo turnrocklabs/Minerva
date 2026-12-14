@@ -538,7 +538,8 @@ func _provider_from_chatgpt_config(config: Dictionary) -> ChatGPTProvider:
 			return provider
 		if provider != null:
 			provider.free()
-	var fallback: ChatGPTProvider = SingletonObject.ChatGPTProviderScript.create_from_config(config, SingletonObject.chatgpt_model_manager)
+	var manager: ChatGPTModelManager = SingletonObject.chatgpt_model_manager
+	var fallback: ChatGPTProvider = SingletonObject.ChatGPTProviderScript.create_from_config(config, manager)
 	return fallback
 
 
