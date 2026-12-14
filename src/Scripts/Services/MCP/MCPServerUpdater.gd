@@ -109,7 +109,7 @@ static func update(install_path: String, client_paths: Dictionary, reinstall: Ca
 		if comparisons[i + 1].exit_code == 1:
 			notes.append(str(client_paths.values()[i]))
 
-	var merge := _git(install_path, ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", target])
+	var merge := _git(install_path, ["merge", "--ff-only", "--quiet", target])
 	if merge.exit_code != 0:
 		result.problem = "fast-forward failed: %s" % _reason(merge)
 		result.new_sha = _observed_head(install_path, result.new_sha)

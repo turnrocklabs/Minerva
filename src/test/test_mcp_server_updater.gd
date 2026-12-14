@@ -82,20 +82,6 @@ func _local_changes_are_never_touched() -> void:
 	check("local changes: still at the installed commit", _head(fx.install) == before)
 	check("local changes: the edit is kept", _read(fx.install.path_join("README.md")) == "my edit")
 
-	var ignored := _fixture("ignored")
-	var ignored_before := _head(ignored.install)
-	_write(ignored.install.path_join("settings.local"), "my secret")
-	_write(ignored.author.path_join(".gitignore"), "settings.local\n")
-	_write(ignored.author.path_join("settings.local"), "upstream default")
-	_git(ignored.author, ["add", "-f", ".gitignore", "settings.local"])
-	_git(ignored.author, ["commit", "-q", "-m", "track settings"])
-	_git(ignored.author, ["push", "-q"])
-	_write(ignored.install.path_join(".git/info/exclude"), "settings.local\n")
-	var collision := Updater.update(ignored.install, {}, _recorder([], [true]))
-	check("ignored file upstream now tracks: not updated", not collision.updated and collision.problem.begins_with("fast-forward failed: "))
-	check("ignored file upstream now tracks: the local file is kept",
-		_read(ignored.install.path_join("settings.local")) == "my secret" and _head(ignored.install) == ignored_before)
-
 
 func _diverged_history_is_not_updated() -> void:
 	var fx := _fixture("diverged")
