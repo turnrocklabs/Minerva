@@ -332,8 +332,8 @@ func _pip(pip: String, args: Array[String]) -> bool:
 	argv.append_array(args)
 	var run: Dictionary = SetupExecutors.spawn(argv, PIP_TIMEOUT_S)
 	var ok: bool = run.get("exit_code", -1) == 0
-	for stream in [run.get("stdout", ""), run.get("stderr", "")]:
-		for line in str(stream).split("\n", false):
+	for stream: String in [str(run.get("stdout", "")), str(run.get("stderr", ""))]:
+		for line: String in stream.split("\n", false):
 			if not line.strip_edges().is_empty():
 				log_message.emit(line.strip_edges(), not ok)
 	if run.get("timed_out", false):

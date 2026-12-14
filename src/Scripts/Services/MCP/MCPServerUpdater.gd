@@ -19,6 +19,7 @@ class Result:
 	var old_sha := ""
 	## HEAD afterwards: the code that will start.
 	var new_sha := ""
+	## Commits the update moved forward; -1 when git could not count them.
 	var commits := 0
 	## Why the installed code was left as it is; empty when nothing went wrong.
 	var problem := ""
@@ -31,8 +32,9 @@ class Result:
 	func describe(display_name: String) -> String:
 		var text := ""
 		if updated:
-			text = "%s: updated %s → %s (%d commit%s)" % [
-				display_name, old_sha.left(7), new_sha.left(7), commits, "" if commits == 1 else "s"]
+			text = "%s: updated %s → %s" % [display_name, old_sha.left(7), new_sha.left(7)]
+			if commits >= 0:
+				text += " (%d commit%s)" % [commits, "" if commits == 1 else "s"]
 		elif not problem.is_empty():
 			text = "%s: not updated (%s); kept at %s" % [
 				display_name, problem, new_sha.left(7) if not new_sha.is_empty() else "the installed copy"]
@@ -107,7 +109,7 @@ static func update(install_path: String, client_paths: Dictionary, reinstall: Ca
 		if comparisons[i + 1].exit_code == 1:
 			notes.append(str(client_paths.values()[i]))
 
-	var merge := _git(install_path, ["merge", "--ff-only", "--quiet", target])
+	var merge := _git(install_path, ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", target])
 	if merge.exit_code != 0:
 		result.problem = "fast-forward failed: %s" % _reason(merge)
 		result.new_sha = _observed_head(install_path, result.new_sha)
@@ -116,11 +118,14 @@ static func update(install_path: String, client_paths: Dictionary, reinstall: Ca
 	if dependencies_changed and reinstall.is_valid() and not reinstall.call(install_path):
 		result.problem = _roll_back(install_path, result.old_sha, target, reinstall)
 		result.new_sha = _observed_head(install_path, target)
+		if result.new_sha == target:
+			result.notes = notes
 		return result
 
 	result.updated = true
 	result.new_sha = _observed_head(install_path, target)
-	result.commits = _git(install_path, ["rev-list", "--count", range_spec]).stdout.strip_edges().to_int()
+	var count := _git(install_path, ["rev-list", "--count", range_spec])
+	result.commits = count.stdout.strip_edges().to_int() if count.exit_code == 0 else -1
 	result.notes = notes
 	return result
 
@@ -128,7 +133,8 @@ static func update(install_path: String, client_paths: Dictionary, reinstall: Ca
 ## Returns the problem to report after a failed dependency install. Only a
 ## checkout still at the commit this update installed is moved back.
 static func _roll_back(install_path: String, old_sha: String, target: String, reinstall: Callable) -> String:
-	if _observed_head(install_path, "") != target:
+	var status := _git(install_path, ["status", "--porcelain", "--untracked-files=no"])
+	if _observed_head(install_path, "") != target or status.exit_code != 0 or not status.stdout.strip_edges().is_empty():
 		return "its dependencies failed to install, and the checkout changed meanwhile, so it was left as found"
 	var back := _git(install_path, ["reset", "--keep", old_sha])
 	if back.exit_code != 0:
