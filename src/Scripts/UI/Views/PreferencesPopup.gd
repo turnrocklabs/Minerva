@@ -1594,6 +1594,8 @@ func _fetch_provider_models(provider_key: String, api_key: String) -> Array:
 					continue
 				var model_id: String = m.get("id", "")
 				var provider_kind := SingletonObject.classify_openai_model(model_id)
+				if OpenAIImageProvider.is_retired(model_id):
+					continue
 				# Preserve chat filtering, but keep image models as a separate supported kind.
 				if provider_kind == "image" or _is_openai_chat_model(model_id):
 					models.append({
@@ -2867,7 +2869,7 @@ func _create_voice_tab() -> void:
 	stt_grid.add_child(_voice_label("Provider:"))
 	_stt_provider_option = _voice_option()
 	_stt_provider_option.add_item("Voice Service (via Core)", VoiceConfig.STTProvider.VOICE_SERVICE)
-	_stt_provider_option.add_item("OpenAI Whisper (REST)", VoiceConfig.STTProvider.OPENAI_WHISPER)
+	_stt_provider_option.add_item("OpenAI Transcribe (REST)", VoiceConfig.STTProvider.OPENAI_WHISPER)
 	_stt_provider_option.item_selected.connect(_on_stt_provider_changed)
 	stt_grid.add_child(_stt_provider_option)
 
@@ -2898,7 +2900,7 @@ func _create_voice_tab() -> void:
 
 	# Whisper fallback (full-width checkbox, outside grid)
 	_whisper_fallback_check = CheckButton.new()
-	_whisper_fallback_check.text = "Fall back to Whisper when Core disconnected"
+	_whisper_fallback_check.text = "Fall back to OpenAI Transcribe when Core is disconnected"
 	_whisper_fallback_check.clip_text = true
 	_whisper_fallback_check.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_whisper_fallback_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL

@@ -42,6 +42,8 @@ static func create(spec: Dictionary, for_plugin: bool = false, allow_disabled: b
 		var model_id := int(raw_id)
 		if model_id == SingletonObject.API_MODEL_PROVIDERS.TURNROCK:
 			return _failure("invalid_model_spec", "TurnRock requires a service/action model_spec", spec)
+		if for_plugin and not SingletonObject.retired_openai_image_name(model_id).is_empty():
+			return _failure("not_chat_model", "The selected model is not a conversational model", spec)
 		if kind == "dynamic" and model_id >= SingletonObject.DYNAMIC_MODEL_ID_BASE:
 			provider = SingletonObject.create_dynamic_provider(model_id)
 		elif kind == "builtin" and model_id < SingletonObject.DYNAMIC_MODEL_ID_BASE \
@@ -139,7 +141,7 @@ static func unavailable_message(provider: BaseProvider) -> String:
 	if provider != null and provider.has_meta("dynamic_model_id"):
 		var model_id: int = provider.get_meta("dynamic_model_id")
 		var manager: ProviderModelManager = SingletonObject.get_model_manager_for_id(model_id)
-		if manager == null or manager.get_model(model_id).is_empty():
+		if manager == null or manager.get_model(model_id).is_empty() or not SingletonObject.retired_openai_image_name(model_id).is_empty():
 			return UnavailableModelProvider.message_for(model_id)
 	return ""
 

@@ -2073,7 +2073,7 @@ enum API_MODEL_PROVIDERS {
 	GPT_STANDARD,
 	GPT_DEEP, # Retired; keep this saved ID reserved.
 	# OpenAI Images
-	GPT_IMAGE_15,
+	GPT_IMAGE_15, # Retired; keep this saved ID reserved.
 	# Google Chat
 	GEMINI_FLASH,
 	GEMINI_PRO,
@@ -2091,6 +2091,7 @@ enum API_MODEL_PROVIDERS {
 	CLAUDE_CODE_OPUS = 19,
 	# ChatGPT (Plus/Pro subscription via OAuth)
 	CHATGPT = 20,
+	GPT_IMAGE_26_FLARE = 21,
 }
 
 ## Dictionary of all model providers and scripts that implement their functionality
@@ -2103,7 +2104,7 @@ var API_MODEL_PROVIDER_SCRIPTS: = {
 	API_MODEL_PROVIDERS.GPT_NANO: OpenAIProviderScript.Nano,
 	API_MODEL_PROVIDERS.GPT_STANDARD: OpenAIProviderScript.Standard,
 	# OpenAI Images
-	API_MODEL_PROVIDERS.GPT_IMAGE_15: OpenAIImageProviderScript.GPTImage15,
+	API_MODEL_PROVIDERS.GPT_IMAGE_26_FLARE: OpenAIImageProviderScript,
 	# Google Chat - Gemini 3
 	API_MODEL_PROVIDERS.GEMINI_FLASH: GoogleProviderScript.Flash,
 	API_MODEL_PROVIDERS.GEMINI_PRO: GoogleProviderScript.Pro,
@@ -2133,6 +2134,7 @@ var MODEL_TO_PROVIDER: Dictionary = {
 	API_MODEL_PROVIDERS.GPT_NANO: API_PROVIDER.OPENAI,
 	API_MODEL_PROVIDERS.GPT_STANDARD: API_PROVIDER.OPENAI,
 	API_MODEL_PROVIDERS.GPT_IMAGE_15: API_PROVIDER.OPENAI,
+	API_MODEL_PROVIDERS.GPT_IMAGE_26_FLARE: API_PROVIDER.OPENAI,
 	# Google
 	API_MODEL_PROVIDERS.GEMINI_FLASH: API_PROVIDER.GOOGLE,
 	API_MODEL_PROVIDERS.GEMINI_PRO: API_PROVIDER.GOOGLE,
@@ -2277,8 +2279,6 @@ const MODEL_ALIASES: Dictionary = {
 	# Old Google names -> New
 	"gemini-2.5-flash": "gemini-3-flash-preview",
 	"gemini-3-flash": "gemini-3-flash-preview",
-	# Old image model names
-	"dall-e-2": "dall-e-3",
 }
 
 ## Resolve old model names to new ones for backward compatibility
@@ -2337,6 +2337,18 @@ func classify_openai_model(model_id: String) -> String:
 
 func is_openai_image_model(model_id: String) -> bool:
 	return classify_openai_model(model_id) == "image"
+
+## A retired choice retains its saved identity without remaining selectable.
+func retired_openai_image_name(model_id: int) -> String:
+	if model_id == API_MODEL_PROVIDERS.GPT_IMAGE_15:
+		return "gpt-image-1.5"
+	if model_id < OPENAI_MODEL_ID_BASE or model_id >= GOOGLE_MODEL_ID_BASE or openai_model_manager == null:
+		return ""
+	var manager: ProviderModelManager = openai_model_manager
+	var config := manager.get_model(model_id)
+	var model_name: String = config.get("model_name", "")
+	return model_name if OpenAIImageProviderScript.is_retired(model_name) else ""
+
 
 func _init_dynamic_models() -> void:
 	# OpenRouter (ID base 10000)
@@ -2399,10 +2411,12 @@ func _register_all_dynamic_models() -> void:
 		var manager = info["manager"]
 		var script = info["script"]
 		var provider = info["provider"]
-		for config in manager.models:
+		for config: Dictionary in manager.models:
 			var model_id: int = config["id"]
 			var model_script = script
 			if provider == API_PROVIDER.OPENAI and _is_openai_image_config(config):
+				if OpenAIImageProviderScript.is_retired(str(config.get("model_name", ""))):
+					continue
 				model_script = OpenAIImageProviderScript
 			API_MODEL_PROVIDER_SCRIPTS[model_id] = model_script
 			MODEL_TO_PROVIDER[model_id] = provider
@@ -2445,6 +2459,8 @@ func create_dynamic_provider(model_id: int) -> BaseProvider:
 		provider = GoogleProviderScript.create_from_config(config)
 	elif model_id >= OPENAI_MODEL_ID_BASE:
 		if _is_openai_image_config(config):
+			if OpenAIImageProviderScript.is_retired(str(config.get("model_name", ""))):
+				return null
 			provider = OpenAIImageProviderScript.create_from_config(config)
 		else:
 			provider = OpenAIProviderScript.create_from_config(config)

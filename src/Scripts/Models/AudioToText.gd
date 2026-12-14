@@ -1,6 +1,7 @@
 class_name AudioToTexts
 extends Node
 
+const OpenAITranscription = preload("res://Scripts/Services/Voice/OpenAITranscription.gd")
 const AudioConverter = preload("res://Scripts/Services/Voice/AudioInputConverter.gd")
 const VoiceFeature = preload("res://Scripts/Services/Voice/VoiceFeatureControl.gd")
 
@@ -11,9 +12,7 @@ var file_path = "res://VoiceAudio.wav"
 var _btn: Button
 var _btn_stop: Button
 var is_converting: bool = false
-var http_request
-
-const WHISPER_API_URL = "https://api.openai.com/v1/audio/transcriptions"
+var http_request: HTTPRequest
 
 var _field_for_filling  # TextEdit or LineEdit — untyped for flexibility
 
@@ -126,6 +125,12 @@ func _cancel_voice_transcription(discard_capture: bool = true) -> void:
 	_voice_operation = null
 	if operation != null:
 		operation.cancel()
+	if http_request != null:
+		_log_whisper_terminal("cancelled")
+		var cancelled_request := http_request
+		http_request = null
+		cancelled_request.cancel_request()
+		cancelled_request.queue_free()
 	if discard_capture:
 		_reset_normalization_capture()
 
@@ -407,7 +412,7 @@ func _StartConverting():
 		print("[VoiceSTT] operation=%s stage=prepared prepare_ms=%d capture_ms=%d audio_bytes=%d sample_rate=%d channels=%d backend=%s model=%s fallback_from=%s" % [
 			_ptt_diagnostic_id, Time.get_ticks_msec() - prepare_started_msec, capture_msec, wav_bytes.size(), AudioConverter.TARGET_RATE, 1,
 			voice_config.stt_backend if provider == VoiceConfig.STTProvider.VOICE_SERVICE else "openai",
-			voice_config.stt_model if provider == VoiceConfig.STTProvider.VOICE_SERVICE else "whisper-1", _whisper_fallback_from])
+			voice_config.stt_model if provider == VoiceConfig.STTProvider.VOICE_SERVICE else OpenAITranscription.MODEL, _whisper_fallback_from])
 
 		if provider == VoiceConfig.STTProvider.VOICE_SERVICE:
 			# Fire-and-forget: runs async, _StartConverting returns OK immediately
@@ -503,42 +508,31 @@ func _start_voice_service_stt(wav_bytes: PackedByteArray, voice_config: VoiceCon
 	_finish_transcription(outcome.get("text", ""), outcome.success, outcome.get("error_message", ""))
 
 
-## STT via OpenAI Whisper REST API (original path).
+## Recorded speech through the OpenAI API-key route.
 func _start_whisper_stt(wav_bytes: PackedByteArray) -> void:
 	_whisper_started_msec = Time.get_ticks_msec()
 	_whisper_audio_bytes = wav_bytes.size()
-	if SingletonObject.preferences_popup.get_api_key(SingletonObject.API_PROVIDER.OPENAI).is_empty():
+	var api_key := SingletonObject.preferences_popup.get_api_key(SingletonObject.API_PROVIDER.OPENAI)
+	if api_key.is_empty():
 		_log_whisper_terminal("missing_api_key")
-		_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": "Missing OpenAI API key for Whisper service"})
-		SingletonObject.ErrorDisplay("No API Key", "Missing OpenAI API key for Whisper service")
+		_finish_transcription("", false, OpenAITranscription.MISSING_KEY)
 		return
 
-	http_request = HTTPRequest.new()
-	http_request.use_threads = true
-	add_child(http_request)
-	http_request.connect("request_completed", self._on_request_completed)
+	var request := HTTPRequest.new()
+	request.use_threads = true
+	add_child(request)
+	http_request = request
+	request.request_completed.connect(_on_request_completed.bind(request), CONNECT_ONE_SHOT)
 
-	var boundary = "--------------------------" + str(Time.get_ticks_msec())
-	var form_data = PackedByteArray()
-
-	form_data.append_array(("--%s\r\n" % boundary).to_ascii_buffer())
-	form_data.append_array("Content-Disposition: form-data; name=\"model\"\r\n\r\n".to_ascii_buffer())
-	form_data.append_array("whisper-1\r\n".to_ascii_buffer())
-
-	form_data.append_array(("--%s\r\n" % boundary).to_ascii_buffer())
-	form_data.append_array("Content-Disposition: form-data; name=\"file\"; filename=\"VoiceAudio.wav\"\r\n".to_ascii_buffer())
-	form_data.append_array("Content-Type: audio/wav\r\n\r\n".to_ascii_buffer())
-	form_data.append_array(wav_bytes)
-	form_data.append_array(("\r\n--%s--\r\n" % boundary).to_ascii_buffer())
-
-	var headers = [
-		"Authorization: Bearer " + SingletonObject.preferences_popup.get_api_key(SingletonObject.API_PROVIDER.OPENAI),
-		"Content-Type: multipart/form-data; boundary=" + boundary,
-	]
-
-	print("[VoiceSTT] operation=%s stage=dispatch audio_bytes=%d backend=openai model=whisper-1" % [
-		_ptt_diagnostic_id, wav_bytes.size()])
-	http_request.request_raw(WHISPER_API_URL, headers, HTTPClient.METHOD_POST, form_data)
+	print("[VoiceSTT] operation=%s stage=dispatch audio_bytes=%d backend=openai model=%s" % [
+		_ptt_diagnostic_id, wav_bytes.size(), OpenAITranscription.MODEL])
+	var send_error := OpenAITranscription.send(request, wav_bytes, api_key)
+	if send_error != OK:
+		request.queue_free()
+		http_request = null
+		_log_whisper_terminal("send_failed")
+		_finish_transcription("", false, "Could not send the OpenAI transcription request.")
+		return
 	_set_ptt_state(PTTState.TRANSCRIBING, {"mic_button": _btn, "target": _field_for_filling})
 	if _btn_stop != null:
 		_btn_stop.disabled = false
@@ -551,14 +545,6 @@ func _StopConverting():
 		effect.set_recording_active(false)
 		print("Recording stopped")
 	_stop_mic()
-
-	if http_request:
-		_log_whisper_terminal("cancelled")
-		http_request.disconnect("request_completed", self._on_request_completed)
-		remove_child(http_request)
-		http_request.queue_free()
-		http_request = null
-		print("HTTP request stopped")
 
 	_set_ptt_state(PTTState.READY, {"mic_button": _btn})
 	_emit_feedback(FeedbackState.IDLE)
@@ -636,30 +622,23 @@ func _finish_transcription(text: String, successful_empty: bool = false, error_m
 	_active_ptt_req = null
 
 
-func _on_request_completed(_result, response_code, _headers, body):
-	if response_code == 200:
-		var response_json = JSON.parse_string(body.get_string_from_utf8())
-		if response_json and response_json.has("text"):
-			_log_whisper_terminal("success")
-			_finish_transcription(response_json["text"])
-			return
-
-	var err_msg := "Invalid response from Whisper API"
-	if response_code != 200:
-		var error_json = JSON.parse_string(body.get_string_from_utf8())
-		if error_json is Dictionary and error_json.has("error") and error_json["error"].has("message"):
-			err_msg = error_json["error"]["message"]
-		print("Error:", response_code, "Response:", body.get_string_from_utf8())
-
-	_log_whisper_terminal("http_error" if response_code != 200 else "invalid_response")
-	_finish_transcription("")
-	SingletonObject.ErrorDisplay("STT Error", err_msg)
+func _on_request_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray, request: HTTPRequest) -> void:
+	request.queue_free()
+	if request != http_request:
+		return
+	http_request = null
+	var outcome := OpenAITranscription.parse_result(result, response_code, body)
+	var success: bool = outcome.success
+	var transcript: String = outcome.get("text", "")
+	var error_message: String = outcome.get("error_message", "")
+	_log_whisper_terminal("success" if success else str(outcome.error_code))
+	_finish_transcription(transcript, false, error_message)
 
 
 func _log_whisper_terminal(status: String) -> void:
 	if _whisper_started_msec <= 0:
 		return
 	var total_started_msec := _ptt_submit_started_msec if _ptt_submit_started_msec > 0 else _whisper_started_msec
-	print("[VoiceSTT] operation=%s stage=ptt_total elapsed_ms=%d audio_bytes=%d backend=openai model=whisper-1 status=%s fallback_from=%s" % [
-		_ptt_diagnostic_id, Time.get_ticks_msec() - total_started_msec, _whisper_audio_bytes, status, _whisper_fallback_from])
+	print("[VoiceSTT] operation=%s stage=ptt_total elapsed_ms=%d audio_bytes=%d backend=openai model=%s status=%s fallback_from=%s" % [
+		_ptt_diagnostic_id, Time.get_ticks_msec() - total_started_msec, _whisper_audio_bytes, OpenAITranscription.MODEL, status, _whisper_fallback_from])
 	_whisper_started_msec = 0

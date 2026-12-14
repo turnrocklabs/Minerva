@@ -1,13 +1,18 @@
 class_name OpenAIImageProvider
 extends BaseProvider
 ## Consolidated OpenAI image generation provider.
-## Supports DALL-E 3, GPT-Image-1, and GPT-Image-1.5
 
-## Prompt character limit varies by model
-var prompt_limit: int = 4000
+const DEFAULT_MODEL := "gpt-image-2.6-flare"
+const RETIRED_MODELS := [
+	"dall-e-2", "dall-e-3", "gpt-image-1", "gpt-image-1-mini",
+	"gpt-image-1.5", "gpt-image-1.5-2025-12-16", "chatgpt-image-latest",
+]
 
-## Whether this model supports response_format parameter (DALL-E 3 does, GPT-Image models don't)
-var supports_response_format: bool = true
+## Prompt character limit varies by model.
+var prompt_limit: int = 32000
+
+## Preserve explicitly configured support for custom image models.
+var supports_response_format: bool = false
 
 
 func _init():
@@ -16,10 +21,19 @@ func _init():
 	BASE_URL = "https://api.openai.com/v1/images"
 	PROVIDER = SingletonObject.API_PROVIDER.OPENAI
 
-	# Default model - subclasses override these
-	model_name = "dall-e-3"
-	short_name = "DE3"
-	token_cost = 0.04  # Fixed cost per image
+	model_name = DEFAULT_MODEL
+	display_name = "GPT Image 2.6 Flare"
+	short_name = "GI26F"
+	# The Images API prices actual output tokens, which are not known here.
+	token_cost = 0.0
+
+
+static func is_retired(model_id: String) -> bool:
+	return model_id.strip_edges().to_lower() in RETIRED_MODELS
+
+
+static func retired_message(model_id: String) -> String:
+	return "%s has been retired by OpenAI. Choose a current image model to continue." % model_id
 
 
 func _parse_request_results(response: RequestResults) -> BotResponse:
@@ -50,6 +64,8 @@ func _parse_request_results(response: RequestResults) -> BotResponse:
 
 
 func generate_content(prompt_array: Array[Variant], additional_params: Dictionary = {}) -> BotResponse:
+	if is_retired(model_name):
+		return generation_options_failure(GenerationOptions.failure("model_not_available", retired_message(model_name)))
 	var current_prompt_text: String = ""
 	if not prompt_array.is_empty() and prompt_array.back() is Dictionary and "text" in prompt_array.back():
 		current_prompt_text = str(prompt_array.back()["text"])
@@ -65,11 +81,14 @@ func generate_content(prompt_array: Array[Variant], additional_params: Dictionar
 		"prompt": current_prompt_text.left(prompt_limit),
 	}
 
-	# Only add response_format for models that support it (DALL-E 3)
 	if supports_response_format:
 		request_body["response_format"] = "b64_json"
+	elif model_name.begins_with("gpt-image-"):
+		request_body["output_format"] = "png"
 
 	request_body.merge(additional_params)
+	if not supports_response_format:
+		request_body.erase("response_format")
 
 	var response: RequestResults = await make_request(
 		"%s/generations" % BASE_URL,
@@ -193,7 +212,7 @@ static func create_from_config(config: Dictionary) -> OpenAIImageProvider:
 	p.output_token_cost = config.get("output_token_cost", 0.0)
 	p.token_cost = config.get("token_cost", p.token_cost)
 	p.prompt_limit = config.get("prompt_limit", 32000)
-	p.supports_response_format = bool(config.get("supports_response_format", false))
+	p.supports_response_format = not p.model_name.begins_with("gpt-image-") and bool(config.get("supports_response_format", false))
 	return p
 
 
@@ -216,6 +235,8 @@ func _construct_multipart_form_data(request_data: Dictionary, source_images: Arr
 	filtered_request_data.erase("image")
 	filtered_request_data.erase("image[]")
 	filtered_request_data.erase("mask")
+	if not supports_response_format:
+		filtered_request_data.erase("response_format")
 
 	for key in filtered_request_data:
 		_form_data_append_line(body, "--%s" % boundary)
@@ -223,9 +244,7 @@ func _construct_multipart_form_data(request_data: Dictionary, source_images: Arr
 		_form_data_append_line(body, '')
 		_form_data_append_line(body, str(filtered_request_data[key]))
 
-	var image_field_name = "image"
-	if request_data.get("model", "") == "gpt-image-1" and source_images.size() > 1:
-		image_field_name = "image[]"
+	var image_field_name := "image[]" if source_images.size() > 1 else "image"
 
 	var image_idx = 0
 	for img_to_send: Image in source_images:
@@ -264,19 +283,3 @@ func _form_data_append_bytes(buffer: PackedByteArray, bytes_to_append: PackedByt
 	buffer.append_array(bytes_to_append)
 
 #endregion Form Data
-
-
-# ============================================================================
-# Model Variants
-# ============================================================================
-
-## GPT-Image-1.5: Latest image generation capabilities
-class GPTImage15 extends OpenAIImageProvider:
-	func _init():
-		super()
-		model_name = "gpt-image-1.5"
-		display_name = "GPT Image 1.5"
-		short_name = "GI15"
-		prompt_limit = 32000
-		token_cost = 0.03
-		supports_response_format = false  # GPT-Image models don't support this parameter
