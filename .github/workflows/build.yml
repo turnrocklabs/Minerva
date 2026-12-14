@@ -1101,6 +1101,14 @@ jobs:
         working-directory: src
         run: ../scripts/stage-agent-kit.sh build/macos/Minerva.app/Contents/Resources
 
+      # Tools > Install Stream Deck Plugin copies this folder out of Resources
+      # (StreamDeckPluginInstaller.gd); it must be staged before signing.
+      - name: Stage Stream Deck plugin (macOS)
+        working-directory: src
+        run: >-
+          python3 ../scripts/build-streamdeck-plugin.py --target macos-universal
+          --out build/macos/Minerva.app/Contents/Resources/streamdeck
+
       - name: Verify CEF dylib present
         # Catch a broken bundle BEFORE the smoke launch so the failure is
         # locatable. The actual CEF binary is `libgdcef.dylib` inside the
@@ -1190,6 +1198,8 @@ jobs:
             "$APP/Contents/Resources/Minerva.pck"
             "$APP/Contents/Info.plist"
             "$APP/Contents/Resources/mcp-runtime/macos-arm64/minerva-json-schema-helper"
+            "$APP/Contents/Resources/streamdeck/com.minerva.streamdeck.sdPlugin/manifest.json"
+            "$APP/Contents/Resources/streamdeck/com.minerva.streamdeck.sdPlugin/bin/minerva-plugin-mac"
           )
           required_dirs=(
             "$APP/Contents/Frameworks"
@@ -1241,6 +1251,14 @@ jobs:
           if [ "$declared" != "$LOCAL_NETWORK_USAGE" ]; then
             echo "::error::Info.plist NSLocalNetworkUsageDescription is '$declared', expected '$LOCAL_NETWORK_USAGE'"
             fail=1
+          fi
+          plugin="$APP/Contents/Resources/streamdeck/com.minerva.streamdeck.sdPlugin/bin/minerva-plugin-mac"
+          if [ -e "$plugin" ]; then
+            archs=$(lipo -archs "$plugin")
+            case " $archs " in *" arm64 "*) ;; *) echo "::error::$plugin lacks arm64 ($archs)"; fail=1 ;; esac
+            case " $archs " in *" x86_64 "*) ;; *) echo "::error::$plugin lacks x86_64 ($archs)"; fail=1 ;; esac
+            [ -x "$plugin" ] || { echo "::error::$plugin is not executable"; fail=1; }
+            codesign --verify --strict "$plugin" || { echo "::error::$plugin signature invalid"; fail=1; }
           fi
           [ "$fail" -eq 0 ] || exit 1
           echo "All required macOS bundle entries present"
@@ -1585,6 +1603,20 @@ jobs:
             [ ! -d "$tree" ] || ../scripts/stage-agent-kit.sh "$tree"
           done
 
+      # Tools > Install Stream Deck Plugin copies streamdeck/ beside the
+      # executable (StreamDeckPluginInstaller.gd). The Windows executable is
+      # cross-compiled here and is not run in CI.
+      - name: Stage Stream Deck plugin
+        working-directory: src
+        run: |
+          stage_streamdeck() {
+            [ ! -d "$2" ] || python3 ../scripts/build-streamdeck-plugin.py --target "$1" --out "$2/streamdeck"
+          }
+          stage_streamdeck linux-x86_64 build/linux
+          stage_streamdeck linux-x86_64 build/linux-debug
+          stage_streamdeck windows-x86_64 build/windows
+          stage_streamdeck windows-x86_64 build/windows-debug
+
       # ─── Post-export verification ──────────────────────────────────────
       # RCA: prior CI builds shipped binaries missing libminerva-vt.so and
       # CEF runtime data (icudtl.dat, *.pak, locales/), because Godot's
@@ -1617,6 +1649,8 @@ jobs:
             mcp-runtime/linux-x86_64/jsoncons-LICENSE
             agent-kit/agent-container/agent.py
             agent-kit/container-build/build.py
+            streamdeck/com.minerva.streamdeck.sdPlugin/manifest.json
+            streamdeck/com.minerva.streamdeck.sdPlugin/bin/minerva-plugin-linux
           )
           required_dirs=(locales)
           fail=0
@@ -1639,6 +1673,10 @@ jobs:
               fail=1
             fi
           done
+          if [ -f streamdeck/com.minerva.streamdeck.sdPlugin/bin/minerva-plugin-linux ] && [ ! -x streamdeck/com.minerva.streamdeck.sdPlugin/bin/minerva-plugin-linux ]; then
+            echo "::error::src/build/linux/streamdeck/com.minerva.streamdeck.sdPlugin/bin/minerva-plugin-linux is not executable"
+            fail=1
+          fi
           [ "$fail" -eq 0 ] || exit 1
           echo "All required Linux runtime assets present"
 
@@ -1690,6 +1728,8 @@ jobs:
             mcp-runtime/windows-x86_64/minerva-json-schema-helper.exe
             mcp-runtime/windows-x86_64/SOURCE_PROVENANCE
             mcp-runtime/windows-x86_64/jsoncons-LICENSE
+            streamdeck/com.minerva.streamdeck.sdPlugin/manifest.json
+            streamdeck/com.minerva.streamdeck.sdPlugin/bin/minerva-plugin.exe
           )
           fail=0
           for f in "${required_files[@]}"; do

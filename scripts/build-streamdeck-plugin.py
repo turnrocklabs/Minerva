@@ -42,10 +42,13 @@ class Target:
     manifest_code_path: str
     slices: tuple[tuple[str, str], ...]
     build_host: str
+    compile_flags: tuple[str, ...] = ()
 
 
 # Each slice is (bun --target, toolchain.json asset providing that runtime).
-# x64 targets use Bun's baseline runtime so CPUs and VMs without AVX2 run it.
+# Linux and Windows use Bun's baseline x64 runtime so CPUs and VMs without AVX2
+# run it; every Intel Mac that runs macOS 13 has AVX2. Stream Deck starts the
+# Windows plugin itself, so its console window is hidden.
 TARGETS = {
     "macos-universal": Target("CodePathMac", (
         ("bun-darwin-arm64", "bun-darwin-aarch64"),
@@ -56,7 +59,7 @@ TARGETS = {
     ), "any"),
     "windows-x86_64": Target("CodePathWin", (
         ("bun-windows-x64-baseline", "bun-windows-x64-baseline"),
-    ), "any"),
+    ), "any", ("--windows-hide-console",)),
 }
 
 HOST_BUN_ASSETS = {
@@ -140,12 +143,12 @@ def extract_bun(archive: Path, asset: str, work: Path) -> Path:
     raise SystemExit(f"{archive.name} has no {asset}/bun executable")
 
 
-def compile_slice(host_bun: Path, runtime_bun: Path, bun_target: str, plugin_source: Path,
-                  outfile: Path) -> None:
+def compile_slice(host_bun: Path, runtime_bun: Path, bun_target: str, flags: tuple[str, ...],
+                  plugin_source: Path, outfile: Path) -> None:
     command = [
         str(host_bun), "build", "--compile", f"--target={bun_target}",
         f"--compile-executable-path={runtime_bun}",
-        "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig",
+        "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", *flags,
         "src/index.ts", "--outfile", str(outfile),
     ]
     subprocess.run(command, cwd=plugin_source, check=True)
@@ -253,7 +256,8 @@ def build(target: str, out: Path, cache: Path, host: tuple[str, str]) -> Path:
                                   work / "runtime" / runtime_asset)
             suffix = ".exe" if bun_target.startswith("bun-windows") else ""
             outfile = work / "slices" / f"{bun_target}{suffix}"
-            compile_slice(host_bun, runtime, bun_target, PLUGIN_SOURCE, outfile)
+            compile_slice(host_bun, runtime, bun_target, spec.compile_flags, PLUGIN_SOURCE,
+                          outfile)
             built.append(outfile)
         if len(built) > 1:
             executable = work / "universal"
