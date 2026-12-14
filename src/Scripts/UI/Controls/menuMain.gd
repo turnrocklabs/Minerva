@@ -1704,12 +1704,25 @@ func _start_server(server_name: String) -> void:
 		)
 		return
 
+	var display_name := MCPKnownServers.get_display_name(server_name)
 	SingletonObject.create_toast_notification(
-		"%s: Starting..." % server_name.capitalize(),
+		"%s: Checking for updates..." % display_name,
 		ToastNotification.Type.INFO
 	)
 
-	var err: Error = _server_runner.start_server(server_name)
+	var runner: MCPServerRunner = _server_runner
+	var outcome: Dictionary = await runner.update_and_start(server_name)
+	var err: Error = outcome.error
+	if err == ERR_BUSY:
+		SingletonObject.create_toast_notification(
+			"%s: An update is already in progress; it starts the server when done." % display_name,
+			ToastNotification.Type.INFO
+		)
+		return
+	var update: MCPServerUpdater.Result = outcome.update
+	if update and update.worth_showing():
+		SingletonObject.create_toast_notification(update.describe(display_name),
+			ToastNotification.Type.SUCCESS if update.problem.is_empty() else ToastNotification.Type.WARNING)
 	if err == OK:
 		SingletonObject.create_toast_notification(
 			"%s: Started (PID %d)" % [server_name.capitalize(), _server_runner.get_server_pid(server_name)],
