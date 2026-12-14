@@ -22,7 +22,7 @@
 #       (nightly Rust + ~1 GB CEF bundle; also needs CMake + Ninja on PATH —
 #        `pip install cmake ninja` works)
 
-param([switch]$Check, [switch]$HelperOnly, [switch]$VoiceOnly, [switch]$AgentRelayOnly)
+param([switch]$Check, [switch]$HelperOnly, [switch]$VoiceOnly, [switch]$AgentRelayOnly, [switch]$StreamDeckOnly)
 
 $ErrorActionPreference = "Stop"
 function Assert-NativeSuccess([string]$Step) {
@@ -32,13 +32,13 @@ $RepoRoot = git rev-parse --show-toplevel
 Assert-NativeSuccess "Find repository"
 Set-Location $RepoRoot
 
-if ((@($HelperOnly, $VoiceOnly, $AgentRelayOnly) | Where-Object { $_ }).Count -gt 1) {
-    throw "-HelperOnly, -VoiceOnly and -AgentRelayOnly are mutually exclusive."
+if ((@($HelperOnly, $VoiceOnly, $AgentRelayOnly, $StreamDeckOnly) | Where-Object { $_ }).Count -gt 1) {
+    throw "-HelperOnly, -VoiceOnly, -AgentRelayOnly and -StreamDeckOnly are mutually exclusive."
 }
 # check-editor-ready.py has no Agent Relay probe; the build itself exercises
 # the worker, and a plugin release probes its archive (package-plugin-release.py).
-if ($Check -and $AgentRelayOnly) {
-    throw "-AgentRelayOnly has no -Check probe; run it without -Check."
+if ($Check -and ($AgentRelayOnly -or $StreamDeckOnly)) {
+    throw "-AgentRelayOnly and -StreamDeckOnly have no -Check probe; run them without -Check."
 }
 
 function Get-GitBash {
@@ -113,6 +113,11 @@ if ($Check) {
 }
 if ($AgentRelayOnly) {
     Build-AgentRelayRuntime
+    exit 0
+}
+if ($StreamDeckOnly) {
+    python scripts/build-streamdeck-plugin.py
+    Assert-NativeSuccess "Stream Deck plugin build"
     exit 0
 }
 if ($VoiceOnly) {

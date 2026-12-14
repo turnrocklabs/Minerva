@@ -51,8 +51,8 @@ src/addons/godot-sqlite/bin
 src/addons/godot-sqlite/.sqlite-version
 *.dbliteMinerva.dmg
 
-# Stream Deck plugin compiled binaries
-plugins/elgato/dist/
+# Stream Deck plugin build output and Bun download cache (scripts/build-streamdeck-plugin.py)
+plugins/elgato/build/
 plugins/elgato/node_modules/
 
 # SQLite journal files and cache

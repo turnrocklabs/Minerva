@@ -1,0 +1,11 @@
+{
+  "bun_version": "1.4.5",
+  "release_url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5",
+  "assets": {
+    "bun-darwin-aarch64": "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10",
+    "bun-darwin-x64": "a4972e778cce4b6a194d7d289f326aa61576d71d80b7a53e9da2f3739566e5fd",
+    "bun-linux-aarch64": "18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84",
+    "bun-linux-x64-baseline": "dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463",
+    "bun-windows-x64-baseline": "3c081c73865e7a3453a9d514cc2ba3d699880621bcf67bb17241ff5194cb1d4b"
+  }
+}

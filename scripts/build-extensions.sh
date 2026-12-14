@@ -18,6 +18,7 @@ CHECK_ONLY=0
 HELPER_ONLY=0
 VOICE_ONLY=0
 AGENT_RELAY_ONLY=0
+STREAMDECK_ONLY=0
 TERMINAL_ONLY=0
 ADDONS_ONLY=0
 for arg in "$@"; do
@@ -26,29 +27,31 @@ for arg in "$@"; do
         --helper-only) HELPER_ONLY=1 ;;
         --voice-only) VOICE_ONLY=1 ;;
         --agent-relay-only) AGENT_RELAY_ONLY=1 ;;
+        --streamdeck-only) STREAMDECK_ONLY=1 ;;
         --terminal-only) TERMINAL_ONLY=1 ;;
         --addons-only) ADDONS_ONLY=1 ;;
         linux|macos) PLATFORM="$arg" ;;
         -h|--help)
-            echo "Usage: $0 [linux|macos] [--check] [--helper-only|--voice-only|--agent-relay-only|--terminal-only|--addons-only]"
+            echo "Usage: $0 [linux|macos] [--check] [--helper-only|--voice-only|--agent-relay-only|--streamdeck-only|--terminal-only|--addons-only]"
             echo "--check validates installed artifacts without building or launching Godot."
             echo "--helper-only builds/checks only the MCP schema helper."
             echo "--voice-only builds/checks the Voice Support plugin's runtime (plugin work and releases)."
             echo "--agent-relay-only builds the Agent Relay plugin's worker (plugin work and releases)."
+            echo "--streamdeck-only builds the Stream Deck plugin that Tools > Install Stream Deck Plugin copies."
             echo "--terminal-only builds only the ghostty-vt shim and terminal extension."
             echo "--addons-only installs only the godot-sqlite and EIRTeam.FFmpeg addons."
             exit 0 ;;
         *) echo "Unknown argument: $arg. Use --help. For Windows use build-extensions.ps1."; exit 2 ;;
     esac
 done
-if [ $((HELPER_ONLY + VOICE_ONLY + AGENT_RELAY_ONLY + TERMINAL_ONLY + ADDONS_ONLY)) -gt 1 ]; then
+if [ $((HELPER_ONLY + VOICE_ONLY + AGENT_RELAY_ONLY + STREAMDECK_ONLY + TERMINAL_ONLY + ADDONS_ONLY)) -gt 1 ]; then
     echo "The --*-only options are mutually exclusive." >&2
     exit 2
 fi
 # check-editor-ready.py has no Agent Relay probe; the build itself exercises
 # the worker, and a plugin release probes its archive (package-plugin-release.py).
-if [ "$CHECK_ONLY" = 1 ] && [ $((AGENT_RELAY_ONLY + TERMINAL_ONLY + ADDONS_ONLY)) -gt 0 ]; then
-    echo "--agent-relay-only, --terminal-only and --addons-only have no --check probe." >&2
+if [ "$CHECK_ONLY" = 1 ] && [ $((AGENT_RELAY_ONLY + STREAMDECK_ONLY + TERMINAL_ONLY + ADDONS_ONLY)) -gt 0 ]; then
+    echo "--agent-relay-only, --streamdeck-only, --terminal-only and --addons-only have no --check probe." >&2
     exit 2
 fi
 ZIG_VERSION="0.15.2"
@@ -121,6 +124,10 @@ fi
 if [ "$AGENT_RELAY_ONLY" = 1 ]; then
     build_agent_relay_runtime
     exit 0
+fi
+
+if [ "$STREAMDECK_ONLY" = 1 ]; then
+    exec python3 scripts/build-streamdeck-plugin.py
 fi
 
 if [ "$VOICE_ONLY" = 1 ]; then

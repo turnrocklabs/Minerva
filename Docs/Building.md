@@ -85,6 +85,14 @@ and tar) and `--agent-relay-only` (Rust) build a plugin's runtime stage from the
 same recipe the release workflow uses, for work on that plugin;
 `scripts/package-plugin-release.py` turns a stage into a release archive.
 
+`--streamdeck-only` (`-StreamDeckOnly`) builds the Stream Deck plugin into
+`plugins/elgato/build/com.minerva.streamdeck.sdPlugin`, where a source run's
+**Tools > Install Stream Deck Plugin...** finds it. It needs Python and Git, and
+on macOS the Xcode command line tools for `lipo` and `codesign`. It downloads the
+Bun release pinned in `plugins/elgato/toolchain.json`, checks it against the
+pinned SHA-256 and caches it in `plugins/elgato/build/.cache`. Packaged builds
+carry the same folder, built by `scripts/build-streamdeck-plugin.py` in CI.
+
 jsoncons archives are checksum-verified and cached in `.dependency-cache/`
 (`MINERVA_DEPENDENCY_CACHE` overrides that location). Verified extracted headers
 retain their timestamps so SCons can skip compilation on a second run. If the

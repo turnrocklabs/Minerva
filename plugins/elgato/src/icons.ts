@@ -6,9 +6,14 @@
 import { readFileSync } from "fs";
 import { join, dirname } from "path";
 
+// A compiled plugin's argv[0] is "bun", not its own path; execPath is the
+// executable inside <plugin>/bin, whose sibling assets/ holds the icons.
+export function assetsDirFor(executablePath: string): string {
+  return join(dirname(executablePath), "..", "assets");
+}
+
 function getAssetsDir(): string {
-  const binDir = dirname(process.argv[0] || ".");
-  return join(binDir, "..", "assets");
+  return assetsDirFor(process.execPath);
 }
 
 let _cache: Record<string, string> = {};
