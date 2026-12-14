@@ -25,7 +25,7 @@ static func stable_version(value: Variant) -> String:
 	return version if found != null and found.get_string() == version else ""
 
 
-func resolve(tree: SceneTree, override: String = "", now: int = -1) -> Dictionary:
+func resolve(tree: SceneTree, override: String = "", now: int = -1, force: bool = false) -> Dictionary:
 	if now < 0:
 		now = int(Time.get_unix_time_from_system())
 	if not override.strip_edges().is_empty():
@@ -41,7 +41,7 @@ func resolve(tree: SceneTree, override: String = "", now: int = -1) -> Dictionar
 	if fetched is int or fetched is float:
 		var fetched_at: float = fetched
 		fresh = fetched_at <= now and now - fetched_at < CACHE_SECONDS
-	if not cached.is_empty() and fresh:
+	if not force and not cached.is_empty() and fresh:
 		return {"version": cached, "source": "cache"}
 	var http := HTTPRequest.new()
 	http.timeout = 5.0

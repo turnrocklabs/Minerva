@@ -12,11 +12,18 @@ const CALLBACK_PORT = 1455
 
 const JWT_CLAIM_PATH = "https://api.openai.com/auth"
 
+class TokenRefresh extends RefCounted:
+	signal finished(success: bool)
+
 ## Stored auth state
 var access_token: String = ""
 var refresh_token: String = ""
 var expires_at: int = 0  # Unix timestamp in milliseconds
 var account_id: String = ""
+## Changes on sign-in, disconnect or an identity change. Token rotation alone
+## does not change the connection.
+var connection_generation: int = 0
+var _token_refresh: TokenRefresh
 
 ## PKCE state (during auth flow)
 var _code_verifier: String = ""
@@ -44,10 +51,16 @@ func get_status_text() -> String:
 ## Load stored tokens from encrypted config file
 func load_tokens() -> void:
 	var config: ConfigFile = SingletonObject.preferences_popup.config_file
-	access_token = config.get_value("CHATGPT_AUTH", "access_token", "")
-	refresh_token = config.get_value("CHATGPT_AUTH", "refresh_token", "")
+	var saved_access_token: String = config.get_value("CHATGPT_AUTH", "access_token", "")
+	var saved_refresh_token: String = config.get_value("CHATGPT_AUTH", "refresh_token", "")
+	var saved_account_id: String = config.get_value("CHATGPT_AUTH", "account_id", "")
+	var changed := access_token != saved_access_token or refresh_token != saved_refresh_token or account_id != saved_account_id
+	access_token = saved_access_token
+	refresh_token = saved_refresh_token
 	expires_at = config.get_value("CHATGPT_AUTH", "expires_at", 0)
-	account_id = config.get_value("CHATGPT_AUTH", "account_id", "")
+	account_id = saved_account_id
+	if changed:
+		_connection_changed()
 
 
 ## Save tokens to encrypted config file
@@ -67,7 +80,13 @@ func disconnect_account() -> void:
 	expires_at = 0
 	account_id = ""
 	save_tokens()
-	auth_status_changed.emit(false)
+	_connection_changed()
+
+
+func _connection_changed() -> void:
+	connection_generation += 1
+	_token_refresh = null
+	auth_status_changed.emit(is_authenticated())
 
 
 ## Start the OAuth PKCE flow: generate PKCE, open browser, listen for callback
@@ -207,6 +226,7 @@ func _poll_for_callback(scene_tree: SceneTree) -> void:
 
 ## Exchange authorization code for tokens
 func _exchange_code(code: String, scene_tree: SceneTree) -> void:
+	var generation := connection_generation
 	var http := HTTPRequest.new()
 	scene_tree.root.add_child(http)
 
@@ -232,6 +252,10 @@ func _exchange_code(code: String, scene_tree: SceneTree) -> void:
 
 	var result: Array = await http.request_completed
 	http.queue_free()
+	if generation != connection_generation:
+		_auth_in_progress = false
+		auth_completed.emit(false, "ChatGPT connection changed. Please reconnect.")
+		return
 
 	var response_code: int = result[1]
 	var response_body: PackedByteArray = result[3]
@@ -247,28 +271,30 @@ func _exchange_code(code: String, scene_tree: SceneTree) -> void:
 		return
 
 	var token_data: Dictionary = json
-	access_token = token_data.get("access_token", "")
-	refresh_token = token_data.get("refresh_token", "")
-	var expires_in: int = token_data.get("expires_in", 0)
-	expires_at = int(Time.get_unix_time_from_system() * 1000) + expires_in * 1000
+	var new_access_token: Variant = token_data.get("access_token")
+	var new_refresh_token: Variant = token_data.get("refresh_token")
 
-	if access_token.is_empty() or refresh_token.is_empty():
+	if not new_access_token is String or new_access_token.is_empty() \
+			or not new_refresh_token is String or new_refresh_token.is_empty():
 		_auth_in_progress = false
 		auth_completed.emit(false, "Token response missing required fields.")
 		return
 
 	# Decode JWT to extract account ID
-	account_id = _extract_account_id(access_token)
-	if account_id.is_empty():
+	var new_account_id := _extract_account_id(new_access_token)
+	if new_account_id.is_empty():
 		_auth_in_progress = false
 		auth_completed.emit(false, "Authentication succeeded but could not extract account ID from token. The token format may have changed.")
 		return
 
+	access_token = new_access_token
+	refresh_token = new_refresh_token
+	account_id = new_account_id
+	expires_at = _token_expiry(token_data.get("expires_in"))
 	save_tokens()
 	_auth_in_progress = false
-	auth_status_changed.emit(true)
+	_connection_changed()
 	auth_completed.emit(true, "")
-	print("[ChatGPTAuth] Authentication successful, account_id: %s" % account_id)
 
 
 func _token_exchange_failed(response_code: int, response_body: PackedByteArray) -> void:
@@ -293,7 +319,7 @@ func _token_exchange_failed(response_code: int, response_body: PackedByteArray) 
 
 ## Refresh the access token if it's about to expire (within 5 minutes)
 func ensure_valid_token(scene_tree: SceneTree) -> bool:
-	if access_token.is_empty():
+	if not is_authenticated():
 		return false
 
 	var now_ms := int(Time.get_unix_time_from_system() * 1000)
@@ -304,9 +330,23 @@ func ensure_valid_token(scene_tree: SceneTree) -> bool:
 
 	if refresh_token.is_empty():
 		return false
+	if _token_refresh != null:
+		var pending := _token_refresh
+		return await pending.finished
 
-	# Refresh the token
+	var generation := connection_generation
+	var refresh := TokenRefresh.new()
+	_token_refresh = refresh
+	var success := await _refresh_access_token(scene_tree, generation)
+	if _token_refresh == refresh:
+		_token_refresh = null
+	refresh.finished.emit(success)
+	return success
+
+
+func _refresh_access_token(scene_tree: SceneTree, generation: int) -> bool:
 	var http := HTTPRequest.new()
+	http.timeout = 15.0
 	scene_tree.root.add_child(http)
 
 	var body := "grant_type=refresh_token&refresh_token=%s&client_id=%s" % [
@@ -327,6 +367,8 @@ func ensure_valid_token(scene_tree: SceneTree) -> bool:
 
 	var result: Array = await http.request_completed
 	http.queue_free()
+	if generation != connection_generation:
+		return false
 
 	var response_code: int = result[1]
 	var response_body: PackedByteArray = result[3]
@@ -340,29 +382,56 @@ func ensure_valid_token(scene_tree: SceneTree) -> bool:
 		return false
 
 	var token_data: Dictionary = json
-	access_token = token_data.get("access_token", "")
-	refresh_token = token_data.get("refresh_token", refresh_token)
-	var expires_in: int = token_data.get("expires_in", 0)
-	expires_at = int(Time.get_unix_time_from_system() * 1000) + expires_in * 1000
-
-	if access_token.is_empty():
+	var new_access_token: Variant = token_data.get("access_token")
+	if not new_access_token is String or new_access_token.is_empty():
 		return false
 
-	# Re-extract account ID from new token
-	var new_account_id := _extract_account_id(access_token)
+	var new_account_id := _extract_account_id(new_access_token)
+	var old_subject: Variant = _token_claims(access_token).get("sub")
+	var new_subject: Variant = _token_claims(new_access_token).get("sub")
+	if old_subject is String and not old_subject.is_empty() and new_subject != old_subject:
+		return false
+	var workspace_changed := not new_account_id.is_empty() and new_account_id != account_id
+	var new_refresh_token: Variant = token_data.get("refresh_token")
+	access_token = new_access_token
+	if new_refresh_token is String and not new_refresh_token.is_empty():
+		refresh_token = new_refresh_token
+	expires_at = _token_expiry(token_data.get("expires_in"))
 	if not new_account_id.is_empty():
 		account_id = new_account_id
 
 	save_tokens()
+	if workspace_changed:
+		_connection_changed()
+		return false
 	print("[ChatGPTAuth] Token refreshed successfully")
 	return true
 
 
+func _token_expiry(seconds: Variant) -> int:
+	var duration := int(seconds) if seconds is float or seconds is int else 0
+	return int(Time.get_unix_time_from_system() * 1000) + duration * 1000
+
+
 ## Extract chatgpt_account_id from JWT access token
 func _extract_account_id(token: String) -> String:
+	var auth_claim: Variant = _token_claims(token).get(JWT_CLAIM_PATH, {})
+	if auth_claim is Dictionary:
+		for field: String in ["chatgpt_account_id", "account_id", "organization_id"]:
+			var value: Variant = auth_claim.get(field, "")
+			if value is String and not value.is_empty():
+				return value
+		var orgs: Variant = auth_claim.get("organizations", [])
+		if orgs is Array and not orgs.is_empty() and orgs[0] is Dictionary:
+			var org_id: Variant = orgs[0].get("id")
+			return org_id if org_id is String else ""
+	return ""
+
+
+func _token_claims(token: String) -> Dictionary:
 	var parts := token.split(".")
 	if parts.size() < 2:
-		return ""
+		return {}
 
 	# Base64url decode the payload
 	var payload_b64 := parts[1]
@@ -375,29 +444,9 @@ func _extract_account_id(token: String) -> String:
 
 	var decoded := Marshalls.base64_to_raw(payload_b64)
 	if decoded.is_empty():
-		return ""
-
-	var json_str := decoded.get_string_from_utf8()
-	var payload = JSON.parse_string(json_str)
-	if payload == null or not payload is Dictionary:
-		return ""
-
-	# Account ID is at claim path "https://api.openai.com/auth"
-	var auth_claim = payload.get(JWT_CLAIM_PATH, {})
-	if auth_claim is Dictionary:
-		# Try various possible field names
-		for field in ["chatgpt_account_id", "account_id", "organization_id"]:
-			var val = auth_claim.get(field, "")
-			if val is String and not val.is_empty():
-				return val
-		# If there's an organizations array, use the first one
-		var orgs = auth_claim.get("organizations", [])
-		if orgs is Array and not orgs.is_empty():
-			var first_org = orgs[0]
-			if first_org is Dictionary:
-				return first_org.get("id", "")
-
-	return ""
+		return {}
+	var payload: Variant = JSON.parse_string(decoded.get_string_from_utf8())
+	return payload if payload is Dictionary else {}
 
 
 ## Base64url encode (no padding, URL-safe)

@@ -375,6 +375,10 @@ var timed_out: bool = false
 ## may fire during a new request. By checking the counter, we ensure only
 ## the timer belonging to the current request can trigger a timeout.
 var _request_generation: int = 0
+func _can_send_request(_headers: Array[String]) -> bool:
+	return true
+
+
 func make_request(url: String, method: int, body: Variant = "", headers: Array[String]= []) -> RequestResults:
 	# Reset timeout state and bump generation for each new request
 	timed_out = false
@@ -396,6 +400,9 @@ func make_request(url: String, method: int, body: Variant = "", headers: Array[S
 	http_request.use_threads = true
 	call_deferred("add_child", http_request)
 	await http_request.ready
+	if not _can_send_request(headers):
+		http_request.queue_free()
+		return RequestResults.from_error("Connection credentials changed before the request could be sent.")
 	active_requests.append(http_request)
 	# LOCAL provider doesn't need an API key (Ollama runs locally)
 	if len(API_KEY) == 0 and PROVIDER != SingletonObject.API_PROVIDER.LOCAL:

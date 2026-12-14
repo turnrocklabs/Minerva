@@ -6,8 +6,24 @@ const CHATGPT_MODELS_URL := "https://chatgpt.com/backend-api/codex/models"
 # Used only if automatic version discovery has no valid cached result.
 const DEFAULT_CLIENT_VERSION := CodexClientVersion.FALLBACK
 const CHATGPT_MODEL_ID_BASE := 60000
+## Browsing revalidates after five minutes. Manual refresh bypasses this window.
+const FRESHNESS_SECONDS := 5 * 60
 
-var available_models: Array = []
+signal catalog_changed
+
+class CatalogRefresh extends RefCounted:
+	signal finished(result: Dictionary)
+	var forced: bool = false
+
+var _auth: ChatGPTAuth
+var _tree: SceneTree
+var _preferences: ConfigFile
+var _refresh: CatalogRefresh
+var _catalog_generation: int = -1
+var _catalog: Dictionary = {}
+var _updated_at: int = 0
+var _updated_ticks: int = 0
+var _last_error: String = ""
 var version_resolver := CodexClientVersion.new()
 
 
@@ -15,104 +31,197 @@ func _init() -> void:
 	super("user://chatgpt_models.json", CHATGPT_MODEL_ID_BASE)
 
 
-## An explicit override wins over automatic version discovery.
-static func get_client_version() -> String:
-	var config: ConfigFile = SingletonObject.preferences_popup.config_file
-	var version: String = str(config.get_value("CHATGPT", "client_version", "")).strip_edges()
-	return version
+func configure_catalog(auth: ChatGPTAuth, tree: SceneTree, preferences: ConfigFile) -> void:
+	if _auth != null:
+		return
+	_auth = auth
+	_tree = tree
+	_preferences = preferences
+	_auth.auth_status_changed.connect(_on_connection_changed)
+	_on_connection_changed(_auth.is_authenticated())
 
 
-func fetch_available_models(scene_tree: SceneTree) -> Dictionary:
-	var chatgpt_auth := SingletonObject.ChatGPTProviderScript.get_auth()
-	if not chatgpt_auth.is_authenticated():
-		chatgpt_auth.load_tokens()
-	if not chatgpt_auth.is_authenticated():
-		return {"success": false, "error": "ChatGPT is not connected."}
+func _on_connection_changed(connected: bool) -> void:
+	_refresh = null
+	_catalog.clear()
+	_catalog_generation = _auth.connection_generation
+	_updated_at = 0
+	_updated_ticks = 0
+	_last_error = ""
+	catalog_changed.emit()
+	if connected:
+		refresh_catalog.call_deferred()
 
-	var token_valid: bool = await chatgpt_auth.ensure_valid_token(scene_tree)
+
+func catalog_snapshot() -> Dictionary:
+	var connected := _auth != null and _auth.is_authenticated()
+	var current := connected and _catalog_generation == _auth.connection_generation
+	var snapshot := _catalog.duplicate(true) if current else {}
+	var choices: Array = snapshot.get("models", [])
+	var error := _last_error if current else ""
+	if not connected:
+		error = "Connect ChatGPT in Preferences to see available models."
+	snapshot["success"] = current and _updated_at > 0 and error.is_empty()
+	snapshot["connected"] = connected
+	snapshot["models"] = choices
+	snapshot["count"] = choices.size()
+	snapshot["error"] = error
+	snapshot["last_refreshed"] = _updated_at if current else 0
+	snapshot["refreshing"] = current and _refresh != null
+	snapshot["stale"] = current and _updated_at > 0 and (not error.is_empty() or _catalog_expired())
+	return snapshot
+
+
+func _catalog_expired() -> bool:
+	return Time.get_ticks_msec() - _updated_ticks >= FRESHNESS_SECONDS * 1000
+
+
+func refresh_catalog(force: bool = false) -> Dictionary:
+	if _auth == null or not _auth.is_authenticated():
+		return catalog_snapshot()
+	if _catalog_generation != _auth.connection_generation:
+		_on_connection_changed(false)
+	var generation := _auth.connection_generation
+	if _refresh != null:
+		var in_progress := _refresh
+		var shared: Dictionary = await in_progress.finished
+		if not _is_current(generation):
+			return _changed_connection_result()
+		if force and not in_progress.forced and shared.get("version_source") == "cache":
+			return await refresh_catalog(true)
+		return shared.duplicate(true)
+	if not force and _updated_at > 0 and _last_error.is_empty() and not _catalog_expired():
+		return catalog_snapshot()
+
+	var pending := CatalogRefresh.new()
+	pending.forced = force
+	_refresh = pending
+	catalog_changed.emit()
+	var result := await _fetch_catalog(generation, force)
+	if not _is_current(generation):
+		var discarded := _changed_connection_result()
+		pending.finished.emit(discarded)
+		return discarded
+
+	_refresh = null
+	_last_error = result.get("error", "")
+	if _last_error.is_empty():
+		_catalog = result
+		_updated_at = int(Time.get_unix_time_from_system())
+		_updated_ticks = Time.get_ticks_msec()
+		refresh_selected(_catalog.models)
+	var snapshot := catalog_snapshot() if _is_current(generation) else _changed_connection_result()
+	pending.finished.emit(snapshot)
+	catalog_changed.emit()
+	return snapshot
+
+
+func _changed_connection_result() -> Dictionary:
+	return {"success": false, "models": [], "count": 0, "last_refreshed": 0,
+		"stale": false, "error": "ChatGPT connection changed during model discovery."}
+
+
+func _is_current(generation: int) -> bool:
+	return _auth.is_authenticated() and _auth.connection_generation == generation
+
+
+func _fetch_catalog(generation: int, force: bool) -> Dictionary:
+	# The existing backend filters its account catalog by Codex release.
+	var override: String = _preferences.get_value("CHATGPT", "client_version", "")
+	var resolved := await version_resolver.resolve(_tree, override, -1, force)
+	if not _is_current(generation):
+		return {}
+	var token_valid := await _auth.ensure_valid_token(_tree)
+	if not _is_current(generation):
+		return {}
 	if not token_valid:
-		return {"success": false, "error": "ChatGPT token expired. Please reconnect via Preferences."}
+		return {"error": "ChatGPT session expired. Reconnect in Preferences."}
 
 	var http := HTTPRequest.new()
-	scene_tree.root.add_child(http)
-	var resolved: Dictionary = await version_resolver.resolve(scene_tree, get_client_version())
+	http.timeout = 15.0
+	_tree.root.add_child(http)
 	var url := "%s?client_version=%s" % [CHATGPT_MODELS_URL, str(resolved.version).uri_encode()]
 	var headers: Array[String] = [
-		"Authorization: Bearer %s" % chatgpt_auth.access_token,
-		"ChatGPT-Account-ID: %s" % chatgpt_auth.account_id,
+		"Authorization: Bearer %s" % _auth.access_token,
+		"ChatGPT-Account-ID: %s" % _auth.account_id,
 		"originator: codex_cli_rs",
 	]
 
 	var err := http.request(url, headers, HTTPClient.METHOD_GET)
 	if err != OK:
 		http.queue_free()
-		return {"success": false, "error": "Failed to start ChatGPT model discovery."}
+		return {"error": "Failed to start ChatGPT model discovery. Try Refresh."}
 
 	var result: Array = await http.request_completed
 	http.queue_free()
 
 	var response_code: int = result[1]
 	var body: PackedByteArray = result[3]
+	if int(result[0]) != HTTPRequest.RESULT_SUCCESS:
+		return {"error": "Could not reach ChatGPT for model discovery. Try Refresh."}
+	if response_code == 401 or response_code == 403:
+		return {"error": "ChatGPT model access was denied (HTTP %d). Check your account or reconnect in Preferences." % response_code}
 	if response_code < 200 or response_code > 299:
-		return {"success": false, "error": "ChatGPT model discovery failed (HTTP %d)." % response_code}
+		return {"error": "ChatGPT model discovery failed (HTTP %d). Try Refresh." % response_code}
 
-	var data = JSON.parse_string(body.get_string_from_utf8())
-	if not data is Dictionary:
-		return {"success": false, "error": "ChatGPT model discovery returned invalid JSON."}
+	var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if not data is Dictionary or not data.get("models") is Array:
+		return {"error": "ChatGPT returned an invalid model catalog. Try Refresh."}
 
-	var remote_models: Array = data.get("models", [])
-	if remote_models.is_empty():
-		return {"success": false, "error": "ChatGPT model discovery returned no models."}
-
-	var normalized := _normalize_models(remote_models)
-	if normalized.is_empty():
-		return {"success": false, "error": "No visible ChatGPT models were found."}
-
-	available_models = normalized
-	return {"success": true, "models": normalized, "count": normalized.size(), "client_version": resolved.version, "version_source": resolved.source}
+	var normalized := _normalize_models(data.models)
+	if normalized.has("error"):
+		return normalized
+	normalized["client_version"] = resolved.version
+	normalized["version_source"] = resolved.source
+	return normalized
 
 
-func refresh_from_account(scene_tree: SceneTree) -> Dictionary:
-	var result: Dictionary = await fetch_available_models(scene_tree)
-	if not result.get("success", false):
-		return result
-	var normalized: Array = result.get("models", [])
-	refresh_selected(normalized)
+func refresh_from_account() -> Dictionary:
+	var result := await refresh_catalog(true)
 	var choices: Array[Dictionary] = []
-	for config: Dictionary in normalized:
+	for config: Dictionary in result.models:
 		var choice: Dictionary = {}
 		for key: String in ["model_name", "display_name", "default_reasoning_level", "supported_reasoning_levels", "description"]:
 			choice[key] = config.get(key)
 		choices.append(choice)
-	return {"success": true, "count": choices.size(), "models": choices, "selected_count": models.size(),
-		"client_version": result.get("client_version"), "version_source": result.get("version_source")}
+	result["models"] = choices
+	result["selected_count"] = models.size()
+	if result.success:
+		result.erase("error")
+	return result
 
 
 func add_model(config: Dictionary) -> int:
-	for available: Dictionary in available_models:
-		if available.get("model_name") == config.get("model_name"):
-			var selection := available.duplicate(true)
-			selection.merge(config, true)
-			return super.add_model(selection)
+	if _auth != null and _is_current(_catalog_generation):
+		for available: Dictionary in _catalog.get("models", []):
+			if available.get("model_name") == config.get("model_name"):
+				var selection := available.duplicate(true)
+				selection.merge(config, true)
+				return super.add_model(selection)
 	return super.add_model(config)
 
 
-func _normalize_models(remote_models: Array) -> Array[Dictionary]:
+func _normalize_models(remote_models: Array) -> Dictionary:
 	var normalized: Array[Dictionary] = []
-	for item in remote_models:
-		if not item is Dictionary:
+	var seen: Dictionary = {}
+	for item: Variant in remote_models:
+		if not item is Dictionary or not item.get("visibility", "list") is String:
+			return {"error": "ChatGPT returned an invalid model catalog entry. Try Refresh."}
+		var visibility: String = item.get("visibility", "list")
+		if visibility != "list":
 			continue
-		var slug: String = str(item.get("slug", item.get("model", "")))
-		if slug.is_empty():
+		var slug: Variant = item.get("slug", item.get("model", ""))
+		if not slug is String or slug.is_empty() or slug != slug.strip_edges():
+			return {"error": "ChatGPT returned a model without a valid ID. Try Refresh."}
+		if seen.has(slug):
 			continue
-		var visibility: String = str(item.get("visibility", "list")).to_lower()
-		if visibility == "hide" or visibility == "none":
-			continue
+		seen[slug] = true
 
-		var display_name: String = str(item.get("display_name", slug))
-		var default_reasoning: String = str(item.get("default_reasoning_level", ""))
-		var supported_reasoning: Array = item.get("supported_reasoning_levels", [])
-		var default_summary := _normalize_reasoning_summary(str(item.get("default_reasoning_summary", "auto")))
+		var display_name := _catalog_string(item, "display_name", slug)
+		var default_reasoning := _catalog_string(item, "default_reasoning_level", "")
+		var supported_reasoning := _catalog_array(item, "supported_reasoning_levels", [])
+		var default_summary := _normalize_reasoning_summary(_catalog_string(item, "default_reasoning_summary", "auto"))
+		var priority: Variant = item.get("priority", 0)
 
 		var base_config := {
 			"model_name": slug,
@@ -121,37 +230,65 @@ func _normalize_models(remote_models: Array) -> Array[Dictionary]:
 			"input_token_cost": 0.0,
 			"output_token_cost": 0.0,
 			"is_reasoning_model": not supported_reasoning.is_empty() or not default_reasoning.is_empty(),
-			"reasoning_effort": default_reasoning,
 			"default_reasoning_level": default_reasoning,
 			"supported_reasoning_levels": supported_reasoning,
-			"description": str(item.get("description", "")),
-			"supports_reasoning_summaries": bool(item.get("supports_reasoning_summaries", false)),
+			"description": _catalog_string(item, "description", ""),
+			"supports_reasoning_summaries": item.get("supports_reasoning_summaries") == true,
 			"default_reasoning_summary": default_summary,
-			"support_verbosity": bool(item.get("support_verbosity", false)),
-			"default_verbosity": item.get("default_verbosity", null),
-			"additional_speed_tiers": item.get("additional_speed_tiers", []),
-			"input_modalities": item.get("input_modalities", ["text", "image"]),
+			"support_verbosity": item.get("support_verbosity") == true,
+			"default_verbosity": _catalog_string(item, "default_verbosity", ""),
+			"additional_speed_tiers": _catalog_array(item, "additional_speed_tiers", []),
+			"input_modalities": _catalog_array(item, "input_modalities", ["text", "image"]),
 			"visibility": visibility,
-			"supported_in_api": bool(item.get("supported_in_api", false)),
-			"priority": int(item.get("priority", 0)),
-			"context_window": item.get("context_window", null),
-			"max_context_window": item.get("max_context_window", null),
-			"auto_compact_token_limit": item.get("auto_compact_token_limit", null),
-			"supports_parallel_tool_calls": bool(item.get("supports_parallel_tool_calls", false)),
-			"supports_search_tool": bool(item.get("supports_search_tool", false)),
-			"web_search_tool_type": str(item.get("web_search_tool_type", "text")),
+			"supported_in_api": item.get("supported_in_api") == true,
+			"priority": int(priority) if priority is float or priority is int else 0,
+			"context_window": _catalog_positive_number(item, "context_window"),
+			"max_context_window": _catalog_positive_number(item, "max_context_window"),
+			"auto_compact_token_limit": _catalog_positive_number(item, "auto_compact_token_limit"),
+			"supports_parallel_tool_calls": item.get("supports_parallel_tool_calls") == true,
+			"supports_search_tool": item.get("supports_search_tool") == true,
+			"web_search_tool_type": _catalog_string(item, "web_search_tool_type", "text"),
 			"apply_patch_tool_type": item.get("apply_patch_tool_type", null),
-			"experimental_supported_tools": item.get("experimental_supported_tools", []),
+			"experimental_supported_tools": _catalog_array(item, "experimental_supported_tools", []),
 			"raw_model_info": item,
 		}
 		base_config["catalog_key"] = slug
-		base_config.erase("reasoning_effort")
 		normalized.append(base_config)
+	return {"models": normalized}
 
-	normalized.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return int(a.get("priority", 0)) > int(b.get("priority", 0))
-	)
-	return normalized
+
+static func _catalog_array(item: Dictionary, key: String, default: Array) -> Array:
+	var value: Variant = item.get(key, default)
+	return value if value is Array else default
+
+
+static func _catalog_string(item: Dictionary, key: String, default: String) -> String:
+	var value: Variant = item.get(key, default)
+	return value if value is String else default
+
+
+static func _catalog_positive_number(item: Dictionary, key: String) -> Variant:
+	var value: Variant = item.get(key)
+	if value is float or value is int:
+		if is_finite(float(value)) and value >= 1:
+			return int(value)
+	return null
+
+
+## Advertising image input does not grant the hosted image-generation tool.
+static func supports_image_generation(config: Dictionary) -> bool:
+	var raw: Dictionary = config.get("raw_model_info", {})
+	for source: Dictionary in [config, raw]:
+		if source.get("supports_image_generation") == true:
+			return true
+		for key: String in ["experimental_supported_tools", "supported_tools", "tools"]:
+			for tool: Variant in _catalog_array(source, key, []):
+				var name: String = tool if tool is String else ""
+				if tool is Dictionary:
+					name = str(tool.get("type", tool.get("name", "")))
+				if name.to_lower() == "image_generation":
+					return true
+	return false
 
 
 func _generate_short_name(display_name: String) -> String:
@@ -165,12 +302,6 @@ func _generate_short_name(display_name: String) -> String:
 	if short.is_empty():
 		short = "CG"
 	return short.left(5)
-
-
-func _title_case_effort(effort: String) -> String:
-	if effort == "xhigh":
-		return "XHigh"
-	return effort.substr(0, 1).to_upper() + effort.substr(1)
 
 
 func _normalize_reasoning_summary(summary: String) -> String:
