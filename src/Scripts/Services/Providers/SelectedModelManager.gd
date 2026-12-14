@@ -165,10 +165,9 @@ func refresh_selected(available: Array) -> void:
 				var metadata := selected_config(discovered)
 				for field: String in ["id", "display_name", "short_name", "input_token_cost", "output_token_cost", "tool_mode"]:
 					metadata.erase(field)
-				for key: Variant in metadata:
-					if not current.has(key) or current[key] != metadata[key]:
-						current[key] = metadata[key]
-						changed = true
+				var previous := current.duplicate()
+				current.merge(metadata, true)
+				changed = changed or current != previous
 				break
 	if changed:
 		save_config()

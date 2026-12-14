@@ -389,7 +389,8 @@ func _refresh_access_token(scene_tree: SceneTree, generation: int) -> bool:
 	var new_account_id := _extract_account_id(new_access_token)
 	var old_subject: Variant = _token_claims(access_token).get("sub")
 	var new_subject: Variant = _token_claims(new_access_token).get("sub")
-	if old_subject is String and not old_subject.is_empty() and new_subject != old_subject:
+	if old_subject is String and not old_subject.is_empty() \
+			and (not new_subject is String or new_subject != old_subject):
 		return false
 	var workspace_changed := not new_account_id.is_empty() and new_account_id != account_id
 	var new_refresh_token: Variant = token_data.get("refresh_token")

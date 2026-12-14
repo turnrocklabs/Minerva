@@ -127,7 +127,7 @@ func _is_current(generation: int) -> bool:
 
 func _fetch_catalog(generation: int, force: bool) -> Dictionary:
 	# The existing backend filters its account catalog by Codex release.
-	var override: String = _preferences.get_value("CHATGPT", "client_version", "")
+	var override := str(_preferences.get_value("CHATGPT", "client_version", ""))
 	var resolved := await version_resolver.resolve(_tree, override, -1, force)
 	if not _is_current(generation):
 		return {}
@@ -233,20 +233,20 @@ func _normalize_models(remote_models: Array) -> Dictionary:
 			"default_reasoning_level": default_reasoning,
 			"supported_reasoning_levels": supported_reasoning,
 			"description": _catalog_string(item, "description", ""),
-			"supports_reasoning_summaries": item.get("supports_reasoning_summaries") == true,
+			"supports_reasoning_summaries": _catalog_flag(item, "supports_reasoning_summaries"),
 			"default_reasoning_summary": default_summary,
-			"support_verbosity": item.get("support_verbosity") == true,
+			"support_verbosity": _catalog_flag(item, "support_verbosity"),
 			"default_verbosity": _catalog_string(item, "default_verbosity", ""),
 			"additional_speed_tiers": _catalog_array(item, "additional_speed_tiers", []),
 			"input_modalities": _catalog_array(item, "input_modalities", ["text", "image"]),
 			"visibility": visibility,
-			"supported_in_api": item.get("supported_in_api") == true,
+			"supported_in_api": _catalog_flag(item, "supported_in_api"),
 			"priority": int(priority) if priority is float or priority is int else 0,
 			"context_window": _catalog_positive_number(item, "context_window"),
 			"max_context_window": _catalog_positive_number(item, "max_context_window"),
 			"auto_compact_token_limit": _catalog_positive_number(item, "auto_compact_token_limit"),
-			"supports_parallel_tool_calls": item.get("supports_parallel_tool_calls") == true,
-			"supports_search_tool": item.get("supports_search_tool") == true,
+			"supports_parallel_tool_calls": _catalog_flag(item, "supports_parallel_tool_calls"),
+			"supports_search_tool": _catalog_flag(item, "supports_search_tool"),
 			"web_search_tool_type": _catalog_string(item, "web_search_tool_type", "text"),
 			"apply_patch_tool_type": item.get("apply_patch_tool_type", null),
 			"experimental_supported_tools": _catalog_array(item, "experimental_supported_tools", []),
@@ -267,6 +267,11 @@ static func _catalog_string(item: Dictionary, key: String, default: String) -> S
 	return value if value is String else default
 
 
+static func _catalog_flag(item: Dictionary, key: String) -> bool:
+	var value: Variant = item.get(key)
+	return value is bool and value
+
+
 static func _catalog_positive_number(item: Dictionary, key: String) -> Variant:
 	var value: Variant = item.get(key)
 	if value is float or value is int:
@@ -279,7 +284,7 @@ static func _catalog_positive_number(item: Dictionary, key: String) -> Variant:
 static func supports_image_generation(config: Dictionary) -> bool:
 	var raw: Dictionary = config.get("raw_model_info", {})
 	for source: Dictionary in [config, raw]:
-		if source.get("supports_image_generation") == true:
+		if _catalog_flag(source, "supports_image_generation"):
 			return true
 		for key: String in ["experimental_supported_tools", "supported_tools", "tools"]:
 			for tool: Variant in _catalog_array(source, key, []):
