@@ -97,7 +97,7 @@ static func update(install_path: String, client_paths: Dictionary, reinstall: Ca
 
 	var range_spec := "%s..%s" % [result.old_sha, target]
 	var comparisons: Array[GitRun] = [_changed(install_path, range_spec, DEPENDENCY_FILES)]
-	for path in client_paths:
+	for path: String in client_paths:
 		comparisons.append(_changed(install_path, range_spec, PackedStringArray([path])))
 	for comparison in comparisons:
 		if comparison.exit_code != 0 and comparison.exit_code != 1:
@@ -170,10 +170,10 @@ static func _git(install_path: String, args: PackedStringArray, timeout_s: int =
 		argv.append(arg)
 	var raw := SetupExecutors.spawn(argv, timeout_s)
 	var run := GitRun.new()
-	run.exit_code = int(raw.get("exit_code", -1))
+	run.exit_code = raw.get("exit_code", -1)
 	run.stdout = str(raw.get("stdout", ""))
 	run.stderr = str(raw.get("stderr", ""))
-	run.timed_out = bool(raw.get("timed_out", false))
+	run.timed_out = raw.get("timed_out", false)
 	return run
 
 

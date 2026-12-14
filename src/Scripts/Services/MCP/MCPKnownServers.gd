@@ -128,7 +128,7 @@ static func get_validation_file(name: String) -> String:
 
 ## Repo path -> note for files an update can change outside the server process
 static func get_client_paths(name: String) -> Dictionary:
-	var server = get_server(name)
+	var server: KnownServer = get_server(name)
 	return server.client_paths if server else {}
 
 

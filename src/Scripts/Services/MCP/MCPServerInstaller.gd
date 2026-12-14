@@ -200,7 +200,7 @@ func install_servers(base_path: String, servers: Array) -> Dictionary:
 	var total_steps := servers.size() * 3  # clone, venv, install per server
 	var current_step := 0
 
-	for server in servers:
+	for server: String in servers:
 		if not REPOS.has(server):
 			results.errors.append("Unknown server: %s" % server)
 			continue

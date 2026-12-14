@@ -1710,7 +1710,8 @@ func _start_server(server_name: String) -> void:
 		ToastNotification.Type.INFO
 	)
 
-	var outcome: Dictionary = await _server_runner.update_and_start(server_name)
+	var runner: MCPServerRunner = _server_runner
+	var outcome: Dictionary = await runner.update_and_start(server_name)
 	var err: Error = outcome.error
 	if err == ERR_BUSY:
 		SingletonObject.create_toast_notification(

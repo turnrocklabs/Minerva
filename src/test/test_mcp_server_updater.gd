@@ -109,12 +109,12 @@ func _unreachable_upstream_keeps_the_installed_version() -> void:
 
 
 func _fixture(name: String) -> Dictionary:
-	var root := test_root.path_join(name)
-	DirAccess.make_dir_recursive_absolute(root)
-	var fx := {"origin": root.path_join("origin.git"), "author": root.path_join("author"),
-		"install": root.path_join("install")}
-	_git(root, ["init", "-q", "--bare", "-b", "main", fx.origin])
-	_git(root, ["clone", "-q", fx.origin, fx.author])
+	var folder := test_folder.path_join(name)
+	DirAccess.make_dir_recursive_absolute(folder)
+	var fx := {"origin": folder.path_join("origin.git"), "author": folder.path_join("author"),
+		"install": folder.path_join("install")}
+	_git(folder, ["init", "-q", "--bare", "-b", "main", fx.origin])
+	_git(folder, ["clone", "-q", fx.origin, fx.author])
 	_git(fx.author, ["symbolic-ref", "HEAD", "refs/heads/main"])
 	_write(fx.author.path_join("README.md"), "v1")
 	_write(fx.author.path_join("src/requirements.txt"), "fastapi==1\n")
@@ -122,7 +122,7 @@ func _fixture(name: String) -> Dictionary:
 	_git(fx.author, ["add", "-A"])
 	_git(fx.author, ["commit", "-q", "-m", "v1"])
 	_git(fx.author, ["push", "-q", "-u", "origin", "main"])
-	_git(root, ["clone", "-q", fx.origin, fx.install])
+	_git(folder, ["clone", "-q", fx.origin, fx.install])
 	return fx
 
 
