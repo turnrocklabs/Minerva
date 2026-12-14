@@ -93,6 +93,15 @@ Bun release pinned in `plugins/elgato/toolchain.json`, checks it against the
 pinned SHA-256 and caches it in `plugins/elgato/build/.cache`. Packaged builds
 carry the same folder, built by `scripts/build-streamdeck-plugin.py` in CI.
 
+A local export needs the folder where a packaged build carries it. Stage it
+before signing on macOS, since writing into a signed bundle breaks its seal:
+
+```bash
+python3 scripts/build-streamdeck-plugin.py --out <export dir>/streamdeck              # Linux, Windows
+python3 scripts/build-streamdeck-plugin.py --out Minerva.app/Contents/Resources/streamdeck
+codesign --force --deep --sign - Minerva.app                                          # macOS, re-seal after staging
+```
+
 jsoncons archives are checksum-verified and cached in `.dependency-cache/`
 (`MINERVA_DEPENDENCY_CACHE` overrides that location). Verified extracted headers
 retain their timestamps so SCons can skip compilation on a second run. If the

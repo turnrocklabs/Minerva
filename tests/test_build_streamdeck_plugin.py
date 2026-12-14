@@ -29,9 +29,11 @@ class StagePluginTest(unittest.TestCase):
             executable = out / "fake-plugin"
             executable.write_bytes(b"\x7fELF fake")
             staged = BUILDER.stage_plugin(BUILDER.PLUGIN_SOURCE, executable, "linux-x86_64", out)
-            self.assertEqual(staged, out / BUILDER.PLUGIN_FOLDER)
+            self.assertEqual(staged, out / "com.minerva.streamdeck.sdPlugin")
+            if os.name == "posix":
+                self.assertEqual(staged.stat().st_mode & 0o777, 0o755)
             self.assertEqual(BUILDER.missing_manifest_paths(staged, MANIFEST, "CodePathLin"), [])
-            binary = staged / MANIFEST["CodePathLin"]
+            binary = staged / "bin" / "minerva-plugin-linux"
             self.assertEqual(binary.read_bytes(), b"\x7fELF fake")
             if os.name == "posix":
                 self.assertTrue(os.access(binary, os.X_OK))
@@ -71,8 +73,11 @@ class ToolchainTest(unittest.TestCase):
         needed = {asset for spec in BUILDER.TARGETS.values() for _, asset in spec.slices}
         needed |= set(BUILDER.HOST_BUN_ASSETS.values())
         self.assertEqual(needed - set(pinned), set())
-        for spec in BUILDER.TARGETS.values():
-            self.assertIn(spec.manifest_code_path, MANIFEST)
+        self.assertEqual({target: MANIFEST[spec.manifest_code_path]
+                          for target, spec in BUILDER.TARGETS.items()},
+                         {"macos-universal": "bin/minerva-plugin-mac",
+                          "linux-x86_64": "bin/minerva-plugin-linux",
+                          "windows-x86_64": "bin/minerva-plugin.exe"})
 
     def test_mac_target_is_refused_off_macos_before_any_download(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

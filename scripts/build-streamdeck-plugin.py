@@ -34,6 +34,7 @@ PLUGIN_FOLDER = "com.minerva.streamdeck.sdPlugin"
 TRACKED_CONTENT = ("manifest.json", "assets", "propertyInspector")
 DEFAULT_OUT = PLUGIN_SOURCE / "build"
 SMOKE_TIMEOUT_S = 30
+DOWNLOAD_ATTEMPTS = 3
 SMOKE_EXPECTED = "Stream Deck connection closed. Exiting."
 
 
@@ -117,12 +118,17 @@ def fetch_asset(toolchain: dict, asset: str, cache: Path) -> Path:
     cache.mkdir(parents=True, exist_ok=True)
     url = f"{toolchain['release_url']}/{asset}.zip"
     partial = archive.with_suffix(".zip.partial")
-    print(f"Downloading {url}", flush=True)
-    try:
-        with urllib.request.urlopen(url, timeout=120) as response, partial.open("wb") as out:
-            shutil.copyfileobj(response, out)
-    except OSError as error:
-        raise SystemExit(f"could not download {url}: {error}") from error
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        print(f"Downloading {url} (attempt {attempt}/{DOWNLOAD_ATTEMPTS})", flush=True)
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response, \
+                    partial.open("wb") as out:
+                shutil.copyfileobj(response, out)
+            break
+        except OSError as error:
+            if attempt == DOWNLOAD_ATTEMPTS:
+                raise SystemExit(f"could not download {url}: {error}") from error
+            print(f"download failed: {error}", file=sys.stderr, flush=True)
     actual = sha256_file(partial)
     if actual != expected:
         partial.unlink()
@@ -210,6 +216,7 @@ def stage_plugin(plugin_source: Path, executable: Path, target: str, out: Path) 
         missing = missing_manifest_paths(partial, manifest, code_path_key)
         if missing:
             raise SystemExit(f"staged plugin lacks manifest paths: {', '.join(missing)}")
+        partial.chmod(0o755)
         final = out / PLUGIN_FOLDER
         if final.exists():
             shutil.rmtree(final)
