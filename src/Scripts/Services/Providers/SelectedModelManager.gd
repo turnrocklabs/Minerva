@@ -155,23 +155,23 @@ func legacy_effort(model_id: int) -> String:
 ## Refresh only metadata for explicitly selected entries. An empty selection
 ## stays empty; models absent from a transient catalog are not deleted.
 func refresh_selected(available: Array) -> void:
+	var changed := false
 	for current: Dictionary in models:
 		for value: Variant in available:
 			if not value is Dictionary:
 				continue
 			var discovered: Dictionary = value
 			if discovered.get("model_name") == current.get("model_name"):
-				var id: int = current.id
-				var label: String = str(current.get("display_name", ""))
 				var metadata := selected_config(discovered)
 				for field: String in ["id", "display_name", "short_name", "input_token_cost", "output_token_cost", "tool_mode"]:
 					metadata.erase(field)
+				var previous := current.duplicate()
 				current.merge(metadata, true)
-				current["id"] = id
-				current["display_name"] = label
+				changed = changed or current != previous
 				break
-	save_config()
-	models_changed.emit()
+	if changed:
+		save_config()
+		models_changed.emit()
 
 
 func _report_error(message: String) -> void:

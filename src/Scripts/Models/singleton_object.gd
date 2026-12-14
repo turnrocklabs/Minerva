@@ -2433,7 +2433,8 @@ func create_dynamic_provider(model_id: int) -> BaseProvider:
 	var provider: BaseProvider = null
 	# Determine which ID range and dispatch to the correct factory
 	if model_id >= CHATGPT_MODEL_ID_BASE:
-		provider = ChatGPTProviderScript.create_from_config(config)
+		var chatgpt_manager: ChatGPTModelManager = manager
+		provider = ChatGPTProviderScript.create_from_config(config, chatgpt_manager)
 	elif model_id >= LOCAL_MODEL_ID_BASE:
 		provider = LocalProviderScript.create_from_config(config)
 	elif model_id >= GOOGLE_MODEL_ID_BASE:

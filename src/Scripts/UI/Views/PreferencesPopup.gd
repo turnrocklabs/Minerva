@@ -881,6 +881,10 @@ func _update_chatgpt_status() -> void:
 func _init_chatgpt_auth() -> void:
 	var chatgpt_auth := SingletonObject.ChatGPTProviderScript.get_auth()
 	chatgpt_auth.load_tokens()
+	var manager: ChatGPTModelManager = SingletonObject.chatgpt_model_manager
+	if manager != null:
+		var preferences: ConfigFile = config_file
+		manager.configure_catalog(chatgpt_auth, get_tree(), preferences)
 	_update_chatgpt_status()
 
 #endregion Provider toggles
@@ -1299,6 +1303,9 @@ func _on_browse_provider_pressed(provider_key: String) -> void:
 				return
 			api_key = "oauth"
 			manager = SingletonObject.chatgpt_model_manager
+			if manager == null:
+				SingletonObject.ErrorDisplay("ChatGPT Models", "Model discovery is still starting. Try opening this browser again.", self)
+				return
 			provider_label = "ChatGPT"
 
 	if api_key.strip_edges().is_empty():
@@ -1309,6 +1316,7 @@ func _on_browse_provider_pressed(provider_key: String) -> void:
 
 
 func _show_provider_browse_dialog(provider_key: String, provider_label: String, api_key: String, manager) -> void:
+	var chatgpt_catalog: ChatGPTModelManager = manager if provider_key == "chatgpt" else null
 	var win := Window.new()
 	win.title = "Browse %s Models" % provider_label
 	var ui_scale: float = get_tree().root.content_scale_factor
@@ -1356,7 +1364,7 @@ func _show_provider_browse_dialog(provider_key: String, provider_label: String, 
 	# Status label
 	var status_label := Label.new()
 	status_label.text = "Loading models..."
-	status_label.modulate.a = 0.6
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(status_label)
 
 	# Buttons
@@ -1381,6 +1389,8 @@ func _show_provider_browse_dialog(provider_key: String, provider_label: String, 
 	# Filter function
 	var _filter_list := func(search_text: String):
 		item_list.clear()
+		add_btn.disabled = true
+		details_label.text = "Select one or more models to add."
 		var query := search_text.strip_edges().to_lower()
 		for i in range(all_models.size()):
 			var m: Dictionary = all_models[i]
@@ -1436,21 +1446,56 @@ func _show_provider_browse_dialog(provider_key: String, provider_label: String, 
 	# Search filter
 	search_edit.text_changed.connect(func(text: String): _filter_list.call(text))
 
+	if chatgpt_catalog != null:
+		refresh_btn.tooltip_text = "Refresh now. Opening the browser revalidates a catalog older than five minutes."
+		var show_catalog := func() -> void:
+			var snapshot := chatgpt_catalog.catalog_snapshot()
+			var choices: Array = snapshot.models
+			if all_models != choices:
+				all_models.assign(choices)
+				_filter_list.call(search_edit.text)
+			refresh_btn.disabled = not snapshot.connected or snapshot.refreshing
+			status_label.text = _chatgpt_catalog_status(snapshot)
+		chatgpt_catalog.catalog_changed.connect(show_catalog)
+		win.tree_exiting.connect(func() -> void: chatgpt_catalog.catalog_changed.disconnect(show_catalog), CONNECT_ONE_SHOT)
+		refresh_btn.pressed.connect(func() -> void: chatgpt_catalog.refresh_catalog(true))
+		show_catalog.call()
+		chatgpt_catalog.refresh_catalog()
+		return
+
 	# Fetch models
 	var _do_fetch := func():
 		status_label.text = "Loading models..."
 		add_btn.disabled = true
 		var fetched := await _fetch_provider_models(provider_key, api_key)
+		if not is_instance_valid(win):
+			return
 		all_models.clear()
 		all_models.append_array(fetched)
+		_filter_list.call(search_edit.text)
 		if all_models.is_empty():
 			status_label.text = "No models found or API error."
 		else:
 			status_label.text = "%d models available" % all_models.size()
-			_filter_list.call(search_edit.text)
 
 	refresh_btn.pressed.connect(func(): _do_fetch.call())
 	_do_fetch.call()
+
+
+func _chatgpt_catalog_status(snapshot: Dictionary) -> String:
+	var error: String = snapshot.error
+	var refreshed: int = snapshot.last_refreshed
+	if refreshed == 0:
+		return "Refreshing ChatGPT models…" if snapshot.refreshing else error
+	var time := Time.get_datetime_string_from_unix_time(refreshed, true)
+	var status := "%d models available. Last refreshed %s UTC." % [snapshot.count, time]
+	if snapshot.stale:
+		status = "Last known choices. " + status
+	if snapshot.refreshing:
+		status += " Refreshing…"
+	elif not error.is_empty():
+		status += " " + error
+	return status
 
 
 func _format_provider_model_details(provider_key: String, model: Dictionary) -> String:
@@ -1459,7 +1504,7 @@ func _format_provider_model_details(provider_key: String, model: Dictionary) -> 
 		return details
 
 	var extra: Array[String] = []
-	var effort: String = str(model.get("reasoning_effort", ""))
+	var effort: String = str(model.get("default_reasoning_level", ""))
 	if not effort.is_empty():
 		extra.append("Reasoning effort: %s" % effort)
 
@@ -1468,13 +1513,13 @@ func _format_provider_model_details(provider_key: String, model: Dictionary) -> 
 		var modality_names := PackedStringArray()
 		for modality in modalities:
 			modality_names.append(str(modality))
-		extra.append("Modalities: %s" % ", ".join(modality_names))
+		extra.append("Input: %s" % ", ".join(modality_names))
 
 	if bool(model.get("supports_search_tool", false)):
 		extra.append("Search tool: yes")
 	if bool(model.get("supports_parallel_tool_calls", false)):
 		extra.append("Parallel tools: yes")
-	if "image" in modalities:
+	if ChatGPTModelManager.supports_image_generation(model):
 		extra.append("Image generation: available")
 
 	var description: String = str(model.get("reasoning_description", model.get("description", "")))
@@ -1488,16 +1533,6 @@ func _format_provider_model_details(provider_key: String, model: Dictionary) -> 
 
 ## Fetch available models from a provider's API. Returns array of config dicts.
 func _fetch_provider_models(provider_key: String, api_key: String) -> Array:
-	if provider_key == "chatgpt":
-		if SingletonObject.chatgpt_model_manager == null:
-			return []
-		var chatgpt_result: Dictionary = await SingletonObject.chatgpt_model_manager.fetch_available_models(get_tree())
-		if not chatgpt_result.get("success", false):
-			push_warning("[PreferencesPopup] ChatGPT model discovery failed: %s" % str(chatgpt_result.get("error", "Unknown error")))
-			return []
-		var discovered: Array = chatgpt_result.get("models", [])
-		return discovered
-
 	var http := HTTPRequest.new()
 	add_child(http)
 

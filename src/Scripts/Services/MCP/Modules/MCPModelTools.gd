@@ -138,7 +138,7 @@ func register_tools() -> void:
 	, "models")
 
 	server._register_tool("minerva_refresh_chatgpt_models",
-		"Discover ChatGPT/Codex models and refresh metadata for selected models. Returns available models without registering them; use minerva_add_model to select a model.",
+		"Refresh available ChatGPT models for the current connection, bypassing the five-minute cache. Reports last refresh, staleness and errors. Use minerva_add_model to register a choice and minerva_list_models to list registered models.",
 		{
 			"type": "object",
 			"properties": {},
@@ -425,12 +425,10 @@ func _list_models(args: Dictionary) -> Dictionary:
 
 
 func _refresh_chatgpt_models() -> Dictionary:
-	if SingletonObject.chatgpt_model_manager == null:
+	var manager: ChatGPTModelManager = SingletonObject.chatgpt_model_manager
+	if manager == null:
 		return MCPToolUtils.error("ChatGPT model manager not initialized")
-	var result: Dictionary = await SingletonObject.chatgpt_model_manager.refresh_from_account(SingletonObject.get_tree())
-	if not result.get("success", false):
-		return MCPToolUtils.error(str(result.get("error", "ChatGPT model refresh failed")))
-	return result
+	return await manager.refresh_from_account()
 
 
 func _chatgpt_image_gen(args: Dictionary) -> Dictionary:
@@ -512,7 +510,7 @@ func _resolve_chatgpt_image_provider(args: Dictionary) -> Dictionary:
 			return {"error": "model_id %d is not a ChatGPT model" % model_id}
 		return {"provider": provider}
 
-	var manager = SingletonObject.chatgpt_model_manager
+	var manager: ChatGPTModelManager = SingletonObject.chatgpt_model_manager
 	var model_name := str(args.get("model_name", "")).strip_edges()
 	if manager != null and not model_name.is_empty():
 		for config in manager.models:
@@ -522,15 +520,14 @@ func _resolve_chatgpt_image_provider(args: Dictionary) -> Dictionary:
 
 	if manager != null:
 		for config in manager.models:
-			if _chatgpt_config_supports_image_generation(config):
-				return {"provider": _provider_from_chatgpt_config(config)}
-		for config in manager.models:
-			if "image" in config.get("input_modalities", []):
+			if ChatGPTModelManager.supports_image_generation(config):
 				return {"provider": _provider_from_chatgpt_config(config)}
 		if not manager.models.is_empty():
 			return {"provider": _provider_from_chatgpt_config(manager.models[0])}
 
-	return {"provider": SingletonObject.ChatGPTProviderScript.new()}
+	var fallback := SingletonObject.ChatGPTProviderScript.new()
+	fallback.catalog_manager = manager
+	return {"provider": fallback}
 
 
 func _provider_from_chatgpt_config(config: Dictionary) -> ChatGPTProvider:
@@ -541,7 +538,8 @@ func _provider_from_chatgpt_config(config: Dictionary) -> ChatGPTProvider:
 			return provider
 		if provider != null:
 			provider.free()
-	var fallback: ChatGPTProvider = SingletonObject.ChatGPTProviderScript.create_from_config(config)
+	var manager: ChatGPTModelManager = SingletonObject.chatgpt_model_manager
+	var fallback: ChatGPTProvider = SingletonObject.ChatGPTProviderScript.create_from_config(config, manager)
 	return fallback
 
 
@@ -550,34 +548,6 @@ func _chatgpt_config_matches_name(config: Dictionary, model_name: String) -> boo
 	for key in ["model_name", "display_name", "catalog_key"]:
 		if str(config.get(key, "")).to_lower() == needle:
 			return true
-	return false
-
-
-func _chatgpt_config_supports_image_generation(config: Dictionary) -> bool:
-	var tool_lists := [
-		config.get("experimental_supported_tools", []),
-		config.get("supported_tools", []),
-		config.get("tools", []),
-	]
-	var raw: Dictionary = config.get("raw_model_info", {})
-	tool_lists.append(raw.get("experimental_supported_tools", []))
-	tool_lists.append(raw.get("supported_tools", []))
-	tool_lists.append(raw.get("tools", []))
-	for tools in tool_lists:
-		if not tools is Array:
-			continue
-		for tool in tools:
-			if _chatgpt_tool_is_image_generation(tool):
-				return true
-	return false
-
-
-func _chatgpt_tool_is_image_generation(tool: Variant) -> bool:
-	if tool is String:
-		return str(tool).to_lower() == "image_generation"
-	if tool is Dictionary:
-		var tool_name := str(tool.get("type", tool.get("name", ""))).to_lower()
-		return tool_name == "image_generation"
 	return false
 
 

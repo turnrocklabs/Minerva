@@ -8,6 +8,7 @@ const CHATGPT_BASE_URL = "https://chatgpt.com/backend-api"
 const CODEX_ENDPOINT = "/codex/responses"
 const ChatGPTAuthScript = preload("res://Scripts/Services/Providers/ChatGPT/ChatGPTAuth.gd")
 const GENERATED_IMAGES_DIR := "user://chatgpt_generated_images"
+const CONNECTION_CHANGED_MESSAGE := "ChatGPT connection changed during this turn. Send a new message to use the current connection."
 
 ## System prompt to send with the request (set by ChatPane)
 var system_prompt: String
@@ -37,12 +38,13 @@ var apply_patch_tool_type: Variant = null
 var experimental_supported_tools: Array = []
 var supports_image_generation: bool = false
 var raw_model_info: Dictionary = {}
+var catalog_manager: ChatGPTModelManager
 
 ## Shared auth instance (set from PreferencesPopup or singleton)
-static var auth: RefCounted = null
+static var auth: ChatGPTAuth = null
 
 
-static func get_auth() -> RefCounted:
+static func get_auth() -> ChatGPTAuth:
 	if auth == null:
 		auth = ChatGPTAuthScript.new()
 	return auth
@@ -96,10 +98,13 @@ func format_tools_for_request() -> Array:
 func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}) -> BotResponse:
 	var reasoning_options := model_reasoning_params(additional_params)
 	if not reasoning_options.success:
-		return generation_options_failure(reasoning_options)
+		var failure := generation_options_failure(reasoning_options)
+		failure.complete = false
+		return failure
 	additional_params = reasoning_options.values
 	var bot_response := BotResponse.new()
 	bot_response.provider = self
+	bot_response.complete = false
 
 	var chatgpt_auth := get_auth()
 
@@ -111,6 +116,9 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 		bot_response.error = "ChatGPT not connected. Please connect via Preferences."
 		SingletonObject.chat_completed.emit(bot_response)
 		return bot_response
+	var generation := chatgpt_auth.connection_generation
+	var can_send := func() -> bool:
+		return chatgpt_auth.connection_generation == generation and chatgpt_auth.is_authenticated()
 
 	# Refresh token if needed
 	var scene_tree := _get_scene_tree()
@@ -119,6 +127,10 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 		SingletonObject.chat_completed.emit(bot_response)
 		return bot_response
 	var token_valid: bool = await chatgpt_auth.ensure_valid_token(scene_tree)
+	if not can_send.call():
+		bot_response.error = CONNECTION_CHANGED_MESSAGE
+		SingletonObject.chat_completed.emit(bot_response)
+		return bot_response
 	if not token_valid:
 		bot_response.error = "ChatGPT token expired. Please reconnect via Preferences."
 		SingletonObject.chat_completed.emit(bot_response)
@@ -135,6 +147,11 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 					input_items.append(_convert_content_types(sub_item))
 		elif item != null:
 			input_items.append(_convert_content_types(item))
+	var missing_modality := _unsupported_input_modality(input_items)
+	if not missing_modality.is_empty():
+		bot_response.error = "%s does not accept %s input. Change the input or select another model." % [display_name, missing_modality]
+		SingletonObject.chat_completed.emit(bot_response)
+		return bot_response
 
 	# Build request body — instructions is always required by the backend
 	var instructions: String = system_prompt if not system_prompt.is_empty() else "You are a helpful AI assistant."
@@ -144,8 +161,9 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 		"input": input_items,
 		"store": false,
 		"stream": true,
-		"include": ["reasoning.encrypted_content"],
 	}
+	if is_reasoning_model:
+		request_body["include"] = ["reasoning.encrypted_content"]
 	var cache_id := _prompt_cache_chat_id()
 	if not cache_id.is_empty():
 		request_body["prompt_cache_key"] = cache_id
@@ -182,11 +200,23 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 		headers.append("session-id: %s" % cache_id)
 
 	var response := await make_request(url, HTTPClient.METHOD_POST, body_str, headers)
-
-	bot_response = _parse_sse_response(response)
+	if not can_send.call():
+		bot_response.error = CONNECTION_CHANGED_MESSAGE
+	else:
+		bot_response = _parse_sse_response(response)
+		var error_code: String = bot_response.get_meta("error_code", "")
+		if catalog_manager != null and (response.response_code in [401, 403, 404]
+				or error_code in ["model_not_found", "model_not_available", "model_access_denied"]):
+			catalog_manager.refresh_catalog(true)
 
 	SingletonObject.chat_completed.emit(bot_response)
 	return bot_response
+
+
+func _can_send_request(headers: Array[String]) -> bool:
+	var chatgpt_auth := get_auth()
+	return chatgpt_auth.is_authenticated() and ("Authorization: Bearer %s" % chatgpt_auth.access_token) in headers \
+		and ("ChatGPT-Account-ID: %s" % chatgpt_auth.account_id) in headers
 
 
 func _get_scene_tree() -> SceneTree:
@@ -249,9 +279,10 @@ func _build_reasoning_options() -> Dictionary:
 
 
 func _build_text_options() -> Dictionary:
-	if not support_verbosity or default_verbosity == null:
+	if not support_verbosity or not default_verbosity is String:
 		return {}
-	return {"verbosity": str(default_verbosity)}
+	var verbosity: String = default_verbosity
+	return {"verbosity": verbosity} if not verbosity.is_empty() else {}
 
 
 func _valid_reasoning_summary(summary: String) -> String:
@@ -269,8 +300,13 @@ func uses_reasoning_effort_picker() -> bool:
 func reasoning_effort_levels() -> Array:
 	var levels: Array = []
 	for preset: Variant in supported_reasoning_levels:
-		if preset is Dictionary and preset.has("effort"):
-			levels.append(str(preset["effort"]))
+		if preset is Dictionary:
+			var preset_config: Dictionary = preset
+			var effort: Variant = preset_config.get("effort")
+			if effort is String:
+				levels.append(effort)
+	if levels.is_empty() and not reasoning_effort.is_empty():
+		levels.append(reasoning_effort)
 	return levels
 
 
@@ -288,6 +324,7 @@ func default_reasoning_effort() -> String:
 func _parse_sse_response(response: RequestResults) -> BotResponse:
 	var bot_response := BotResponse.new()
 	bot_response.provider = self
+	bot_response.complete = false
 
 	if not response.success:
 		bot_response.error = response.message
@@ -299,31 +336,18 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 
 	if response.response_code < 200 or response.response_code > 299:
 		var err_body := response.body.get_string_from_utf8()
-		var err_json = JSON.parse_string(err_body)
+		var err_json: Variant = JSON.parse_string(err_body)
+		var err_data: Dictionary = err_json if err_json is Dictionary else {}
+		var http_error: Variant = err_data.get("error", err_data)
 
 		# Check for rate limiting first
 		if response.response_code == 429:
 			bot_response.is_rate_limited = true
 			bot_response.rate_limit_retry_after = parse_retry_after(response.headers)
-			bot_response.error = "Rate limited by ChatGPT"
-			print("[ChatGPT] Rate limited (HTTP 429, retry_after: %s)" % bot_response.rate_limit_retry_after)
+			_set_response_error(bot_response, http_error, "ChatGPT usage limit reached. Check usage in ChatGPT settings.")
 			return bot_response
 
-		if err_json is Dictionary:
-			var err_msg = ""
-			if "error" in err_json:
-				var err_obj = err_json["error"]
-				if err_obj is Dictionary:
-					err_msg = err_obj.get("message", str(err_obj))
-				else:
-					err_msg = str(err_obj)
-			elif "message" in err_json:
-				err_msg = err_json["message"]
-			else:
-				err_msg = err_body
-			bot_response.error = err_msg
-		else:
-			bot_response.error = "ChatGPT API error (HTTP %d)" % response.response_code
+		_set_response_error(bot_response, http_error, "ChatGPT API error (HTTP %d)" % response.response_code)
 		return bot_response
 
 	# Parse SSE events from the response body
@@ -333,6 +357,7 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 	var prompt_tokens := 0
 	var completion_tokens := 0
 	var generated_image: Image = null
+	var completed := false
 
 	# Track function call metadata from output_item events (name, call_id)
 	# since function_call_arguments.done may have name=null (known OpenAI API bug)
@@ -356,9 +381,10 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 			if data_str == "[DONE]":
 				continue
 
-			var data = JSON.parse_string(data_str)
-			if data == null or not data is Dictionary:
+			var parsed_event: Variant = JSON.parse_string(data_str)
+			if not parsed_event is Dictionary:
 				continue
+			var data: Dictionary = parsed_event
 
 			# Extract response ID
 			if response_id.is_empty() and "id" in data:
@@ -432,8 +458,17 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 						bot_response.add_tool_call(call_id, func_name, args)
 
 				"response.completed", "response.done":
-					var resp = data.get("response", data)
-					if resp is Dictionary:
+					var event_response: Variant = data.get("response")
+					if event_response is Dictionary:
+						var resp: Dictionary = event_response
+						var status: String = str(resp.get("status", ""))
+						if status == "incomplete":
+							_set_incomplete_error(bot_response, resp)
+							return bot_response
+						if status != "completed" and (event_type != "response.completed" or not status.is_empty()):
+							_set_response_error(bot_response, resp.get("error"), "ChatGPT ended the response with status %s." % status)
+							return bot_response
+						completed = true
 						if response_id.is_empty() and "id" in resp:
 							response_id = resp["id"]
 						var response_usage: Variant = resp.get("usage", {})
@@ -489,6 +524,26 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 										if image != null:
 											generated_image = image
 
+				"response.failed", "response.cancelled", "error":
+					var failed: Variant = data.get("response", data)
+					var details: Variant = null
+					if failed is Dictionary:
+						var failure: Dictionary = failed
+						details = failure.get("error", failure)
+					_set_response_error(bot_response, details, "ChatGPT did not complete the response.")
+					return bot_response
+
+				"response.incomplete":
+					var incomplete: Variant = data.get("response")
+					var incomplete_event: Dictionary = incomplete if incomplete is Dictionary else {}
+					_set_incomplete_error(bot_response, incomplete_event)
+					return bot_response
+
+	if not completed:
+		_set_response_error(bot_response, null, "The ChatGPT stream ended before the response completed.")
+		return bot_response
+
+	bot_response.complete = true
 	bot_response.text = "".join(text_parts)
 	if generated_image != null:
 		bot_response.image = generated_image
@@ -521,6 +576,59 @@ func _parse_sse_response(response: RequestResults) -> BotResponse:
 	bot_response.completion_tokens = completion_tokens
 
 	return bot_response
+
+
+func _set_response_error(response: BotResponse, detail: Variant, fallback: String) -> void:
+	response.tool_calls.clear()
+	response.error = fallback
+	if detail is String:
+		var error_text: String = detail
+		if not error_text.is_empty():
+			response.error = error_text
+	elif detail is Dictionary:
+		var error_data: Dictionary = detail
+		var raw_message: Variant = error_data.get("message")
+		var message: String = raw_message if raw_message is String else ""
+		if not message.is_empty():
+			response.error = message
+		var raw_code: Variant = error_data.get("code")
+		var code: String = raw_code if raw_code is String else ""
+		if not code.is_empty():
+			response.set_meta("error_code", code)
+			if code in ["rate_limit_exceeded", "usage_limit_reached", "subscription_sharing_usage_limit_exceeded"]:
+				response.is_rate_limited = true
+
+
+func _set_incomplete_error(response: BotResponse, event: Dictionary) -> void:
+	var details: Variant = event.get("incomplete_details")
+	var incomplete: Dictionary = details if details is Dictionary else {}
+	var raw_reason: Variant = incomplete.get("reason")
+	var reason: String = raw_reason if raw_reason is String else ""
+	var message := "ChatGPT returned an incomplete response."
+	if not reason.is_empty():
+		message = "ChatGPT returned an incomplete response (%s)." % reason
+	_set_response_error(response, null, message)
+
+
+func _unsupported_input_modality(items: Array) -> String:
+	for item: Variant in items:
+		if not item is Dictionary:
+			continue
+		var message: Dictionary = item
+		var raw_content: Variant = message.get("content")
+		if not raw_content is Array:
+			continue
+		var content: Array = raw_content
+		for part: Variant in content:
+			if not part is Dictionary:
+				continue
+			var block: Dictionary = part
+			var kind: String = str(block.get("type", ""))
+			if kind in ["input_text", "input_image", "input_audio", "input_video", "input_file"]:
+				var modality := kind.trim_prefix("input_")
+				if modality not in input_modalities:
+					return modality
+	return ""
 
 
 func _image_from_generation_item(item: Dictionary) -> Image:
@@ -749,8 +857,9 @@ func continue_partial_response(_partial_chi: ChatHistoryItem):
 # Dynamic Model Factory
 # ============================================================================
 
-static func create_from_config(config: Dictionary) -> ChatGPTProvider:
+static func create_from_config(config: Dictionary, manager: ChatGPTModelManager = null) -> ChatGPTProvider:
 	var p := ChatGPTProvider.new()
+	p.catalog_manager = manager
 	p.model_name = config.get("model_name", p.model_name)
 	p.display_name = config.get("display_name", p.model_name)
 	p.short_name = config.get("short_name", "CG")
@@ -771,7 +880,7 @@ static func create_from_config(config: Dictionary) -> ChatGPTProvider:
 	p.experimental_supported_tools = config.get("experimental_supported_tools", [])
 	p.raw_model_info = config.get("raw_model_info", {})
 	p.is_reasoning_model = not p.supported_reasoning_levels.is_empty() or not p.reasoning_effort.is_empty()
-	p.supports_image_generation = "image" in p.input_modalities
+	p.supports_image_generation = ChatGPTModelManager.supports_image_generation(config)
 	var max_ctx = config.get("max_context_window", config.get("context_window", null))
 	if max_ctx != null:
 		p.default_context = int(max_ctx)
