@@ -5,6 +5,7 @@ var tab_reference = null
 
 
 func _ready() -> void:
+	super._ready()
 	#SingletonObject.associated_notes_tab.connect(_on_associated_notes_tab)
 	SingletonObject.pop_up_new_drawer_tab.connect(_pop_up_new_tab_Drawer)
 

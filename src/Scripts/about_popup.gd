@@ -2,6 +2,7 @@ extends PersistentWindow
 class_name AboutPopup
 
 func _ready():
+	super._ready()
 	var file = FileAccess.open("res://README.md", FileAccess.READ)
 	if file:
 		%AboutScriptMarkdownLabel._set_markdown_text(file.get_as_text())

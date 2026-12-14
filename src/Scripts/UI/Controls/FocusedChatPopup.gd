@@ -47,10 +47,10 @@ var _edits := 0
 
 
 func _ready() -> void:
-	super._ready()
 	title = "Create Focused Chat"
 	size = Vector2i(960, 680)
 	min_size = Vector2i(800, 550)
+	super._ready()
 	_build_ui()
 
 
