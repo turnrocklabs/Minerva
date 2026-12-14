@@ -472,8 +472,12 @@ func initialize_mcp() -> void:
 		var runner := preload("res://Scripts/Services/MCP/MCPServerRunner.gd").new()
 		for server_config in auto_servers:
 			var sname: String = server_config.name
-			# Try to start the process (no-op if already running or not installed)
-			var start_err := runner.start_server(sname)
+			# Update, then start the process (no-op if already running or not installed)
+			var outcome: Dictionary = await runner.update_and_start(sname)
+			var update: MCPServerUpdater.Result = outcome.update
+			if update and update.worth_showing():
+				create_toast_notification(update.describe(MCPKnownServers.get_display_name(sname)), update.toast_type())
+			var start_err: Error = outcome.error
 			if start_err == OK:
 				print("[MCP] Auto-started server process: %s" % sname)
 			elif start_err == ERR_ALREADY_IN_USE:

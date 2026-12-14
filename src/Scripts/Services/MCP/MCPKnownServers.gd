@@ -16,12 +16,14 @@ class KnownServer:
 	var validation_file: String  # File to check for valid installation
 	var startup_module: String  # Python -m module for starting
 	var startup_args: Array  # Extra args for startup command
+	## Repo path -> note shown when an update changes it (code the server does not load itself).
+	var client_paths: Dictionary
 
 	func _init(p_display: String = "", p_desc: String = "", p_type: String = "http",
 			p_port: int = 0, p_repo: String = "", p_installable: bool = false,
 			p_endpoint: String = "/mcp", p_folder: String = "",
 			p_validation: String = "", p_module: String = "",
-			p_startup_args: Array = []) -> void:
+			p_startup_args: Array = [], p_client_paths: Dictionary = {}) -> void:
 		display_name = p_display
 		description = p_desc
 		default_type = p_type
@@ -33,6 +35,7 @@ class KnownServer:
 		validation_file = p_validation
 		startup_module = p_module
 		startup_args = p_startup_args
+		client_paths = p_client_paths
 
 
 ## Registry of all known servers (keyed by server name).
@@ -66,7 +69,9 @@ static var SERVERS: Dictionary = {
 		"https://github.com/ipeerbhai/HumanWeb.git",
 		true, "/mcp", "HumanWeb",
 		"src/Library/cobrowser_service.py", "uvicorn",
-		["src.Library.cobrowser_service:app", "--host", "0.0.0.0"]
+		["src.Library.cobrowser_service:app", "--host", "0.0.0.0"],
+		{"src/extension-cobrowser":
+			"The browser extension changed: run Cobrowser > Install extension again."}
 	),
 }
 
@@ -119,6 +124,12 @@ static func get_folder_name(name: String) -> String:
 static func get_validation_file(name: String) -> String:
 	var server = get_server(name)
 	return server.validation_file if server else ""
+
+
+## Repo path -> note for files an update can change outside the server process
+static func get_client_paths(name: String) -> Dictionary:
+	var server = get_server(name)
+	return server.client_paths if server else {}
 
 
 ## Check if a known server is installable

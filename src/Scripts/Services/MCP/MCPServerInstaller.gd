@@ -241,7 +241,7 @@ func install_servers(base_path: String, servers: Array) -> Dictionary:
 			"Installing %s package..." % server)
 		log_message.emit("Installing package with pip...", false)
 
-		var install_success := _install_package(server_dir, server)
+		var install_success := install_dependencies(server_dir, server)
 		if not install_success:
 			server_result.error = "Failed to install package"
 			results.servers[server] = server_result
@@ -273,15 +273,11 @@ func _get_server_folder_name(server: String) -> String:
 
 
 func _clone_repo(repo_url: String, target_dir: String) -> bool:
-	# Check if directory already exists with a .git folder
 	if DirAccess.dir_exists_absolute(target_dir.path_join(".git")):
-		log_message.emit("Repository already exists, pulling latest...", false)
-		# Try to pull latest
-		var pull_output: Array = []
-		var pull_exit_code := OS.execute("git", ["-C", target_dir, "pull"], pull_output, true)
-		if pull_output.size() > 0:
-			log_message.emit(pull_output[0].strip_edges(), false)
-		return pull_exit_code == 0
+		log_message.emit("Repository already exists, checking for updates...", false)
+		var update := MCPServerUpdater.update(target_dir, {}, Callable())
+		log_message.emit(update.describe(target_dir.get_file()), not update.problem.is_empty())
+		return true
 
 	# Clone fresh
 	var output: Array = []
@@ -313,7 +309,7 @@ func _create_venv(server_dir: String) -> bool:
 	return exit_code == 0
 
 
-func _install_package(server_dir: String, server_name: String = "") -> bool:
+func install_dependencies(server_dir: String, server_name: String = "") -> bool:
 	var pip := _get_pip_in_venv(server_dir)
 
 	# First upgrade pip

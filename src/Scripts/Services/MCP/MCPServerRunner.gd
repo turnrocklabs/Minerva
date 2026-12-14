@@ -15,6 +15,9 @@ var _running_servers: Dictionary = {}
 ## Path to PID files directory
 var _pid_dir: String = ""
 
+## Servers whose pre-start update is in progress
+var _updating: Dictionary = {}
+
 
 func _init() -> void:
 	# Create PID directory in user data
@@ -120,6 +123,37 @@ func start_server(server_name: String) -> Error:
 
 	server_started.emit(server_name, pid)
 	return OK
+
+
+## Brings an installed git checkout up to its upstream on a worker thread,
+## then starts it. Returns {"error": Error, "update": MCPServerUpdater.Result
+## or null when no update was attempted}. Awaitable from the main thread.
+func update_and_start(server_name: String) -> Dictionary:
+	if is_server_running(server_name) or _updating.has(server_name):
+		server_error.emit(server_name, "Server already running")
+		return {"error": ERR_ALREADY_IN_USE, "update": null}
+	var config := MCPConfig.new()
+	config.load_config()
+	var install_path := config.get_installation_path(server_name)
+	if install_path.is_empty() or not MCPKnownServers.is_known(server_name):
+		return {"error": start_server(server_name), "update": null}
+
+	_updating[server_name] = true
+	var installer := MCPServerInstallerScript.new()
+	var client_paths := MCPKnownServers.get_client_paths(server_name)
+	var outcome := {}
+	var task := WorkerThreadPool.add_task(func() -> void:
+		outcome.update = MCPServerUpdater.update(
+			install_path, client_paths, installer.install_dependencies.bind(server_name)))
+	var tree := Engine.get_main_loop() as SceneTree
+	while not WorkerThreadPool.is_task_completed(task):
+		await tree.process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	_updating.erase(server_name)
+
+	var update: MCPServerUpdater.Result = outcome.update
+	print("[MCPServerRunner] %s" % update.describe(MCPKnownServers.get_display_name(server_name)))
+	return {"error": start_server(server_name), "update": update}
 
 
 ## Stop a server process
