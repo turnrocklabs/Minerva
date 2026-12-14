@@ -15,8 +15,8 @@ var _running_servers: Dictionary = {}
 ## Path to PID files directory
 var _pid_dir: String = ""
 
-## Servers whose pre-start update is in progress
-var _updating: Dictionary = {}
+## Servers whose pre-start update is in progress, across every runner
+static var _updating: Dictionary = {}
 
 
 func _init() -> void:
@@ -127,9 +127,12 @@ func start_server(server_name: String) -> Error:
 
 ## Brings an installed git checkout up to its upstream on a worker thread,
 ## then starts it. Returns {"error": Error, "update": MCPServerUpdater.Result
-## or null when no update was attempted}. Awaitable from the main thread.
+## or null when no update was attempted}. ERR_BUSY means another update of
+## this server is still running and will start it. Awaitable from the main thread.
 func update_and_start(server_name: String) -> Dictionary:
-	if is_server_running(server_name) or _updating.has(server_name):
+	if _updating.has(server_name):
+		return {"error": ERR_BUSY, "update": null}
+	if is_server_running(server_name):
 		server_error.emit(server_name, "Server already running")
 		return {"error": ERR_ALREADY_IN_USE, "update": null}
 	var config := MCPConfig.new()

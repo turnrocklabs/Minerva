@@ -41,6 +41,7 @@ static var SERVER_DESCRIPTIONS: Dictionary:
 ## `conda info --envs` reads every environment, the others just print a line.
 const CONDA_TIMEOUT_S := 10.0
 const PROBE_TIMEOUT_S := 5.0
+const PIP_TIMEOUT_S := 900
 
 var _is_installing := false
 
@@ -213,7 +214,7 @@ func install_servers(base_path: String, servers: Array) -> Dictionary:
 			"Cloning %s repository..." % server)
 		log_message.emit("Cloning %s from %s" % [server, REPOS[server]], false)
 
-		var clone_success := _clone_repo(REPOS[server], server_dir)
+		var clone_success := _clone_repo(REPOS[server], server_dir, server)
 		if not clone_success:
 			server_result.error = "Failed to clone repository"
 			results.servers[server] = server_result
@@ -272,11 +273,11 @@ func _get_server_folder_name(server: String) -> String:
 	return MCPKnownServers.get_folder_name(server)
 
 
-func _clone_repo(repo_url: String, target_dir: String) -> bool:
+func _clone_repo(repo_url: String, target_dir: String, server_name: String) -> bool:
 	if DirAccess.dir_exists_absolute(target_dir.path_join(".git")):
 		log_message.emit("Repository already exists, checking for updates...", false)
-		var update := MCPServerUpdater.update(target_dir, {}, Callable())
-		log_message.emit(update.describe(target_dir.get_file()), not update.problem.is_empty())
+		var update := MCPServerUpdater.update(target_dir, MCPKnownServers.get_client_paths(server_name), Callable())
+		log_message.emit(update.describe(MCPKnownServers.get_display_name(server_name)), not update.problem.is_empty())
 		return true
 
 	# Clone fresh
@@ -311,35 +312,33 @@ func _create_venv(server_dir: String) -> bool:
 
 func install_dependencies(server_dir: String, server_name: String = "") -> bool:
 	var pip := _get_pip_in_venv(server_dir)
+	log_message.emit("Upgrading pip...", false)
+	_pip(pip, ["install", "--upgrade", "pip"])
 
-	# First upgrade pip
-	var output: Array = []
-	var exit_code := OS.execute(pip, ["install", "--upgrade", "pip"], output, true)
-	if output.size() > 0:
-		log_message.emit("Upgrading pip...", false)
-
-	# Determine installation method based on server
-	output = []
+	var args: Array[String] = ["install", "-e", server_dir]
 	if server_name == "cobrowser":
 		# HumanWeb uses requirements.txt in src/ directory
 		var requirements_path := server_dir.path_join("src").path_join("requirements.txt")
-		if FileAccess.file_exists(requirements_path):
-			log_message.emit("Installing from requirements.txt...", false)
-			exit_code = OS.execute(pip, ["install", "-r", requirements_path], output, true)
-		else:
+		if not FileAccess.file_exists(requirements_path):
 			log_message.emit("ERROR: requirements.txt not found at " + requirements_path, true)
 			return false
-	else:
-		# Standard editable install for nudge and codetools
-		exit_code = OS.execute(pip, ["install", "-e", server_dir], output, true)
+		log_message.emit("Installing from requirements.txt...", false)
+		args = ["install", "-r", requirements_path]
+	return _pip(pip, args)
 
-	if output.size() > 0:
-		for line in output:
-			var trimmed: String = str(line).strip_edges()
-			if not trimmed.is_empty():
-				log_message.emit(trimmed, exit_code != 0)
 
-	return exit_code == 0
+func _pip(pip: String, args: Array[String]) -> bool:
+	var argv: Array[String] = [pip]
+	argv.append_array(args)
+	var run: Dictionary = SetupExecutors.spawn(argv, PIP_TIMEOUT_S)
+	var ok: bool = run.get("exit_code", -1) == 0
+	for stream in [run.get("stdout", ""), run.get("stderr", "")]:
+		for line in str(stream).split("\n", false):
+			if not line.strip_edges().is_empty():
+				log_message.emit(line.strip_edges(), not ok)
+	if run.get("timed_out", false):
+		log_message.emit("pip did not finish within %d s" % PIP_TIMEOUT_S, true)
+	return ok
 
 
 func _get_python_executable() -> String:

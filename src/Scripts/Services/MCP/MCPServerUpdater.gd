@@ -8,7 +8,7 @@ extends RefCounted
 const DEPENDENCY_FILES: PackedStringArray = [
 	"requirements.txt", "src/requirements.txt", "pyproject.toml",
 ]
-const FETCH_TIMEOUT_S := 60
+const FETCH_TIMEOUT_S := 30
 const LOCAL_GIT_TIMEOUT_S := 15
 
 
@@ -28,16 +28,13 @@ class Result:
 	func worth_showing() -> bool:
 		return updated or not problem.is_empty() or not notes.is_empty()
 
-	func toast_type() -> int:
-		return ToastNotification.Type.SUCCESS if problem.is_empty() else ToastNotification.Type.WARNING
-
 	func describe(display_name: String) -> String:
 		var text := ""
 		if updated:
 			text = "%s: updated %s → %s (%d commit%s)" % [
 				display_name, old_sha.left(7), new_sha.left(7), commits, "" if commits == 1 else "s"]
 		elif not problem.is_empty():
-			text = "%s: not updated (%s); starting %s" % [
+			text = "%s: not updated (%s); kept at %s" % [
 				display_name, problem, new_sha.left(7) if not new_sha.is_empty() else "the installed copy"]
 		else:
 			text = "%s: up to date at %s" % [display_name, new_sha.left(7)]
@@ -48,7 +45,8 @@ class Result:
 
 ## client_paths maps a repo-relative path to the note shown when an update
 ## changes it. reinstall(install_path) -> bool reinstalls dependencies; when it
-## is not valid, dependency changes are left to the caller.
+## is not valid, dependency changes are left to the caller. A git step that
+## cannot complete stops the update rather than being read as "no change".
 static func update(install_path: String, client_paths: Dictionary, reinstall: Callable) -> Result:
 	var result := Result.new()
 	if not DirAccess.dir_exists_absolute(install_path.path_join(".git")):
@@ -57,61 +55,100 @@ static func update(install_path: String, client_paths: Dictionary, reinstall: Ca
 
 	var head := _git(install_path, ["rev-parse", "HEAD"])
 	if head.exit_code != 0:
-		result.problem = "git is unavailable: %s" % _first_line(head)
+		result.problem = "git could not read it: %s" % _reason(head)
 		return result
 	result.old_sha = head.stdout.strip_edges()
 	result.new_sha = result.old_sha
 
-	if not _git(install_path, ["status", "--porcelain", "--untracked-files=no"]).stdout.strip_edges().is_empty():
+	var status := _git(install_path, ["status", "--porcelain", "--untracked-files=no"])
+	if status.exit_code != 0:
+		result.problem = "could not check it for local changes: %s" % _reason(status)
+		return result
+	if not status.stdout.strip_edges().is_empty():
 		result.problem = "it has local changes"
 		return result
-	var upstream := _git(install_path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
-	if upstream.exit_code != 0:
+	var upstream_run := _git(install_path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+	if upstream_run.exit_code != 0:
 		result.problem = "its branch tracks no upstream"
 		return result
+	var upstream := upstream_run.stdout.strip_edges()
 
 	var fetch := _git(install_path, ["-c", "credential.interactive=false", "fetch", "--quiet"], FETCH_TIMEOUT_S)
 	if fetch.exit_code != 0:
-		result.problem = "could not check for updates: %s" % (
-			"timed out" if fetch.timed_out else _first_line(fetch))
+		result.problem = "could not check for updates: %s" % _reason(fetch)
 		return result
 
-	var target := _git(install_path, ["rev-parse", "@{u}"]).stdout.strip_edges()
+	var target_run := _git(install_path, ["rev-parse", "@{u}"])
+	if target_run.exit_code != 0:
+		result.problem = "could not read %s: %s" % [upstream, _reason(target_run)]
+		return result
+	var target := target_run.stdout.strip_edges()
 	if target == result.old_sha:
 		return result
-	if _git(install_path, ["merge-base", "--is-ancestor", "HEAD", "@{u}"]).exit_code != 0:
-		result.problem = "it has commits that are not on %s" % upstream.stdout.strip_edges()
+	var ancestry := _git(install_path, ["merge-base", "--is-ancestor", "HEAD", target])
+	if ancestry.exit_code == 1:
+		result.problem = "it has commits that are not on %s" % upstream
+		return result
+	if ancestry.exit_code != 0:
+		result.problem = "could not compare it with %s: %s" % [upstream, _reason(ancestry)]
 		return result
 
 	var range_spec := "%s..%s" % [result.old_sha, target]
-	var dependencies_changed := _changed(install_path, range_spec, DEPENDENCY_FILES)
+	var comparisons: Array[GitRun] = [_changed(install_path, range_spec, DEPENDENCY_FILES)]
+	for path in client_paths:
+		comparisons.append(_changed(install_path, range_spec, PackedStringArray([path])))
+	for comparison in comparisons:
+		if comparison.exit_code != 0 and comparison.exit_code != 1:
+			result.problem = "could not list what %s changes: %s" % [upstream, _reason(comparison)]
+			return result
+	var dependencies_changed := comparisons[0].exit_code == 1
+	var notes: PackedStringArray = []
+	for i in client_paths.size():
+		if comparisons[i + 1].exit_code == 1:
+			notes.append(str(client_paths.values()[i]))
+
 	var merge := _git(install_path, ["merge", "--ff-only", "--quiet", target])
 	if merge.exit_code != 0:
-		result.problem = "fast-forward failed: %s" % _first_line(merge)
+		result.problem = "fast-forward failed: %s" % _reason(merge)
+		result.new_sha = _observed_head(install_path, result.new_sha)
 		return result
 
 	if dependencies_changed and reinstall.is_valid() and not reinstall.call(install_path):
-		var back := _git(install_path, ["reset", "--keep", result.old_sha])
-		result.problem = "its dependencies failed to install, so it stays at the earlier version"
-		if back.exit_code != 0:
-			result.problem = "its dependencies failed to install and returning to %s failed: %s" % [
-				result.old_sha.left(7), _first_line(back)]
-			result.new_sha = target
+		result.problem = _roll_back(install_path, result.old_sha, target, reinstall)
+		result.new_sha = _observed_head(install_path, target)
 		return result
 
 	result.updated = true
-	result.new_sha = target
+	result.new_sha = _observed_head(install_path, target)
 	result.commits = _git(install_path, ["rev-list", "--count", range_spec]).stdout.strip_edges().to_int()
-	for path in client_paths:
-		if _changed(install_path, range_spec, PackedStringArray([path])):
-			result.notes.append(str(client_paths[path]))
+	result.notes = notes
 	return result
 
 
-static func _changed(install_path: String, range_spec: String, paths: PackedStringArray) -> bool:
+## Returns the problem to report after a failed dependency install. Only a
+## checkout still at the commit this update installed is moved back.
+static func _roll_back(install_path: String, old_sha: String, target: String, reinstall: Callable) -> String:
+	if _observed_head(install_path, "") != target:
+		return "its dependencies failed to install, and the checkout changed meanwhile, so it was left as found"
+	var back := _git(install_path, ["reset", "--keep", old_sha])
+	if back.exit_code != 0:
+		return "its dependencies failed to install and returning to %s failed: %s" % [old_sha.left(7), _reason(back)]
+	if not reinstall.call(install_path):
+		return "its dependencies failed to install, and reinstalling the earlier version's dependencies also failed"
+	return "its dependencies failed to install, so it stays at the earlier version"
+
+
+static func _observed_head(install_path: String, fallback: String) -> String:
+	var head := _git(install_path, ["rev-parse", "HEAD"])
+	return head.stdout.strip_edges() if head.exit_code == 0 else fallback
+
+
+## exit_code 1 means the paths changed in range_spec, 0 that they did not;
+## anything else is a failure to compare.
+static func _changed(install_path: String, range_spec: String, paths: PackedStringArray) -> GitRun:
 	var args := PackedStringArray(["diff", "--quiet", range_spec, "--"])
 	args.append_array(paths)
-	return _git(install_path, args).exit_code == 1
+	return _git(install_path, args)
 
 
 class GitRun:
@@ -134,7 +171,9 @@ static func _git(install_path: String, args: PackedStringArray, timeout_s: int =
 	return run
 
 
-static func _first_line(run: GitRun) -> String:
+static func _reason(run: GitRun) -> String:
+	if run.timed_out:
+		return "timed out"
 	var text := run.stderr.strip_edges()
 	if text.is_empty():
 		text = run.stdout.strip_edges()

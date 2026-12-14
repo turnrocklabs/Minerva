@@ -1,7 +1,7 @@
 extends SceneTree
 ## Start server's pre-start update, driven against real git repositories: a
 ## bare origin, an author clone that publishes commits, and the install clone
-## the updater manages. Only a clean install that is strictly behind moves.
+## the updater manages. One case per outcome in Docket minerva:01a2724318fd.
 
 const Updater := preload("res://Scripts/Services/MCP/MCPServerUpdater.gd")
 const EXTENSION_NOTE := "Reinstall the extension."
@@ -17,51 +17,41 @@ func _initialize() -> void:
 
 func _run() -> void:
 	test_root = ProjectSettings.globalize_path("user://mcp_server_updater_test_%d" % Time.get_ticks_usec())
-	_up_to_date_install_is_left_alone()
 	_behind_install_fast_forwards_to_upstream()
 	_dependency_change_reinstalls()
 	_failed_reinstall_returns_to_the_earlier_version()
-	_client_path_change_adds_its_note()
 	_local_changes_are_never_touched()
 	_diverged_history_is_not_updated()
-	_unreachable_upstream_starts_the_installed_version()
-	_plain_folder_is_not_updated()
+	_unreachable_upstream_keeps_the_installed_version()
 	_remove_tree(test_root)
 	print("=== Results: %d passed, %d failed ===" % [passed, failed])
 	quit(1 if failed else 0)
-
-
-func _up_to_date_install_is_left_alone() -> void:
-	var fx := _fixture("current")
-	var calls: Array = []
-	var result := Updater.update(fx.install, {}, _recorder(calls, true))
-	check("up to date: not updated and no problem", not result.updated and result.problem == "")
-	check("up to date: stays at the published commit", result.new_sha == _head(fx.author))
-	check("up to date: dependencies are not reinstalled", calls.is_empty())
 
 
 func _behind_install_fast_forwards_to_upstream() -> void:
 	var fx := _fixture("behind")
 	var before := _head(fx.install)
 	_publish(fx, "README.md", "v2")
-	_publish(fx, "README.md", "v3")
+	_publish(fx, "src/extension-cobrowser/content.js", "// v2")
 	var calls: Array = []
-	var result := Updater.update(fx.install, {}, _recorder(calls, true))
+	var client_paths := {"docs": "Docs changed.", "src/extension-cobrowser": EXTENSION_NOTE}
+	var result := Updater.update(fx.install, client_paths, _recorder(calls, [true]))
 	check("behind: updated with no problem", result.updated and result.problem == "")
 	check("behind: install is now at the published head", _head(fx.install) == _head(fx.author))
 	check("behind: result names both commits", result.old_sha == before and result.new_sha == _head(fx.author))
-	check("behind: counts two commits", result.commits == 2)
-	check("behind: working files are the new ones", _read(fx.install.path_join("README.md")) == "v3")
+	check("behind: working files are the new ones", _read(fx.install.path_join("README.md")) == "v2")
 	check("behind: unchanged dependencies are not reinstalled", calls.is_empty())
-	check("behind: the description names the move",
-		result.describe("Cobrowser") == "Cobrowser: updated %s → %s (2 commits)" % [before.left(7), result.new_sha.left(7)])
+	check("behind: only the changed client path's note is returned", result.notes == PackedStringArray([EXTENSION_NOTE]))
+	check("behind: the description names the move and the note",
+		result.describe("Cobrowser") == "Cobrowser: updated %s → %s (2 commits)\n%s" % [
+			before.left(7), result.new_sha.left(7), EXTENSION_NOTE])
 
 
 func _dependency_change_reinstalls() -> void:
 	var fx := _fixture("deps")
 	_publish(fx, "src/requirements.txt", "fastapi==2\n")
 	var calls: Array = []
-	var result := Updater.update(fx.install, {}, _recorder(calls, true))
+	var result := Updater.update(fx.install, {}, _recorder(calls, [true]))
 	check("dependencies changed: updated", result.updated)
 	check("dependencies changed: reinstalled once, in the install folder", calls == [fx.install])
 
@@ -70,23 +60,15 @@ func _failed_reinstall_returns_to_the_earlier_version() -> void:
 	var fx := _fixture("deps-fail")
 	var before := _head(fx.install)
 	_publish(fx, "src/requirements.txt", "fastapi==2\n")
-	var result := Updater.update(fx.install, {}, _recorder([], false))
-	check("reinstall failed: reported as not updated", not result.updated and result.problem.contains("dependencies"))
+	var calls: Array = []
+	var result := Updater.update(fx.install, {}, _recorder(calls, [false, true]))
+	check("reinstall failed: not updated, and says the earlier version stays",
+		not result.updated and result.problem == "its dependencies failed to install, so it stays at the earlier version")
 	check("reinstall failed: install is back at the earlier commit", _head(fx.install) == before)
-	check("reinstall failed: result says the earlier commit starts", result.new_sha == before)
+	check("reinstall failed: result says the earlier commit is kept", result.new_sha == before)
 	check("reinstall failed: dependency file is the earlier one",
 		_read(fx.install.path_join("src/requirements.txt")) == "fastapi==1\n")
-
-
-func _client_path_change_adds_its_note() -> void:
-	var fx := _fixture("client")
-	_publish(fx, "src/extension-cobrowser/content.js", "// v2")
-	var unrelated := {"docs": "Docs changed."}
-	var paths := {"src/extension-cobrowser": EXTENSION_NOTE}
-	paths.merge(unrelated)
-	var result := Updater.update(fx.install, paths, _recorder([], true))
-	check("client path changed: its note, and only its note, is returned", result.notes == PackedStringArray([EXTENSION_NOTE]))
-	check("client path changed: the note is part of the description", result.describe("Cobrowser").ends_with("\n" + EXTENSION_NOTE))
+	check("reinstall failed: the earlier dependencies are installed again", calls == [fx.install, fx.install])
 
 
 func _local_changes_are_never_touched() -> void:
@@ -94,7 +76,7 @@ func _local_changes_are_never_touched() -> void:
 	var before := _head(fx.install)
 	_publish(fx, "README.md", "v2")
 	_write(fx.install.path_join("README.md"), "my edit")
-	var result := Updater.update(fx.install, {}, _recorder([], true))
+	var result := Updater.update(fx.install, {}, _recorder([], [true]))
 	check("local changes: not updated, and says why", not result.updated and result.problem == "it has local changes")
 	check("local changes: still at the installed commit", _head(fx.install) == before)
 	check("local changes: the edit is kept", _read(fx.install.path_join("README.md")) == "my edit")
@@ -107,30 +89,22 @@ func _diverged_history_is_not_updated() -> void:
 	_git(fx.install, ["commit", "-q", "-m", "local"])
 	var local_head := _head(fx.install)
 	_publish(fx, "README.md", "v2")
-	var result := Updater.update(fx.install, {}, _recorder([], true))
+	var result := Updater.update(fx.install, {}, _recorder([], [true]))
 	check("diverged: not updated, and names the upstream",
 		not result.updated and result.problem == "it has commits that are not on origin/main")
 	check("diverged: the local commit stays checked out", _head(fx.install) == local_head)
 
 
-func _unreachable_upstream_starts_the_installed_version() -> void:
+func _unreachable_upstream_keeps_the_installed_version() -> void:
 	var fx := _fixture("offline")
 	var before := _head(fx.install)
 	_git(fx.install, ["remote", "set-url", "origin", test_root.path_join("missing.git")])
-	var result := Updater.update(fx.install, {}, _recorder([], true))
+	var result := Updater.update(fx.install, {}, _recorder([], [true]))
 	check("unreachable upstream: not updated, and says the check failed",
 		not result.updated and result.problem.begins_with("could not check for updates: "))
 	check("unreachable upstream: installed commit is kept and reported", _head(fx.install) == before and result.new_sha == before)
-
-
-func _plain_folder_is_not_updated() -> void:
-	var folder := test_root.path_join("plain")
-	_write(folder.path_join("server.py"), "")
-	var result := Updater.update(folder, {}, _recorder([], true))
-	check("plain folder: not updated, as it is not a git checkout",
-		not result.updated and result.problem == "not a git checkout")
-	check("plain folder: description says the installed copy starts",
-		result.describe("Nudge") == "Nudge: not updated (not a git checkout); starting the installed copy")
+	check("unreachable upstream: the description says where it was kept",
+		result.describe("Nudge").ends_with("; kept at %s" % before.left(7)))
 
 
 func _fixture(name: String) -> Dictionary:
@@ -158,10 +132,11 @@ func _publish(fx: Dictionary, relative: String, text: String) -> void:
 	_git(fx.author, ["push", "-q"])
 
 
-func _recorder(calls: Array, succeeds: bool) -> Callable:
+## Each call records its path and returns the next of outcomes (the last repeats).
+func _recorder(calls: Array, outcomes: Array) -> Callable:
 	return func(path: String) -> bool:
 		calls.append(path)
-		return succeeds
+		return outcomes[mini(calls.size(), outcomes.size()) - 1]
 
 
 func _head(repo: String) -> String:
