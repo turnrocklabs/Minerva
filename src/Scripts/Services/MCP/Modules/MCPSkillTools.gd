@@ -185,9 +185,10 @@ func register_tools() -> void:
 				},
 				"topic": {"type": "string", "description": "Exact topic key for replacing older unheard queued statuses"},
 				"summary": {"type": "string", "description": "Short display summary (21 characters)"},
+				"voice_name": {"type": "string", "description": "Optional exact voice name. Takes precedence over voice_id."},
 				"voice_id": {
 					"type": "string",
-					"description": "Optional voice ID (uses preference default if omitted)"
+					"description": "Optional voice ID or name. With neither voice argument, uses the saved voice."
 				},
 				"backend": {
 					"type": "string",
@@ -202,7 +203,8 @@ func register_tools() -> void:
 		"Synthesize speech to a persistent WAV file without playing it. Returns an absolute path. The default is user://speech; an external directory must already be approved in the calling chat's AllowedDirectories.",
 		{"type": "object", "properties": {
 			"text": {"type": "string", "description": "Text to synthesize"},
-			"voice_id": {"type": "string", "description": "Voice ID (default: voice preferences)"},
+			"voice_name": {"type": "string", "description": "Exact voice name. Takes precedence over voice_id."},
+			"voice_id": {"type": "string", "description": "Voice ID or name. With neither voice argument, uses the saved voice."},
 			"backend": {"type": "string", "description": "TTS backend (default: voice preferences)"},
 			"directory": {"type": "string", "description": "user:// folder or a previously approved write folder"}
 		}, "required": ["text"]}, "chat")
@@ -928,14 +930,18 @@ func _skill_update_instructions(arguments: Dictionary) -> Dictionary:
 
 #region Voice Handlers
 
-func _speech_voice(arguments: Dictionary, cfg: VoiceConfig) -> Dictionary:
-	var voice_id: String = arguments.get("voice_id", "")
-	if voice_id.is_empty():
-		voice_id = cfg.voice_name if not cfg.voice_name.is_empty() else cfg.voice_id
-	var backend: String = arguments.get("backend", "")
-	if backend.is_empty():
-		backend = cfg.tts_backend
-	return {"voice_id": voice_id, "backend": backend}
+func _speech_config(arguments: Dictionary, cfg: VoiceConfig) -> VoiceConfig:
+	var selected := VoiceConfig.new()
+	selected.voice_name = arguments.get("voice_name", "")
+	selected.voice_id = arguments.get("voice_id", "")
+	if selected.voice_name.is_empty() and selected.voice_id.is_empty():
+		selected.voice_name = cfg.voice_name
+		selected.voice_id = cfg.voice_id
+	selected.tts_backend = arguments.get("backend", "")
+	if selected.tts_backend.is_empty():
+		selected.tts_backend = cfg.tts_backend
+	selected.tts_volume = cfg.tts_volume
+	return selected
 
 
 func _speak(arguments: Dictionary) -> Dictionary:
@@ -943,10 +949,7 @@ func _speak(arguments: Dictionary) -> Dictionary:
 	if text.is_empty():
 		return MCPToolUtils.error("text is required")
 
-	var cfg := SingletonObject.get_voice_config()
-	var selected: Dictionary = _speech_voice(arguments, cfg)
-	var voice_id: String = selected.voice_id
-	var backend: String = selected.backend
+	var speech_cfg := _speech_config(arguments, SingletonObject.get_voice_config())
 
 	var chats: ChatPane = SingletonObject.Chats
 	if not is_instance_valid(chats):
@@ -963,10 +966,6 @@ func _speak(arguments: Dictionary) -> Dictionary:
 			audio_devices.report_failure(completion)
 		if is_instance_valid(player):
 			player.queue_free(), CONNECT_ONE_SHOT)
-	var speech_cfg := VoiceConfig.new()
-	speech_cfg.voice_id = voice_id
-	speech_cfg.tts_backend = backend
-	speech_cfg.tts_volume = cfg.tts_volume
 	var delivery: SpeechDelivery = SingletonObject.speech_delivery
 	var prepared: Dictionary = {"success": true, "log_id": "", "device": "os:" + AudioServer.output_device}
 	if delivery != null:
@@ -982,7 +981,9 @@ func _speak(arguments: Dictionary) -> Dictionary:
 			operation.finish(outcome)
 	if not outcome.success:
 		return outcome
-	outcome.merge({"message": "Speech delivery: " + str(outcome.get("delivery", "speaking")), "text_length": text.length(), "voice_id": voice_id, "backend": backend})
+	var voice: String = speech_cfg.voice_name if not speech_cfg.voice_name.is_empty() else speech_cfg.voice_id
+	outcome.merge({"message": "Speech delivery: " + str(outcome.get("delivery", "speaking")),
+		"text_length": text.length(), "voice_id": voice, "backend": speech_cfg.tts_backend})
 	return outcome
 
 
@@ -1004,15 +1005,16 @@ func _speak_to_file(arguments: Dictionary, cfg: VoiceConfig, client: VoiceServic
 		approved: Array[String], context: ExecutionContext) -> Dictionary:
 	if not arguments.get("text") is String or arguments["text"].is_empty():
 		return VoiceServiceClient.failure("invalid_request", "text is required")
-	for name: String in ["voice_id", "backend", "directory"]:
+	for name: String in ["voice_name", "voice_id", "backend", "directory"]:
 		if arguments.has(name) and not arguments[name] is String:
 			return VoiceServiceClient.failure("invalid_request", "%s must be a string" % name)
 	var directory: String = arguments.get("directory", "user://speech")
 	var permitted: Dictionary = _speech_directory(directory, approved)
 	if not permitted.success:
 		return permitted # No synthesis or directory/file creation on refusal.
-	var selected: Dictionary = _speech_voice(arguments, cfg)
-	var synthesized: Dictionary = await client.synthesize_result(arguments["text"], selected.voice_id, selected.backend)
+	var speech_cfg := _speech_config(arguments, cfg)
+	var text: String = arguments["text"]
+	var synthesized: Dictionary = await client.synthesize_auto_result(text, speech_cfg)
 	if context.is_stopped():
 		return VoiceServiceClient.failure("cancelled", "Speech file request cancelled.")
 	if not synthesized.success:
@@ -1050,8 +1052,9 @@ func _speak_to_file(arguments: Dictionary, cfg: VoiceConfig, client: VoiceServic
 		return VoiceServiceClient.failure("file_write_failed", "Speech WAV size could not be read.")
 	var bytes: int = written.get_length()
 	written.close()
+	var voice: String = speech_cfg.voice_name if not speech_cfg.voice_name.is_empty() else speech_cfg.voice_id
 	return {"success": true, "path": path, "bytes": bytes, "duration_s": stream.get_length(),
-		"voice_id": selected.voice_id, "backend": selected.backend}
+		"voice_id": voice, "backend": speech_cfg.tts_backend}
 
 
 func _list_voices(arguments: Dictionary) -> Dictionary:

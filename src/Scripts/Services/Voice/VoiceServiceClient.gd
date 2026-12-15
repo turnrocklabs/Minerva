@@ -191,24 +191,27 @@ func _inventory_for(backend: String) -> Dictionary:
 		key = ""
 	return {"voices": _voice_inventories[key]} if _voice_inventories.has(key) else {}
 
-func _check_known_voice(voice: String, backend: String) -> Dictionary:
+func _check_known_voice(voice: String, backend: String, voice_name: String = "") -> Dictionary:
 	var inventory := _inventory_for(backend)
-	if voice.is_empty() or inventory.is_empty():
+	if (voice.is_empty() and voice_name.is_empty()) or inventory.is_empty():
 		return {"success": true, "metadata_mode": "legacy"}
 	var voices: Array = inventory.voices
-	var has_name := false
-	for entry: Dictionary in voices:
-		if entry.get("name") == voice:
-			has_name = true
-	return VoiceSelection.resolve(voices, voice if has_name else "", "" if has_name else voice, backend)
+	if voice_name.is_empty():
+		# The legacy selector accepts either a name or an ID.
+		for entry: Dictionary in voices:
+			if entry.get("name") == voice:
+				voice_name = voice
+				break
+	return VoiceSelection.resolve(voices, voice_name, voice, backend)
 
-func synthesize_result(text: String, voice: String = "", backend: String = "kokoro", operation: VoiceOperation = null) -> Dictionary:
-	var selection := _check_known_voice(voice, backend)
+func synthesize_result(text: String, voice: String = "", backend: String = "kokoro", operation: VoiceOperation = null, voice_name: String = "") -> Dictionary:
+	var selection := _check_known_voice(voice, backend, voice_name)
 	if not selection.success:
 		return selection
 	var data := {"text": text, "backend": backend}
-	if not voice.is_empty():
-		data["voice_id"] = voice
+	var selector: String = voice_name if not voice_name.is_empty() else voice
+	if not selector.is_empty():
+		data["voice_id"] = selector
 	var result := await _call("voice/tts/synthesize", data, "either", 120.0, operation)
 	if not result.success:
 		return result
@@ -353,13 +356,7 @@ func transcribe_auto(audio_wav: PackedByteArray, voice_config: VoiceConfig) -> S
 func synthesize_auto_result(text: String, voice_config: VoiceConfig, operation: VoiceOperation = null) -> Dictionary:
 	if voice_config.tts_provider != VoiceConfig.TTSProvider.VOICE_SERVICE:
 		return failure("voice_disabled", "Speech synthesis is disabled.")
-	var voice: String = voice_config.voice_name if not voice_config.voice_name.is_empty() else voice_config.voice_id
-	var inventory := _inventory_for(voice_config.tts_backend)
-	if not inventory.is_empty() and (not voice_config.voice_name.is_empty() or not voice_config.voice_id.is_empty()):
-		var selection := VoiceSelection.resolve(inventory.voices, voice_config.voice_name, voice_config.voice_id, voice_config.tts_backend)
-		if not selection.success:
-			return selection
-	return await synthesize_result(text, voice, voice_config.tts_backend, operation)
+	return await synthesize_result(text, voice_config.voice_id, voice_config.tts_backend, operation, voice_config.voice_name)
 
 func synthesize_auto_playback_result(text: String, voice_config: VoiceConfig, operation: SpeechOperation, player: AudioStreamPlayer) -> Dictionary:
 	var admission := VoiceFeature.admit(operation)
@@ -374,11 +371,9 @@ func synthesize_auto_playback_result(text: String, voice_config: VoiceConfig, op
 	if not operation.output_available(player):
 		return operation.output_unavailable(player)
 	var voice: String = voice_config.voice_name if not voice_config.voice_name.is_empty() else voice_config.voice_id
-	var inventory := _inventory_for(voice_config.tts_backend)
-	if not inventory.is_empty() and not voice.is_empty():
-		var selection := VoiceSelection.resolve(inventory.voices, voice_config.voice_name, voice_config.voice_id, voice_config.tts_backend)
-		if not selection.success:
-			return selection
+	var selection := _check_known_voice(voice_config.voice_id, voice_config.tts_backend, voice_config.voice_name)
+	if not selection.success:
+		return selection
 	# The streaming backend requires an explicit voice. Preserve the legacy
 	# server-default path through the existing one-shot request when it is empty.
 	if voice.is_empty():
