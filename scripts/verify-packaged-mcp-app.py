@@ -76,7 +76,8 @@ def _required_releases(served_repositories: list[str] | None = None,
                 self.end_headers()
                 return
             try:
-                query = parse_qs(url.query, strict_parsing=True, keep_blank_values=True)
+                # Python 3.10's strict parsing rejects an absent query string.
+                query = parse_qs(url.query, strict_parsing=True, keep_blank_values=True) if url.query else {}
                 page = int(query.get("page", ["1"])[0])
                 count = int(query.get("per_page", ["100"])[0])
                 if (not url.path.startswith("/repos/") or not url.path.endswith("/releases")

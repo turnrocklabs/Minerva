@@ -43,6 +43,19 @@ def string_values(value: object) -> Iterator[str]:
             yield from string_values(child)
 
 
+def git_ignored(root: Path) -> set[Path]:
+    """Paths under src that Git ignores: they cannot be committed, so the ledger skips them.
+
+    Outside a Git work tree nothing is ignored and every file is examined.
+    """
+    result = subprocess.run(
+        ["git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", "--", "src"],
+        cwd=root, capture_output=True, text=True, check=False)
+    if result.returncode:
+        return set()
+    return {root / entry.rstrip("/") for entry in result.stdout.split("\0") if entry}
+
+
 def violations(root: Path) -> list[str]:
     findings: list[str] = []
     inventory = root / "tests/fixtures/spreadsheet-extraction-inventory.tsv"
@@ -59,8 +72,11 @@ def violations(root: Path) -> list[str]:
             findings.append(f"{row['path']}: retired implementation returned")
         if row["disposition"] == "keep-frozen" and (not path.is_file() or blob(path.read_bytes()) != row["git_blob"]):
             findings.append(f"{row['path']}: frozen B0 oracle changed or missing")
+    ignored = git_ignored(root)
     for path in sorted((root / "src").rglob("*")):
         if any(path.is_relative_to(root / excluded) for excluded in RUNTIME_EXCLUSIONS):
+            continue
+        if path in ignored or not ignored.isdisjoint(path.parents):
             continue
         name = path.relative_to(root).as_posix()
         if path.is_file() and "spreadsheet" in name.lower() and name.removesuffix(".uid") not in ALLOWED_ARTIFACTS:
