@@ -2792,6 +2792,8 @@ var _stt_transport_option: OptionButton
 var _staged_stt_transport: int = VoiceConfig.STTTransport.BUFFERED
 var _tts_provider_option: OptionButton
 var _voice_refresh_generation := 0
+var _voice_refresh_in_flight := false
+var _voice_inventory_loaded := false
 var _voice_selector: OptionButton
 var _voice_preview_btn: Button
 var _tts_backend_option: OptionButton
@@ -2932,7 +2934,6 @@ func _create_voice_tab() -> void:
 
 	tts_grid.add_child(_voice_label("Voice:"))
 	_voice_selector = _voice_option()
-	_voice_selector.add_item("(click Refresh to load voices)")
 	_voice_selector.disabled = true
 	_voice_selector.item_selected.connect(_on_voice_selected)
 	tts_grid.add_child(_voice_selector)
@@ -3169,12 +3170,11 @@ func _create_voice_tab() -> void:
 
 	tab_container.add_child(_voice_tab)
 
-	# Load saved preferences into UI
 	_voice_load_ui_from_config()
-
-	# Auto-populate voice list if Core is connected
-	if Core.client._connected:
-		_on_voice_refresh_pressed()
+	_voice_tab.visibility_changed.connect(_load_voice_inventory_if_visible)
+	visibility_changed.connect(_load_voice_inventory_if_visible)
+	Core.client.registered_with_core.connect(_load_voice_inventory_if_visible)
+	_load_voice_inventory_if_visible()
 
 
 func _voice_load_ui_from_config() -> void:
@@ -3204,8 +3204,6 @@ func _voice_load_ui_from_config() -> void:
 			_stt_transport_option.select(i)
 			break
 	_stt_transport_option.disabled = cfg.stt_provider != VoiceConfig.STTProvider.VOICE_SERVICE
-	VoiceSelection.populate_backends(_tts_backend_option, _voices_cache, cfg.tts_backend)
-
 	_whisper_fallback_check.button_pressed = cfg.whisper_fallback
 	_auto_send_check.button_pressed = cfg.auto_send_transcription
 	_tts_volume_slider.value = cfg.tts_volume
@@ -3232,8 +3230,6 @@ func _voice_load_ui_from_config() -> void:
 	_update_summary_controls_visible()
 	_populate_summary_models()
 
-	# Update TTS section visibility
-	_update_tts_section_enabled()
 	_refresh_voice_enablement_ui()
 
 	# Stream Deck settings
@@ -3259,23 +3255,31 @@ func _update_tts_section_enabled() -> void:
 	# TTS controls need both TTS enabled AND Core connected (Voice Service requires Core)
 	var tts_usable := tts_enabled and core_connected and _staged_voice_enabled
 	_tts_backend_option.disabled = not tts_usable
-	_voice_selector.disabled = not tts_usable or _voices_cache.is_empty()
 	_voice_preview_btn.disabled = not tts_usable
-	_voice_refresh_btn.disabled = not core_connected
+	_voice_refresh_btn.disabled = not core_connected or _voice_refresh_in_flight
 	_tts_volume_slider.editable = tts_enabled
 	_speak_mode_option.disabled = not tts_enabled
+	_show_voice_inventory(cfg)
 
 	# Update status label based on connection
 	if not core_connected:
 		_voice_status_label.text = "Voice service: Core not connected" if Core.has_account_configuration() else "Sign in to minerva-services to use Voice"
-	elif _voices_cache.is_empty():
-		_voice_status_label.text = "Voice service: click Refresh to load voices"
+	elif _voice_refresh_in_flight:
+		_voice_status_label.text = "Loading voices…"
+	elif not _voice_inventory_loaded:
+		_voice_status_label.text = "Voice inventory not loaded"
 
 
 ## Called when Core connects or disconnects — updates Voice tab enabled state.
-func _on_core_connection_changed(_connected: bool) -> void:
+func _on_core_connection_changed(connected: bool) -> void:
 	if not _voice_tab:
 		return
+	if not connected:
+		_voice_refresh_generation += 1
+		_voice_refresh_in_flight = false
+		_voice_inventory_loaded = false
+		_voices_cache.clear()
+		_voice_refresh_btn.text = "Refresh"
 	_update_tts_section_enabled()
 
 
@@ -3583,16 +3587,26 @@ func _on_tts_volume_changed(value: float) -> void:
 	cfg.save()
 
 
+func _load_voice_inventory_if_visible() -> void:
+	if visible and _voice_tab.is_visible_in_tree() and Core.client._connected and Core.registered \
+			and VoiceFeature.is_enabled() and not _voice_inventory_loaded and not _voice_refresh_in_flight:
+		_on_voice_refresh_pressed()
+
+
 func _on_voice_refresh_pressed() -> void:
 	_voice_refresh_generation += 1
 	var generation := _voice_refresh_generation
+	_voice_refresh_in_flight = true
 	_voice_refresh_btn.disabled = true
 	_voice_refresh_btn.text = "Loading..."
+	_voice_status_label.text = "Loading voices…"
 	var client := SingletonObject.get_voice_client()
 	var cfg := SingletonObject.get_voice_config()
 	var outcome := await client.list_voices_result()
 	if generation != _voice_refresh_generation or not is_instance_valid(_voice_selector):
 		return
+	_voice_refresh_in_flight = false
+	_voice_inventory_loaded = outcome.success
 	_voice_refresh_btn.disabled = false
 	_voice_refresh_btn.text = "Refresh"
 	if not outcome.success:
@@ -3607,7 +3621,7 @@ func _on_voice_refresh_pressed() -> void:
 func _show_voice_inventory(cfg: VoiceConfig) -> void:
 	VoiceSelection.populate_backends(_tts_backend_option, _voices_cache, cfg.tts_backend)
 	var selection := VoiceSelection.populate(_voice_selector, _voices_cache, cfg)
-	_voice_selector.disabled = _tts_backend_option.disabled or _voices_cache.is_empty()
+	_voice_selector.disabled = _tts_backend_option.disabled or _voice_selector.disabled
 	_voice_status_label.text = "Voice service: %d voices loaded" % _voices_cache.size()
 	if not selection.success and (not cfg.voice_name.is_empty() or not cfg.voice_id.is_empty()):
 		_voice_status_label.text += "; %s" % selection.error_message

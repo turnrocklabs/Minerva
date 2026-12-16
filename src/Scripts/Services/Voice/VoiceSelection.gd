@@ -42,11 +42,9 @@ static func resolve_choice(voices: Array, name: String, id: String, backend: Str
 static func populate_backends(selector: OptionButton, voices: Array, saved: String) -> void:
 	var discovered: Dictionary[String, bool] = {}
 	for voice: Dictionary in voices:
-		var advertised: Variant = voice.get("available_backends", [voice.get("backend_family")])
-		if advertised is Array:
-			for backend: Variant in advertised:
-				if backend is String and backend != "":
-					discovered[backend] = true
+		for backend: Variant in _listed_backends(voice):
+			if backend is String and backend != "":
+				discovered[backend] = true
 	var backends := PackedStringArray(discovered.keys())
 	backends.sort()
 	selector.clear()
@@ -60,6 +58,13 @@ static func populate_backends(selector: OptionButton, voices: Array, saved: Stri
 		known[backend] = index
 	show_saved_option(selector, saved, known)
 
+static func _listed_backends(voice: Dictionary) -> Array:
+	if voice.has("available_backends"):
+		var advertised: Variant = voice["available_backends"]
+		return advertised if advertised is Array else []
+	var family: Variant = voice.get("backend_family")
+	return [family] if family is String and family != "" else []
+
 static func describe(voice: Dictionary) -> String:
 	var details: Array[String] = []
 	for key in ["backend_family", "voice_type", "latency_class", "quality_class", "available_backends", "capabilities"]:
@@ -72,6 +77,8 @@ static func populate(selector: OptionButton, voices: Array, config: VoiceConfig)
 	var selection := resolve(voices, config.voice_name, config.voice_id, config.tts_backend)
 	var selected := -1
 	for voice: Dictionary in voices:
+		if not _offers_backend(voice, config.tts_backend):
+			continue
 		var label: String = voice.get("name", voice.get("id", "unknown"))
 		if not str(voice.get("backend_family", "")).is_empty():
 			label += " (%s)" % str(voice.backend_family)
@@ -85,15 +92,22 @@ static func populate(selector: OptionButton, voices: Array, config: VoiceConfig)
 			selector.set_item_tooltip(index, usable.error_message)
 		if selection.success and selection.voice == voice:
 			selected = index
+	selector.disabled = selector.item_count == 0
 	if selected < 0:
+		if selection.success:
+			selection = {"success": false, "error_code": "voice_backend_unavailable", "error_message": "The saved voice is not listed for this backend."}
 		var saved := config.voice_name if not config.voice_name.is_empty() else config.voice_id
 		selector.add_item("Unavailable: %s" % saved if not saved.is_empty() else "Select a voice")
 		selected = selector.item_count - 1
 		selector.set_item_disabled(selected, true)
 		selector.set_item_tooltip(selected, selection.error_message)
 	selector.select(selected)
-	selector.disabled = voices.is_empty()
 	return selection
+
+static func _offers_backend(voice: Dictionary, backend: String) -> bool:
+	var listed := _listed_backends(voice)
+	# Legacy identities without backend data still use the configured backend.
+	return backend.is_empty() or backend in listed or (listed.is_empty() and not voice.has("available_backends"))
 
 static func show_saved_option(selector: OptionButton, value: String, known: Dictionary) -> void:
 	while selector.item_count > known.size():

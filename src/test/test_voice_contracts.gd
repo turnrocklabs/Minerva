@@ -584,6 +584,51 @@ func _run() -> void:
 	prefs._tts_backend_option = OptionButton.new()
 	prefs._voice_status_label = Label.new()
 	prefs._voice_refresh_btn = Button.new()
+	var ms_water := {"id": "ms-water", "name": "Ms Water", "available_backends": ["voxcpm2"], "default_backend": "voxcpm2"}
+	var kokoro_voice := {"id": "kokoro-voice", "name": "Kokoro Voice", "available_backends": ["kokoro"], "default_backend": "kokoro"}
+	var student_voice := {"id": "student-voice", "name": "Student Voice", "backend_family": "voxcpm2"}
+	var legacy_voice := {"id": "legacy-voice", "name": "Legacy Voice"}
+	config.tts_backend = "kokoro"
+	config.voice_name = "Kokoro Voice"
+	config.voice_id = "kokoro-voice"
+	var tabs := TabContainer.new()
+	tabs.add_child(Control.new())
+	prefs._voice_tab = MarginContainer.new()
+	tabs.add_child(prefs._voice_tab)
+	root.add_child(tabs)
+	prefs.visible = true
+	prefs._voice_tab.visibility_changed.connect(prefs._load_voice_inventory_if_visible)
+	var sends_before_tab: int = transport.sent.size()
+	tabs.current_tab = 1
+	await process_frame
+	var automatic_request: bool = transport.sent.size() == sends_before_tab + 1 \
+		and transport.sent.back().topic == "voice/voices/list" and not transport.sent.back().params.data.has("backend")
+	if automatic_request:
+		transport.reply(_last_id(transport), {"voices": [ms_water, kokoro_voice, student_voice, legacy_voice]})
+	var tts_options: Array[String] = []
+	for index: int in prefs._tts_backend_option.item_count:
+		tts_options.append(prefs._tts_backend_option.get_item_text(index))
+	var kokoro_only: bool = prefs._voice_selector.item_count == 2 \
+		and prefs._voice_selector.get_item_metadata(0) == kokoro_voice \
+		and prefs._voice_selector.get_item_metadata(1) == legacy_voice
+	var vox_only := false
+	if tts_options == ["All", "kokoro", "voxcpm2"]:
+		prefs._on_tts_backend_changed(2)
+		vox_only = prefs._voice_selector.item_count == 4 \
+			and prefs._voice_selector.get_item_metadata(0) == ms_water \
+			and prefs._voice_selector.get_item_metadata(1) == student_voice \
+			and prefs._voice_selector.get_item_metadata(2) == legacy_voice \
+			and prefs._voice_selector.is_item_disabled(3)
+		if vox_only:
+			prefs._on_voice_selected(0)
+	check("showing Voice loads the catalog and switching backends filters the selectable voices",
+		automatic_request and kokoro_only and vox_only
+		and config.voice_id == "ms-water" and so.config_file.get_value("Voice", "voice_name") == "Ms Water"
+		and config.tts_backend == "voxcpm2" and so.config_file.get_value("Voice", "tts_backend") == "voxcpm2"
+		and transport.sent.size() == sends_before_tab + 1)
+	tabs.free()
+	prefs._voice_tab = null
+	config.voice_name = original_name
 	prefs._on_voice_refresh_pressed()
 	var older_id := _last_id(transport)
 	config.tts_backend = "kokoro"
@@ -592,21 +637,6 @@ func _run() -> void:
 	transport.reply(newer_id, {"voices": []})
 	transport.reply(older_id, {"voices": [advertised]})
 	check("stale refresh cannot repaint a newer inventory", prefs._voices_cache.is_empty() and prefs._voice_selector.disabled and config.voice_name == original_name)
-	var ms_water := {"id": "ms-water", "name": "Ms Water", "available_backends": ["voxcpm2"], "default_backend": "voxcpm2"}
-	var kokoro_voice := {"id": "kokoro-voice", "name": "Kokoro Voice", "available_backends": ["kokoro"], "default_backend": "kokoro"}
-	prefs._on_voice_refresh_pressed()
-	var requested_all: bool = not transport.sent.back().params.data.has("backend")
-	transport.reply(_last_id(transport), {"voices": [ms_water, kokoro_voice]})
-	var tts_options: Array[String] = []
-	for index: int in prefs._tts_backend_option.item_count:
-		tts_options.append(prefs._tts_backend_option.get_item_text(index))
-	var water_selectable: bool = not prefs._voice_selector.is_item_disabled(0)
-	prefs._on_voice_selected(0)
-	check("mixed Preferences inventory exposes VoxCPM2 and saves the selected voice with its default backend",
-		requested_all and tts_options == ["All", "kokoro", "voxcpm2"] and water_selectable
-		and config.voice_id == "ms-water" and so.config_file.get_value("Voice", "voice_name") == "Ms Water"
-		and config.tts_backend == "voxcpm2" and so.config_file.get_value("Voice", "tts_backend") == "voxcpm2"
-		and prefs._tts_backend_option.get_item_text(prefs._tts_backend_option.selected) == "voxcpm2")
 	config.tts_backend = "qwen3-base"
 	config.voice_id = "new-id"
 	config.voice_name = original_name
