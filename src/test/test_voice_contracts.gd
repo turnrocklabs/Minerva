@@ -581,6 +581,7 @@ func _run() -> void:
 	check("voice enablement remains unchanged until Preferences Save applies it", voice_feature.is_enabled())
 	prefs._stage_voice_enabled(true)
 	prefs._voice_selector = OptionButton.new()
+	prefs._tts_backend_option = OptionButton.new()
 	prefs._voice_status_label = Label.new()
 	prefs._voice_refresh_btn = Button.new()
 	prefs._on_voice_refresh_pressed()
@@ -590,13 +591,28 @@ func _run() -> void:
 	var newer_id := _last_id(transport)
 	transport.reply(newer_id, {"voices": []})
 	transport.reply(older_id, {"voices": [advertised]})
-	check("stale refresh cannot repaint a newer backend selection", prefs._voices_cache.is_empty() and prefs._voice_selector.disabled and config.voice_name == original_name)
-	config.tts_backend = "qwen3-base"
-	prefs._voices_cache = [advertised]
-	selection.populate(prefs._voice_selector, [advertised], config)
+	check("stale refresh cannot repaint a newer inventory", prefs._voices_cache.is_empty() and prefs._voice_selector.disabled and config.voice_name == original_name)
+	var ms_water := {"id": "ms-water", "name": "Ms Water", "available_backends": ["voxcpm2"], "default_backend": "voxcpm2"}
+	var kokoro_voice := {"id": "kokoro-voice", "name": "Kokoro Voice", "available_backends": ["kokoro"], "default_backend": "kokoro"}
+	prefs._on_voice_refresh_pressed()
+	var requested_all: bool = not transport.sent.back().params.data.has("backend")
+	transport.reply(_last_id(transport), {"voices": [ms_water, kokoro_voice]})
+	var tts_options: Array[String] = []
+	for index: int in prefs._tts_backend_option.item_count:
+		tts_options.append(prefs._tts_backend_option.get_item_text(index))
+	var water_selectable: bool = not prefs._voice_selector.is_item_disabled(0)
 	prefs._on_voice_selected(0)
-	check("deliberate user voice selection saves exact intended identity", config.voice_id == "new-id" and so.config_file.get_value("Voice", "voice_name") == original_name)
+	check("mixed Preferences inventory exposes VoxCPM2 and saves the selected voice with its default backend",
+		requested_all and tts_options == ["All", "kokoro", "voxcpm2"] and water_selectable
+		and config.voice_id == "ms-water" and so.config_file.get_value("Voice", "voice_name") == "Ms Water"
+		and config.tts_backend == "voxcpm2" and so.config_file.get_value("Voice", "tts_backend") == "voxcpm2"
+		and prefs._tts_backend_option.get_item_text(prefs._tts_backend_option.selected) == "voxcpm2")
+	config.tts_backend = "qwen3-base"
+	config.voice_id = "new-id"
+	config.voice_name = original_name
+	config.save()
 	prefs._voice_selector.free()
+	prefs._tts_backend_option.free()
 	prefs._voice_status_label.free()
 	prefs._voice_refresh_btn.free()
 	prefs.free()

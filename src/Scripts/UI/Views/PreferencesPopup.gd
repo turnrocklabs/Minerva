@@ -2927,11 +2927,6 @@ func _create_voice_tab() -> void:
 
 	tts_grid.add_child(_voice_label("TTS Backend:"))
 	_tts_backend_option = _voice_option()
-	_tts_backend_option.add_item("All", 0)
-	_tts_backend_option.add_item("kokoro", 1)
-	_tts_backend_option.add_item("qwen3-base", 2)
-	_tts_backend_option.add_item("qwen3-customvoice", 3)
-	_tts_backend_option.add_item("gpt-sovits", 4)
 	_tts_backend_option.item_selected.connect(_on_tts_backend_changed)
 	tts_grid.add_child(_tts_backend_option)
 
@@ -3209,7 +3204,7 @@ func _voice_load_ui_from_config() -> void:
 			_stt_transport_option.select(i)
 			break
 	_stt_transport_option.disabled = cfg.stt_provider != VoiceConfig.STTProvider.VOICE_SERVICE
-	VoiceSelection.show_saved_option(_tts_backend_option, cfg.tts_backend, {"": 0, "kokoro": 1, "qwen3-base": 2, "qwen3-customvoice": 3, "gpt-sovits": 4})
+	VoiceSelection.populate_backends(_tts_backend_option, _voices_cache, cfg.tts_backend)
 
 	_whisper_fallback_check.button_pressed = cfg.whisper_fallback
 	_auto_send_check.button_pressed = cfg.auto_send_transcription
@@ -3264,7 +3259,7 @@ func _update_tts_section_enabled() -> void:
 	# TTS controls need both TTS enabled AND Core connected (Voice Service requires Core)
 	var tts_usable := tts_enabled and core_connected and _staged_voice_enabled
 	_tts_backend_option.disabled = not tts_usable
-	_voice_selector.disabled = not tts_usable
+	_voice_selector.disabled = not tts_usable or _voices_cache.is_empty()
 	_voice_preview_btn.disabled = not tts_usable
 	_voice_refresh_btn.disabled = not core_connected
 	_tts_volume_slider.editable = tts_enabled
@@ -3355,16 +3350,13 @@ func _on_tts_provider_changed(idx: int) -> void:
 
 
 func _on_tts_backend_changed(idx: int) -> void:
+	var backend: Variant = _tts_backend_option.get_item_metadata(idx)
+	if not backend is String:
+		return
 	var cfg := SingletonObject.get_voice_config()
-	match idx:
-		0: cfg.tts_backend = ""
-		1: cfg.tts_backend = "kokoro"
-		2: cfg.tts_backend = "qwen3-base"
-		3: cfg.tts_backend = "qwen3-customvoice"
-		4: cfg.tts_backend = "gpt-sovits"
+	cfg.tts_backend = backend
 	cfg.save()
-	# Refresh voice list for new backend
-	_on_voice_refresh_pressed()
+	_show_voice_inventory(cfg)
 
 
 func _on_voice_selected(idx: int) -> void:
@@ -3374,14 +3366,16 @@ func _on_voice_selected(idx: int) -> void:
 	if not voice is Dictionary:
 		return
 	var cfg := SingletonObject.get_voice_config()
-	var selected := VoiceSelection.resolve(_voices_cache, str(voice.get("name", "")), str(voice.get("id", "")), cfg.tts_backend)
+	var selected := VoiceSelection.resolve_choice(_voices_cache, str(voice.get("name", "")), str(voice.get("id", "")), cfg.tts_backend)
 	if not selected.success:
+		_show_voice_inventory(cfg)
 		_voice_status_label.text = selected.error_message
-		VoiceSelection.populate(_voice_selector, _voices_cache, cfg)
 		return
 	cfg.voice_id = voice.get("id", "")
 	cfg.voice_name = voice.get("name", "")
+	cfg.tts_backend = selected.backend
 	cfg.save()
+	_show_voice_inventory(cfg)
 
 
 func _on_whisper_fallback_toggled(enabled: bool) -> void:
@@ -3596,19 +3590,24 @@ func _on_voice_refresh_pressed() -> void:
 	_voice_refresh_btn.text = "Loading..."
 	var client := SingletonObject.get_voice_client()
 	var cfg := SingletonObject.get_voice_config()
-	var backend_filter: String = cfg.tts_backend
-	var outcome := await client.list_voices_result(backend_filter)
-	if generation != _voice_refresh_generation or backend_filter != cfg.tts_backend or not is_instance_valid(_voice_selector):
+	var outcome := await client.list_voices_result()
+	if generation != _voice_refresh_generation or not is_instance_valid(_voice_selector):
 		return
 	_voice_refresh_btn.disabled = false
 	_voice_refresh_btn.text = "Refresh"
 	if not outcome.success:
 		_voices_cache = []
-		VoiceSelection.populate(_voice_selector, [], cfg)
+		_show_voice_inventory(cfg)
 		_voice_status_label.text = "Voice discovery failed: %s" % outcome.error_message
 		return
 	_voices_cache = outcome.voices
+	_show_voice_inventory(cfg)
+
+
+func _show_voice_inventory(cfg: VoiceConfig) -> void:
+	VoiceSelection.populate_backends(_tts_backend_option, _voices_cache, cfg.tts_backend)
 	var selection := VoiceSelection.populate(_voice_selector, _voices_cache, cfg)
+	_voice_selector.disabled = _tts_backend_option.disabled or _voices_cache.is_empty()
 	_voice_status_label.text = "Voice service: %d voices loaded" % _voices_cache.size()
 	if not selection.success and (not cfg.voice_name.is_empty() or not cfg.voice_id.is_empty()):
 		_voice_status_label.text += "; %s" % selection.error_message

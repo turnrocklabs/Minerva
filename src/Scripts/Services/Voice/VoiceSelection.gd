@@ -20,6 +20,46 @@ static func resolve(voices: Array, name: String, id: String, backend: String) ->
 			return {"success": false, "error_code": "voice_backend_unavailable", "error_message": "Selected voice does not advertise backend '%s'." % backend}
 	return {"success": true, "voice": selected, "metadata_mode": "advertised" if selected.has("available_backends") else "legacy"}
 
+## An explicit choice can change the backend. Saved and explicit synthesis requests still use resolve().
+static func resolve_choice(voices: Array, name: String, id: String, backend: String) -> Dictionary:
+	var selection := resolve(voices, name, id, "")
+	if not selection.success:
+		return selection
+	var voice: Dictionary = selection.voice
+	var advertised: Array = voice.get("available_backends", [])
+	var chosen_backend := backend
+	if voice.has("available_backends") and backend not in advertised:
+		var preferred: Variant = voice.get("default_backend")
+		if preferred not in advertised and advertised.size() == 1:
+			preferred = advertised[0]
+		if preferred is String and preferred != "" and preferred in advertised:
+			chosen_backend = preferred
+		elif not backend.is_empty():
+			return {"success": false, "error_code": "voice_backend_unavailable", "error_message": "This voice has no usable default backend. Select one of its advertised backends first."}
+	selection["backend"] = chosen_backend
+	return selection
+
+static func populate_backends(selector: OptionButton, voices: Array, saved: String) -> void:
+	var discovered: Dictionary[String, bool] = {}
+	for voice: Dictionary in voices:
+		var advertised: Variant = voice.get("available_backends", [voice.get("backend_family")])
+		if advertised is Array:
+			for backend: Variant in advertised:
+				if backend is String and backend != "":
+					discovered[backend] = true
+	var backends := PackedStringArray(discovered.keys())
+	backends.sort()
+	selector.clear()
+	selector.add_item("All")
+	selector.set_item_metadata(0, "")
+	var known := {"": 0}
+	for backend: String in backends:
+		var index := selector.item_count
+		selector.add_item(backend)
+		selector.set_item_metadata(index, backend)
+		known[backend] = index
+	show_saved_option(selector, saved, known)
+
 static func describe(voice: Dictionary) -> String:
 	var details: Array[String] = []
 	for key in ["backend_family", "voice_type", "latency_class", "quality_class", "available_backends", "capabilities"]:
@@ -39,7 +79,7 @@ static func populate(selector: OptionButton, voices: Array, config: VoiceConfig)
 		var index := selector.item_count - 1
 		selector.set_item_metadata(index, voice)
 		selector.set_item_tooltip(index, describe(voice))
-		var usable := resolve(voices, str(voice.get("name", "")), str(voice.get("id", "")), config.tts_backend)
+		var usable := resolve_choice(voices, str(voice.get("name", "")), str(voice.get("id", "")), config.tts_backend)
 		if not usable.success:
 			selector.set_item_disabled(index, true)
 			selector.set_item_tooltip(index, usable.error_message)

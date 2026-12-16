@@ -216,7 +216,7 @@ func register_tools() -> void:
 			"properties": {
 				"backend": {
 					"type": "string",
-					"description": "Optional backend filter (kokoro, qwen3-base, qwen3-customvoice, qwen3-voicedesign, gpt-sovits)"
+					"description": "Optional backend filter. Omit it to discover the backends advertised by the voice inventory."
 				}
 			}
 		}
