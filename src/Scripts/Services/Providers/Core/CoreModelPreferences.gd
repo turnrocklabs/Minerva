@@ -2,7 +2,7 @@ class_name CoreModelPreferences
 extends RefCounted
 ## One-time migration from display labels to Core model identities.
 
-const FIELDS := {"Timeouts": "_model_timeouts", "Contexts": "_model_contexts", "NumGpu": "_model_num_gpu"}
+const FIELDS := {"Contexts": "_model_contexts", "NumGpu": "_model_num_gpu"}
 const MIGRATIONS := "CoreActionMigrations"
 
 
@@ -89,8 +89,6 @@ static func _legacy_display(candidate: Dictionary) -> String:
 static func _valid_legacy(field: String, value: Variant) -> bool:
 	if not (value is int or value is float) or not is_finite(float(value)):
 		return false
-	if field == "Timeouts":
-		return value > 0
 	if float(value) != floor(float(value)):
 		return false
 	return value >= 0 if field == "NumGpu" else value > 0

@@ -57,6 +57,7 @@ TURNROCK_TESTS=(
 	test/test_model_catalog.gd
 	test/test_model_selections.gd
 	test/test_plugin_chat_providers.gd
+	test/test_chat_provider_timeout.gd
 	test/test_generation_options.gd
 	test/test_model_settings.gd
 	test/test_core_request_lifecycle.gd

@@ -29,9 +29,6 @@ func _init():
 	max_tokens = 64000
 	cached_input_token_cost = 0.0
 
-	# Request timeout - complex reasoning tasks can take time
-	default_timeout = 120.0
-
 	supports_temperature = false
 	supports_top_p = false
 

@@ -64,10 +64,7 @@ var cache_hint_style: String = "none"
 var requires_default_system_prompt: bool = false
 var default_system_prompt: String = "You are a helpful AI assistant."
 
-## Default request timeout in seconds. Override in subclasses.
-var default_timeout: float = 120.0
-
-## Current timeout for requests (0 = use default_timeout)
+## Optional deadline for a caller such as an internal summary. Chat turns use zero.
 var request_timeout: float = 0.0
 
 ## Whether this provider supports configuring context window size
@@ -80,18 +77,6 @@ var supports_num_gpu: bool = false
 func get_model_settings_key() -> String:
 	return model_name
 
-
-## Get effective timeout - checks per-model override first, then falls back to default
-func get_effective_timeout() -> float:
-	# Check per-model timeout override (keyed by provider identity)
-	var model_timeout: float = SingletonObject.get_model_timeout(get_model_settings_key())
-	if model_timeout > 0:
-		return model_timeout
-	# Use per-instance override if set
-	if request_timeout > 0:
-		return request_timeout
-	# Fall back to default
-	return default_timeout
 
 ## Default context window size (override in subclasses that support it)
 var default_context: int = 0
@@ -367,23 +352,16 @@ class RequestResults extends RefCounted:
 	func _to_string():
 		return "%s (%s) - (%s)" % [url, response_code, metadata]
 
-# Helper function to make HTTP requests
-## This function will return array of
-var timed_out: bool = false
-## Per-request generation counter to invalidate stale timeout timers.
-## SceneTreeTimers can't be cancelled, so old timers from previous requests
-## may fire during a new request. By checking the counter, we ensure only
-## the timer belonging to the current request can trigger a timeout.
-var _request_generation: int = 0
+## Identifies sends that were queued when Stop was pressed.
+var _cancel_generation: int = 0
+
+
 func _can_send_request(_headers: Array[String]) -> bool:
 	return true
 
 
 func make_request(url: String, method: int, body: Variant = "", headers: Array[String]= []) -> RequestResults:
-	# Reset timeout state and bump generation for each new request
-	timed_out = false
-	_request_generation += 1
-	var my_generation: int = _request_generation
+	var generation: int = _cancel_generation
 
 	# Budget enforcement: check before making the API call
 	if not chat_id.is_empty() and SingletonObject.cost_tracker:
@@ -396,10 +374,14 @@ func make_request(url: String, method: int, body: Variant = "", headers: Array[S
 			)
 
 	# setup request object for the delta endpoint and append API key
-	var http_request: = HTTPRequest.new()
+	var http_request := HTTPRequest.new()
 	http_request.use_threads = true
+	http_request.timeout = maxf(0.0, request_timeout)
 	call_deferred("add_child", http_request)
 	await http_request.ready
+	if generation != _cancel_generation:
+		http_request.queue_free()
+		return RequestResults.from_error("Request cancelled.")
 	if not _can_send_request(headers):
 		http_request.queue_free()
 		return RequestResults.from_error("Connection credentials changed before the request could be sent.")
@@ -432,36 +414,6 @@ func make_request(url: String, method: int, body: Variant = "", headers: Array[S
 		http_request.queue_free()
 		return RequestResults.from_error("Unexpected error occurred")
 
-	# Setup timeout timer
-	var timeout_seconds: float = get_effective_timeout()
-
-	var timeout_timer: SceneTreeTimer = null
-
-	if timeout_seconds > 0 and is_inside_tree():
-		timeout_timer = get_tree().create_timer(timeout_seconds)
-		# Use WeakRefs to avoid "Lambda capture was freed" errors.
-		# SceneTreeTimers can't be cancelled, so stale timers will fire
-		# after the provider or http_request has been queue_free'd.
-		var provider_ref: WeakRef = weakref(self)
-		var request_ref: WeakRef = weakref(http_request)
-		timeout_timer.timeout.connect(func():
-			var provider: BaseProvider = provider_ref.get_ref()
-			if provider == null:
-				return
-			# Only timeout if this timer belongs to the current request.
-			if my_generation == provider._request_generation:
-				var req: HTTPRequest = request_ref.get_ref()
-				if req != null and provider.active_requests.has(req):
-					provider.timed_out = true
-					req.cancel_request()
-					# cancel_request emits no completion. Resolve the existing
-					# waiter explicitly; it owns cleanup and releases the turn.
-					req.request_completed.emit(HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), PackedByteArray())
-		)
-
-	# data returned from awaited signal is array of arguments that would
-	# be received by callback for that same signal
-
 	var request_results: Array = await http_request.request_completed
 
 	if http_request.has_meta("request_cancelled"):
@@ -469,13 +421,9 @@ func make_request(url: String, method: int, body: Variant = "", headers: Array[S
 		http_request.queue_free()
 		return RequestResults.from_error("Request cancelled.")
 
-	# Check if we timed out
-	if timed_out:
-		active_requests.erase(http_request)
-		http_request.queue_free()
-		return RequestResults.from_error("Request timed out after %d seconds" % int(timeout_seconds))
-
-	var results = RequestResults.from_request_response(request_results, http_request, url)
+	var results: RequestResults = RequestResults.from_error("Request timed out after %d seconds" % int(http_request.timeout)) \
+		if request_results[0] == HTTPRequest.RESULT_TIMEOUT \
+		else RequestResults.from_request_response(request_results, http_request, url)
 
 	# Clean up the HTTPRequest node now that we have the response data
 	active_requests.erase(http_request)
@@ -499,7 +447,7 @@ static func parse_retry_after(headers: PackedStringArray) -> float:
 
 
 func cancel_active_resquests() -> void:
-	_request_generation += 1 # Invalidate timeout callbacks before resuming waits.
+	_cancel_generation += 1
 	# Completion resumes make_request synchronously and mutates active_requests.
 	var requests: Array[HTTPRequest] = active_requests.duplicate()
 	for request: HTTPRequest in requests:

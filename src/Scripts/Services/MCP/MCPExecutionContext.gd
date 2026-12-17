@@ -11,9 +11,9 @@ class Lifetime extends RefCounted:
 	var deadline_ms: int = 0
 	## Set when a plugin backend call is sent (begin_dispatch()).
 	var dispatched := false
-	## Seconds a backend call may take from when it is sent; 0 for no such
-	## budget.
-	var dispatch_seconds := 0.0
+	## Backend budget starting at dispatch. Negative uses the transport default,
+	## zero waits indefinitely, and a positive value sets a deadline.
+	var dispatch_seconds := -1.0
 	## What a caller stopped part-way needs to recover from the effects so far
 	## (such as the id of an item already created), with the tool that made
 	## them: stopped_result() gives it, as it was when the call stopped, as

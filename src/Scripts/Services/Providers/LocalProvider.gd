@@ -16,9 +16,6 @@ func _init():
 	input_token_cost = 0.0   # local model - free
 	output_token_cost = 0.0   # local model - free
 
-	# Request timeout - local hardware varies greatly
-	default_timeout = 300.0
-
 	# Ollama supports context window configuration
 	supports_num_ctx = true
 	default_context = 8192

@@ -520,11 +520,12 @@ func call_tool_outcome_with_context(tool_name: String, arguments: Dictionary,
 	return ToolCallOutcome.failure("Result-aware transport is unavailable")
 
 
-# How long a stdio call in `context` may wait: until the context's own
-# deadline when it has one (which may be longer than the usual 120 s, as a
-# plugin chat provider's turn is), else 120 s.
+# Respect a context deadline first, then its explicit unbounded dispatch.
+# Ordinary tool calls still use the transport default.
 static func _stdio_budget(context: ExecutionContext) -> float:
-	return context.remaining_seconds(0.0) if context.lifetime.deadline_ms > 0 else 120.0
+	if context.lifetime.dispatch_seconds == 0.0 or context.lifetime.deadline_ms > 0:
+		return context.remaining_seconds(0.0)
+	return 120.0
 
 
 func _call_with_context(tool_name: String, arguments: Dictionary, context: ExecutionContext) -> Dictionary:

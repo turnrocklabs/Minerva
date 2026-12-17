@@ -69,7 +69,6 @@ func _init():
 	supports_system_prompt = true
 	is_reasoning_model = true
 
-	default_timeout = 180.0
 
 
 func set_tools(tools: Array[Dictionary]) -> void:

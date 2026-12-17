@@ -20,8 +20,7 @@ extends SceneTree
 ## go through the real MinervaMCPServer (policy admission) to a StubRegistry
 ## standing in for the plugin tool registry, which sends to a StubConnection;
 ## the integration case goes through the real registry to the live fixture.
-## The real registry's marking of the send (begin_dispatch) is exercised only
-## there, where a call not marked would still have its usual 120 s.
+## The real registry's marking of the send (begin_dispatch) is exercised there.
 ##
 ## NOTE: class_name globals are invisible to --script runs; load() + duck-type.
 ## SingletonObject autoload registers lazily; resolve at runtime.
@@ -218,7 +217,7 @@ func _test_registry_unit() -> void:
 	check("register_entry returns entry", not e.is_empty())
 	check("entry key is plugin:<id>:<entry_id>", e.get("key", "") == "plugin:chatprovider:main",
 		e.get("key", ""))
-	check("default timeout applied", int(e.get("timeout_sec", 0)) == 600,
+	check("default resumable wait budget applied", int(e.get("timeout_sec", 0)) == 600,
 		str(e.get("timeout_sec")))
 	check("list_entries has 1", reg.list_entries().size() == 1)
 
@@ -546,7 +545,7 @@ func _test_long_turn_resume(_so) -> void:
 	var calls: Array = conn.generate_args
 	var token := str(calls[0].get("operation_token", "")) if calls.size() > 0 else ""
 	check("long turn: one generate then two resumes", calls.size() == 3, str(calls))
-	check("long turn: the first call sends the prompt with a budget under the timeout",
+	check("long turn: the first call sends the prompt with a wait slice",
 		calls.size() == 3 and calls[0].get("text") == "long prompt" and not calls[0].has("resume")
 		and int(calls[0].get("wait_budget_ms", 0)) == 590000, str(calls))
 	var is_resume := func(a: Dictionary) -> bool:
@@ -1002,10 +1001,8 @@ func _test_integration_capability_path(so) -> void:
 	so.plugin_manager = host_admission_manager
 
 
-# Through the real registry and the live fixture, with the host's backend
-# tool guard holding the call before it is sent: the call's deadline starts
-# when it is sent, so the time held does not shorten it; and a call stopped
-# while held is never sent.
+# Through the real registry and fixture, a held call dispatches without a
+# timeout. A call stopped while held is never sent.
 func _test_live_held_check(_so, pm, entry: Dictionary) -> void:
 	print("\n-- Integration: a call held by the host's check before it is sent --")
 	var P = load(PROVIDER_PATH)
@@ -1016,12 +1013,10 @@ func _test_live_held_check(_so, pm, entry: Dictionary) -> void:
 	prov.owner_history_id = "hist-int-held"
 	var holding := [true]
 	var held_context := [null]
-	var released_at := [0]
 	var guard := func(_tool: String, _arguments: Dictionary, _caller: String) -> String:
 		held_context[0] = prov._active_context
 		while holding[0]:
 			await process_frame
-		released_at[0] = Time.get_ticks_msec()
 		return ""
 	var sent := [0]
 	var on_sent := func(id: String, tool: String) -> void:
@@ -1037,11 +1032,12 @@ func _test_live_held_check(_so, pm, entry: Dictionary) -> void:
 	holding[0] = false
 	await _until(func(): return turn.size() == 1)
 	var context = held_context[0]
-	var margin: int = context.lifetime.deadline_ms - released_at[0] if context != null else 0
-	check("live held: after 0.5 s held by the host's check, the sent call has its whole timeout",
+	var transport = load("res://Scripts/Services/MCP/MCPServerConnection.gd")
+	check("live held: the tool dispatch uses no chat or stdio deadline",
 		held and turn.size() == 1 and turn[0].text == "pong-7" and sent[0] == 1
-		and margin >= int(entry.timeout_sec) * 1000 - 100,
-		"held=%s turn=%s sent=%d margin=%dms" % [held, str(turn), sent[0], margin])
+		and context != null and context.lifetime.dispatched and context.lifetime.deadline_ms == 0
+		and transport._stdio_budget(context) == 0.0,
+		"held=%s turn=%s sent=%d" % [held, str(turn), sent[0]])
 
 	held_context[0] = null
 	holding[0] = true
@@ -1147,7 +1143,7 @@ func _test_mcp_plugin_lifecycle(so) -> void:
 	conn.scripted_result = _answer_envelope("fresh")
 	var updated = await provider.generate_content([{"text": "a"}, {"text": "b"}])
 	check("re-registration refreshes tool and history mode", updated.text == "fresh" and conn.last_tool == "generate_new" and conn.last_args.messages.size() == 2)
-	check("re-registration clears stale metadata and resets timeout", provider.entry_metadata.is_empty() and provider.request_timeout == 600 and provider.display_name == "Updated")
+	check("re-registration clears stale metadata and adds no deadline", provider.entry_metadata.is_empty() and provider.request_timeout == 0.0 and provider.display_name == "Updated")
 	var after_restore = await restored.provider.generate_content([{"text": "restored"}])
 	check("restored identity becomes usable when its exact entry returns", after_restore.text == "fresh" and conn.last_args.entry_id == "seat:main")
 	chooser._on_chat_providers_changed()

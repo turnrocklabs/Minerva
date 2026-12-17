@@ -28,8 +28,8 @@ const HISTORY_MODE_NEWEST_ONLY := "newest_only"
 const HISTORY_MODE_FULL := "full"
 const _VALID_HISTORY_MODES := [HISTORY_MODE_NEWEST_ONLY, HISTORY_MODE_FULL]
 
-## Default per-call timeout (seconds) when an entry does not declare one.
-const DEFAULT_TIMEOUT_SEC := 600
+## Default wait budget (seconds) for plugins that can resume a pending reply.
+const DEFAULT_RESUME_BUDGET_SEC := 600
 
 ## key:String ("plugin:<plugin_id>:<entry_id>") -> entry:Dictionary
 var _entries: Dictionary = {}
@@ -47,7 +47,7 @@ static func make_key(plugin_id: String, entry_id: String) -> String:
 ##   display_name: String (required)    — shown in the provider chooser
 ##   generate_tool: String (required)   — plugin tool name to dispatch a turn
 ##   history_mode: "newest_only"|"full" (required)
-##   timeout_sec: int (optional, default DEFAULT_TIMEOUT_SEC)
+##   timeout_sec: int (optional)         — legacy name for the resumable wait budget
 ##   cancel_tool: String (optional)     — plugin tool to abandon an in-flight turn
 ##   metadata: Dictionary (optional)    — opaque provider-specific extras
 ##
@@ -70,11 +70,11 @@ func register_entry(plugin_id: String, dict: Dictionary) -> Dictionary:
 		return {}
 
 	# JSON ints arrive as floats through the MCP channel; coerce defensively.
-	var timeout_sec: int = DEFAULT_TIMEOUT_SEC
+	var timeout_sec: int = DEFAULT_RESUME_BUDGET_SEC
 	if dict.has("timeout_sec") and dict["timeout_sec"] != null:
 		timeout_sec = int(dict["timeout_sec"])
 		if timeout_sec <= 0:
-			timeout_sec = DEFAULT_TIMEOUT_SEC
+			timeout_sec = DEFAULT_RESUME_BUDGET_SEC
 
 	var cancel_tool: String = str(dict.get("cancel_tool", "")).strip_edges()
 

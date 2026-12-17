@@ -1319,32 +1319,11 @@ var model_chat_num_ctx: int = 40000:
 
 #endregion Image Generation Settings
 
-#region Per-Model Settings (Timeout & Context)
-
-## Per-model timeout overrides (seconds). 0 = use provider default.
-## Keys are model names (e.g., "gpt-5.2", "model-chat (glm-4.7-flash)")
-var _model_timeouts: Dictionary = {}
+#region Per-Model Settings
 
 ## Per-model context window overrides. 0 = use default.
 ## Keys are model names
 var _model_contexts: Dictionary = {}
-
-## Get the timeout override for a model (0 means use default)
-func get_model_timeout(model_name: String) -> float:
-	# Load from config if not loaded yet
-	if _model_timeouts.is_empty():
-		var saved = get_config_file_value("Models", "Timeouts")
-		if saved and saved is Dictionary:
-			_model_timeouts = saved
-	return _model_timeouts.get(model_name, 0.0)
-
-## Set the timeout override for a model
-func set_model_timeout(model_name: String, timeout: float) -> void:
-	if timeout <= 0:
-		_model_timeouts.erase(model_name)
-	else:
-		_model_timeouts[model_name] = timeout
-	save_to_config_file("Models", "Timeouts", _model_timeouts)
 
 ## Get the context window override for a model (0 means use default)
 func get_model_context(model_name: String) -> int:

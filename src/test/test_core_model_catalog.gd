@@ -159,10 +159,10 @@ func _scenario() -> void:
 	var other_key: String = catalog.settings_key(raw.spec_for(other, other.actions[0]))
 	_check(config.get_value("Models", "CoreActionMigrations").get(other_key) == "blocked_ambiguous",
 		"ambiguity marker protects the other encountered identity before it is selected")
-	_check(not config.get_value("Models", "Timeouts").has(key), "ambiguous migration leaves stable settings absent")
+	_check(not config.get_value("Models", "Contexts").has(key), "ambiguous migration leaves stable settings absent")
 	core.services.erase(service)
 	var other_migration: Dictionary = preferences.migrate(config, path, raw.spec_for(other, other.actions[0]), catalog.list_models(core, singleton, true))
-	_check(other_migration.status == "blocked_ambiguous" and not config.get_value("Models", "Timeouts").has(other_key),
+	_check(other_migration.status == "blocked_ambiguous" and not config.get_value("Models", "Contexts").has(other_key),
 		"initially unselected identity stays blocked after its same-label peer vanishes")
 	core.services.append(service)
 	core.services.erase(other)
@@ -176,7 +176,8 @@ func _scenario() -> void:
 	_check(migrated.status == "complete", "unambiguous legacy preferences migrate")
 	var restored := ConfigFile.new()
 	_check(restored.load(path) == OK, "migration persisted to disk")
-	_check(restored.get_value("Models", "Timeouts")[key] == 300.0, "present stable preference never overwritten")
+	_check(restored.get_value("Models", "Timeouts") == {historical_display: 180.0, key: 300.0},
+		"migration leaves legacy timeout records untouched")
 	_check(restored.get_value("Models", "Contexts")[key] == 8192 and restored.get_value("Models", "NumGpu")[key] == 0,
 		"context and CPU-only GPU zero migrate")
 	var contexts: Dictionary = restored.get_value("Models", "Contexts")
@@ -191,7 +192,7 @@ func _scenario() -> void:
 	config.set_value("Models", "Contexts", {historical_display: 0})
 	config.set_value("Models", "NumGpu", {historical_display: -1})
 	preferences.migrate(config, path, spec, catalog.list_models(core, singleton, true))
-	_check(not config.get_value("Models", "Timeouts").has(key) and not config.get_value("Models", "Contexts").has(key)
+	_check(not config.get_value("Models", "Contexts").has(key)
 		and not config.get_value("Models", "NumGpu").has(key), "legacy omission sentinels remain omitted")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	singleton._enabled_providers[turnrock] = was_enabled

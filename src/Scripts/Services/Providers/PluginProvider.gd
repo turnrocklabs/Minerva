@@ -14,7 +14,7 @@ extends BaseProvider
 ## each call of it, a resume included, is a governed plugin tool call: admitted
 ## by the policy in MinervaMCPServer, then checked and dispatched by
 ## PluginToolRegistry, in an execution context owned by this provider's chat
-## whose timeout starts when the call is sent (see _generate). A stop, or a
+## that can be cancelled immediately (see _generate). A stop, or a
 ## newer call, cancels that context, so a call still being admitted is never
 ## sent; the cancel and interrupt tools are called directly, so a stop always
 ## reaches an operation that was sent.
@@ -26,8 +26,7 @@ extends BaseProvider
 ## cancel_active_resquests(); we override that hook to abandon an in-flight
 ## plugin call and (if a cancel_tool is configured) fire-and-forget it.
 
-## How much sooner than the call timeout the plugin must answer, so a running
-## turn comes back "pending" rather than as a transport timeout.
+## Keep the established wait margin for plugins that return a pending operation.
 const RESUME_MARGIN_SEC := 10.0
 
 ## Told what became of a notification this chat carried (see _report_notify).
@@ -98,8 +97,6 @@ func configure_from_entry(entry: Dictionary) -> PluginProvider:
 	entry_metadata = {}
 	if entry.get("metadata", null) is Dictionary:
 		entry_metadata = (entry["metadata"] as Dictionary).duplicate(true)
-	var t: int = int(entry.get("timeout_sec", PluginChatProviderRegistry.DEFAULT_TIMEOUT_SEC))
-	request_timeout = float(t if t > 0 else PluginChatProviderRegistry.DEFAULT_TIMEOUT_SEC)
 	model_name = str(entry.get("display_name", "plugin"))
 	display_name = str(entry.get("display_name", "plugin"))
 	return self
@@ -168,18 +165,19 @@ func generate_content(prompt: Array[Variant], _additional_params: Dictionary = {
 	if history_mode == "full":
 		args["messages"] = prompt
 
-	var timeout_sec: float = get_effective_timeout()
-	# A resumable entry waits at most this long per call, so a still-running
-	# turn comes back "pending" before the call itself times out. Other
-	# plugins' generate tools never see the argument.
+	var timeout_sec: float = request_timeout
+	# Resumable tools use a wait slice and return "pending" for an active turn.
+	# The legacy registration field supplies that slice, with no chat deadline.
 	if _resumable():
-		args["wait_budget_ms"] = int(maxf(1.0, timeout_sec - RESUME_MARGIN_SEC) * 1000.0)
+		var wait_seconds: float = float(entry["timeout_sec"])
+		if timeout_sec > 0.0:
+			wait_seconds = minf(wait_seconds, timeout_sec)
+		args["wait_budget_ms"] = int(maxf(1.0, wait_seconds - RESUME_MARGIN_SEC) * 1000.0)
 
 	# Dispatch via an async helper that stores the result on this provider and
 	# fires _call_settled when call_tool resolves. generate_content then awaits
 	# EITHER that completion OR the cancel hook, whichever comes first — so a
-	# cancel returns promptly even when the plugin has no cancel_tool and the
-	# underlying call_tool would otherwise block until its (long) timeout.
+	# cancel returns promptly even when the plugin has no cancel_tool.
 	_dispatch_call(args, timeout_sec, generation)
 
 	# If a stop already arrived for this generation (cancel raced ahead of the
@@ -268,10 +266,9 @@ func _dispatch_call(args: Dictionary, timeout_sec: float, generation: int) -> vo
 
 
 ## One call of the plugin's generate tool with `args` for `generation`, as a
-## governed plugin tool call (see the class comment), which may take
-## `timeout_sec` once sent: its result, or {error} when it was not admitted,
-## was stopped before it was sent, or cannot be governed because the plugin
-## registers no such tool or the host's tool server is not running.
+## governed plugin tool call (see the class comment). Zero waits without a
+## deadline. A positive budget starts when sent. Returns {error} when the call
+## was refused or stopped, or the required tool or host server is unavailable.
 func _generate(args: Dictionary, timeout_sec: float, generation: int) -> Dictionary:
 	var registry = SingletonObject.get("plugin_tool_registry")
 	var tool_name: String = registry.tool_for(plugin_id, generate_tool) if registry != null else ""

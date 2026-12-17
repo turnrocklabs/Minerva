@@ -13,6 +13,7 @@ var request_id: String = "":
 			fail("invalid_request", "An active Core request cannot change identity.")
 		else:
 			request_id = value
+## Zero leaves this request waiting for a reply, cancellation or disconnection.
 var timeout: float = 10000.0
 var completion: String = "json":
 	set(value):
@@ -65,7 +66,7 @@ func reset_timeout() -> void:
 		_timer.stop()
 		_timer.queue_free()
 		_timer = null
-	if not _started or _subscription or not result.is_empty():
+	if not _started or _subscription or timeout == 0.0 or not result.is_empty():
 		return
 	if not is_finite(timeout) or timeout <= 0:
 		fail("timeout", "Core request timed out.")

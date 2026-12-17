@@ -19,10 +19,6 @@ var _model_chat_settings_container: VBoxContainer = null
 # Chat-local reasoning summary control (created dynamically)
 var _reasoning_summary_container: VBoxContainer = null
 
-# Timeout settings container (created dynamically)
-var _timeout_settings_container: VBoxContainer = null
-
-
 enum GPT_params {
 	temp,
 	topP,
@@ -399,9 +395,6 @@ func update_ui_for_provider(provider: BaseProvider) -> void:
 	# Reasoning options follow the current model capabilities.
 	_update_reasoning_summary_visibility(provider)
 
-	# Timeout settings - always visible for all providers
-	_update_timeout_settings_visibility(provider)
-
 
 ## Create or update Nano Banana Pro settings UI
 func _update_nbp_settings_visibility(should_show: bool) -> void:
@@ -663,70 +656,6 @@ func _on_num_gpu_changed(value: float) -> void:
 	if provider:
 		SingletonObject.set_model_num_gpu(provider.get_model_settings_key(), int(value))
 		print("Model num_gpu for '%s': %d" % [provider.model_name, int(value)])
-
-
-## Update or create timeout settings UI visibility
-func _update_timeout_settings_visibility(provider: BaseProvider) -> void:
-	if _timeout_settings_container == null:
-		_create_timeout_settings()
-
-	_timeout_settings_container.visible = true
-
-	# Update value from singleton or provider default (keyed by model_name)
-	var spin = _timeout_settings_container.get_node("TimeoutHBox/TimeoutSpinBox") as SpinBox
-	if spin:
-		var timeout = SingletonObject.get_model_timeout(provider.get_model_settings_key())
-		if timeout > 0:
-			spin.value = timeout
-		else:
-			spin.value = provider.default_timeout
-
-
-## Create the timeout settings UI dynamically
-func _create_timeout_settings() -> void:
-	_timeout_settings_container = VBoxContainer.new()
-	_timeout_settings_container.name = "TimeoutSettingsContainer"
-
-	# Add separator
-	var sep = HSeparator.new()
-	_timeout_settings_container.add_child(sep)
-
-	# Request timeout setting
-	var timeout_hbox = HBoxContainer.new()
-	timeout_hbox.name = "TimeoutHBox"
-	var timeout_label = Label.new()
-	timeout_label.text = "Request Timeout:"
-	timeout_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	timeout_label.tooltip_text = "Maximum seconds to wait for AI response. Set per-provider."
-	timeout_hbox.add_child(timeout_label)
-
-	var timeout_spin = SpinBox.new()
-	timeout_spin.name = "TimeoutSpinBox"
-	timeout_spin.min_value = 10
-	timeout_spin.max_value = 600
-	timeout_spin.allow_greater = true
-	timeout_spin.step = 10
-	timeout_spin.suffix = "s"
-	timeout_spin.value_changed.connect(_on_timeout_changed)
-	timeout_hbox.add_child(timeout_spin)
-	_timeout_settings_container.add_child(timeout_hbox)
-
-	%ModelSettings.add_child(_timeout_settings_container)
-
-
-func _on_timeout_changed(value: float) -> void:
-	if _loading_values:
-		return
-	var provider: BaseProvider = null
-	if current_chat_tab_ref and current_chat_tab_ref.provider:
-		provider = current_chat_tab_ref.provider
-	else:
-		# No active chat - get provider from dropdown
-		provider = SingletonObject.Chats._provider_option_button.get_selected_provider()
-
-	if provider:
-		SingletonObject.set_model_timeout(provider.get_model_settings_key(), value)
-		print("Model timeout for '%s': %ds" % [provider.model_name, int(value)])
 
 
 func _on_record_system_prompt_button_pressed() -> void:

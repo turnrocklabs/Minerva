@@ -55,11 +55,6 @@ func _init(service_: Service = null, action_: Action = null):
 	input_token_cost = 10.0   # $10 per million input tokens
 	output_token_cost = 20.0   # $20 per million output tokens
 
-	# Set default timeout based on service type (increased for long-running e.g. Qwen 2511 flex)
-	default_timeout = 1800.0  # HCP default (30 min)
-	if service and service.client_id == "model-chat":
-		default_timeout = 1800.0  # Chat models (30 min)
-
 	_apply_model_descriptor()
 
 
@@ -314,7 +309,7 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary={}):
 		else:
 			return _job_response(job_result)
 
-	var awaiter := Core.send_message(service, action, msg_data, "json", get_effective_timeout())
+	var awaiter := Core.send_message(service, action, msg_data, "json", request_timeout)
 	_active_core_requests.append(awaiter)
 	var completed := await awaiter.receive_result()
 	_active_core_requests.erase(awaiter)
