@@ -125,7 +125,12 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 		bot_response.error = "ChatGPT provider is not attached to the scene tree."
 		SingletonObject.chat_completed.emit(bot_response)
 		return bot_response
+	var cancel_generation: int = _cancel_generation
 	var token_valid: bool = await chatgpt_auth.ensure_valid_token(scene_tree)
+	if cancel_generation != _cancel_generation:
+		bot_response.error = "Request cancelled."
+		SingletonObject.chat_completed.emit(bot_response)
+		return bot_response
 	if not can_send.call():
 		bot_response.error = CONNECTION_CHANGED_MESSAGE
 		SingletonObject.chat_completed.emit(bot_response)

@@ -334,8 +334,6 @@ class RequestResults extends RefCounted:
 
 		# Handle null or empty http_request
 		obj.http_request = http_request_
-		if obj.http_request != null:
-			obj.http_request.use_threads = true
 		
 		# Handle null or empty url and metadata
 		obj.url = url_ if url_ != null else ""
@@ -375,7 +373,7 @@ func make_request(url: String, method: int, body: Variant = "", headers: Array[S
 
 	# setup request object for the delta endpoint and append API key
 	var http_request := HTTPRequest.new()
-	http_request.use_threads = true
+	# Poll on frames so Stop can close the socket without joining a blocking reader.
 	http_request.timeout = maxf(0.0, request_timeout)
 	call_deferred("add_child", http_request)
 	await http_request.ready
@@ -387,7 +385,7 @@ func make_request(url: String, method: int, body: Variant = "", headers: Array[S
 		return RequestResults.from_error("Connection credentials changed before the request could be sent.")
 	active_requests.append(http_request)
 	# LOCAL provider doesn't need an API key (Ollama runs locally)
-	if len(API_KEY) == 0 and PROVIDER != SingletonObject.API_PROVIDER.LOCAL:
+	if PROVIDER != SingletonObject.API_PROVIDER.LOCAL and API_KEY.is_empty():
 		SingletonObject.ErrorDisplay("No API Access", "API Key is missing or rejected")
 		push_error("Invalid API key")
 		active_requests.erase(http_request)

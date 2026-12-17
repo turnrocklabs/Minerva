@@ -47,8 +47,7 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 	if not system_text.is_empty():
 		prompt_text = "[SYSTEM]: %s\n\n%s" % [system_text, prompt_text]
 
-	# Run CLI (blocking call - runs synchronously)
-	var result := _run_claude_cli(prompt_text)
+	var result := await _run_claude_cli(prompt_text)
 
 	if result.has("error"):
 		bot_response.error = result["error"]
@@ -123,16 +122,18 @@ func _run_claude_cli(prompt_text: String) -> Dictionary:
 	print("[ClaudeCode] Prompt length: %d chars" % prompt_text.length())
 	print("[ClaudeCode] Running: claude %s" % " ".join(args).left(100))
 
-	# Execute CLI (blocking call)
-	var output := []
-	var exit_code := OS.execute(cli_path, args, output, true, true)  # read_stderr=true
-
-	print("[ClaudeCode] Exit code: %d, output lines: %d" % [exit_code, output.size()])
-
-	# Combine output lines
-	var json_str := ""
-	for line in output:
-		json_str += str(line)
+	var generation: int = _cancel_generation
+	var was_in_tree := is_inside_tree()
+	var provider_ref := weakref(self)
+	var stopped := func() -> bool:
+		var provider: ClaudeCodeProvider = provider_ref.get_ref()
+		return provider == null or (was_in_tree and not provider.is_inside_tree()) or generation != provider._cancel_generation
+	var completed := await BoundedProcess.run(cli_path, args, request_timeout, stopped)
+	if stopped.call():
+		return {"error": "Request cancelled."}
+	var exit_code: int = completed.exit_code
+	var json_str: String = completed.output
+	print("[ClaudeCode] Exit code: %d" % exit_code)
 
 	if json_str.is_empty():
 		return {"error": "CLI returned empty response (exit code %d)" % exit_code}

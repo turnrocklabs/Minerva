@@ -43,6 +43,12 @@ func _init() -> void:
 	_check(waited >= 500 and waited < 5000 and frames[0] >= 2,
 		"run returns soon after the deadline, with frames processed meanwhile: %d ms, %d frames" % [waited, frames[0]])
 
+	var stop := create_timer(0.15)
+	var cancelled: Dictionary = await BoundedProcess.run(python,
+		["-c", "import time; time.sleep(30)"], 0.0, func() -> bool: return stop.time_left <= 0.0)
+	_check(cancelled.exit_code == -1 and cancelled.pid > 0 and not OS.is_process_running(cancelled.pid),
+		"Stop kills an otherwise unbounded child")
+
 	var missing: Dictionary = await BoundedProcess.run("minerva-no-such-command-for-bounded-process", [], 5.0)
 	# Unix forks before exec, so a failed exec is an exited child (with
 	# Godot's error text on stderr); Windows fails to spawn at all.

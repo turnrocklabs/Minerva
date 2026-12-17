@@ -61,6 +61,13 @@ func _run() -> void:
 	_check(replies.size() == 1 and replies[0].error == "Request cancelled.", "Stop settles an active chat")
 	if peer != null:
 		peer.disconnect_from_host()
+
+	replies.clear()
+	_turn(provider, replies)
+	singleton.stop_all_requests.emit(provider.owner_history_id)
+	await _wait_for_reply(replies)
+	_check(replies.size() == 1 and replies[0].error == "Request cancelled." and not server.is_connection_available(),
+		"Stop prevents a queued chat POST from starting")
 	provider.queue_free()
 	server.stop()
 

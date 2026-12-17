@@ -1,16 +1,17 @@
 class_name BoundedProcess
 extends RefCounted
-## Runs an external command for at most a given time without blocking a
-## frame, for probes that may hang (an app-execution alias, a slow conda).
+## Runs an external command without blocking a frame, with optional deadline
+## and cancellation.
 ## Await run(); the caller's frames keep going while it waits.
 
 
-## Run `command` with `args` for at most `timeout_s`: each frame drains its
-## output pipes and checks whether it has exited; one still running at the
-## deadline is killed. Returns {exit_code, output, pid} with stdout then
+## Each frame drains the child's pipes and checks whether it has exited.
+## A positive `timeout_s` or a true `stopped` check ends a running child.
+## Returns {exit_code, output, pid} with stdout then
 ## stderr, read as UTF-8; exit_code is non-zero when it could not start (-1
 ## when not even spawned, and then pid is -1) or was killed (-1).
-static func run(command: String, args: PackedStringArray, timeout_s: float) -> Dictionary:
+static func run(command: String, args: PackedStringArray, timeout_s: float,
+		stopped: Callable = Callable()) -> Dictionary:
 	var spawned: Dictionary = OS.execute_with_pipe(command, args, false)
 	if spawned.is_empty():
 		return {"exit_code": -1, "output": "", "pid": -1}
@@ -18,11 +19,11 @@ static func run(command: String, args: PackedStringArray, timeout_s: float) -> D
 	var stdout := PackedByteArray()
 	var stderr := PackedByteArray()
 	var tree := Engine.get_main_loop() as SceneTree
-	var deadline := Time.get_ticks_msec() + int(timeout_s * 1000.0)
+	var deadline := Time.get_ticks_msec() + int(timeout_s * 1000.0) if timeout_s > 0.0 else 0
 	while OS.is_process_running(pid):
 		stdout.append_array(_drain(spawned.stdio))
 		stderr.append_array(_drain(spawned.stderr))
-		if Time.get_ticks_msec() >= deadline:
+		if (deadline > 0 and Time.get_ticks_msec() >= deadline) or (stopped.is_valid() and stopped.call()):
 			OS.kill(pid)
 			return {"exit_code": -1, "output": "", "pid": pid}
 		await tree.process_frame
