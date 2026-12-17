@@ -749,11 +749,11 @@ func _test_governed_admission(so) -> void:
 		"%s / %s / completions=%d" % [str(turn), str(conn.generate_args), completions[0]])
 	prov.queue_free()
 
-	# Time spent before the send does not shorten the call: each send has the
-	# whole timeout left.
+	# An explicit operation budget starts at dispatch, after admission.
 	conn = StubConnection.new()
 	conn.scripted_queue = [_pending_for, _answer_envelope("done")]
 	prov = _make_provider(entry, conn, StubManager.new())
+	prov.request_timeout = 600.0
 	prov.owner_history_id = "hist-gov-budget"
 	_registry.hold = true
 	var budgeted: Array = []
@@ -763,7 +763,7 @@ func _test_governed_admission(so) -> void:
 	_registry.hold = false
 	await _until(func(): return budgeted.size() == 1)
 	var budgets: Array = _registry.sent_budgets
-	check("budget: after 0.5 s held, each send still has the whole 600 s",
+	check("budget: after 0.5 s held, each send has its explicitly supplied 600 s budget",
 		budgets.size() == 2 and budgets.all(func(left): return left > 599.9), str(budgets))
 	prov.queue_free()
 	so.chat_completed.disconnect(count)
