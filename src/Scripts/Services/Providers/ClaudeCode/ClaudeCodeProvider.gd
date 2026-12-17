@@ -111,7 +111,6 @@ func _run_claude_cli(prompt_text: String) -> Dictionary:
 		"--print", prompt_text,
 		"--output-format", "json",
 		"--max-turns", "1",
-		"--no-input",  # Don't wait for user input
 	])
 
 	# Add model if not default (sonnet is the CLI default)
@@ -124,7 +123,7 @@ func _run_claude_cli(prompt_text: String) -> Dictionary:
 
 	var generation: int = _cancel_generation
 	var was_in_tree := is_inside_tree()
-	var provider_ref := weakref(self)
+	var provider_ref: WeakRef = weakref(self)
 	var stopped := func() -> bool:
 		var provider: ClaudeCodeProvider = provider_ref.get_ref()
 		return provider == null or (was_in_tree and not provider.is_inside_tree()) or generation != provider._cancel_generation
@@ -132,11 +131,13 @@ func _run_claude_cli(prompt_text: String) -> Dictionary:
 	if stopped.call():
 		return {"error": "Request cancelled."}
 	var exit_code: int = completed.exit_code
-	var json_str: String = completed.output
+	var json_str: String = completed.stdout
 	print("[ClaudeCode] Exit code: %d" % exit_code)
 
 	if json_str.is_empty():
-		return {"error": "CLI returned empty response (exit code %d)" % exit_code}
+		var detail: String = str(completed.stderr).strip_edges().left(500)
+		var message := "CLI returned empty response (exit code %d)" % exit_code
+		return {"error": message if detail.is_empty() else message + ": " + detail}
 
 	print("[ClaudeCode] Raw output: %s" % json_str.left(200))
 

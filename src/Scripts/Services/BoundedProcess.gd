@@ -7,14 +7,14 @@ extends RefCounted
 
 ## Each frame drains the child's pipes and checks whether it has exited.
 ## A positive `timeout_s` or a true `stopped` check ends a running child.
-## Returns {exit_code, output, pid} with stdout then
-## stderr, read as UTF-8; exit_code is non-zero when it could not start (-1
+## Returns {exit_code, output, stdout, stderr, pid} with UTF-8 streams and
+## their combined output. The exit code is non-zero when it could not start (-1
 ## when not even spawned, and then pid is -1) or was killed (-1).
 static func run(command: String, args: PackedStringArray, timeout_s: float,
 		stopped: Callable = Callable()) -> Dictionary:
 	var spawned: Dictionary = OS.execute_with_pipe(command, args, false)
 	if spawned.is_empty():
-		return {"exit_code": -1, "output": "", "pid": -1}
+		return {"exit_code": -1, "output": "", "stdout": "", "stderr": "", "pid": -1}
 	var pid: int = spawned.pid
 	var stdout := PackedByteArray()
 	var stderr := PackedByteArray()
@@ -25,12 +25,14 @@ static func run(command: String, args: PackedStringArray, timeout_s: float,
 		stderr.append_array(_drain(spawned.stderr))
 		if (deadline > 0 and Time.get_ticks_msec() >= deadline) or (stopped.is_valid() and stopped.call()):
 			OS.kill(pid)
-			return {"exit_code": -1, "output": "", "pid": pid}
+			return {"exit_code": -1, "output": "", "stdout": "", "stderr": "", "pid": pid}
 		await tree.process_frame
 	stdout.append_array(_drain(spawned.stdio))
 	stderr.append_array(_drain(spawned.stderr))
+	var stdout_text := stdout.get_string_from_utf8()
 	stdout.append_array(stderr)
-	return {"exit_code": OS.get_process_exit_code(pid), "output": stdout.get_string_from_utf8(), "pid": pid}
+	return {"exit_code": OS.get_process_exit_code(pid), "output": stdout.get_string_from_utf8(), "stdout": stdout_text,
+		"stderr": stderr.get_string_from_utf8(), "pid": pid}
 
 
 ## Whatever `pipe` holds now, without waiting for more.

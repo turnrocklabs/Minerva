@@ -27,8 +27,9 @@ func _init() -> void:
 	var done: Dictionary = await BoundedProcess.run(python, ["-c",
 		"import sys; sys.stdout.write('out-line'); sys.stdout.flush(); sys.stderr.write('err-line'); sys.exit(3)"], 10.0)
 	_check(done.exit_code == 3 and done.output.find("out-line") != -1 \
-		and done.output.find("err-line") > done.output.find("out-line"),
-		"a child that exits reports its exit code and stdout then stderr: %s" % [done])
+		and done.output.find("err-line") > done.output.find("out-line") \
+		and done.stdout == "out-line" and done.stderr == "err-line",
+		"a child that exits reports separate streams and their combined output: %s" % [done])
 
 	var frames := [0]
 	var count := func() -> void: frames[0] += 1
