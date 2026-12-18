@@ -9,6 +9,7 @@ const PairedDocument := preload("res://Scripts/UI/Controls/WebViewEditor/PairedW
 const DOCUMENT_SNAPSHOT := "minerva.document.snapshot"
 const DOCUMENT_EDIT := "minerva.document.edit"
 const DOCUMENT_HISTORY := "minerva.document.history"
+const CLIPBOARD_SELECTION := "minerva.clipboard.selection"
 
 var html_source: String = ""
 var _last_saved_html: String = ""
@@ -27,11 +28,18 @@ var _document_plugin_id := ""
 var _document_panel_name := ""
 var _pending_ipc: Dictionary = {}
 static var _input_trace_sequence: int = 0
+static var _active_copy_panel: WeakRef
 var _panel_broker: PluginWebviewBroker = null
 var _paired_document: PairedDocument
 var _paired_delivery_generation := -1
 var _history_context: MCPExecutionContext = null
 var _history_requests: Array[bool] = []
+var _copy_request_id := ""
+var _copy_request_expires := 0
+var _copy_request_at := Vector2i.ZERO
+var _copy_from_menu := false
+var _copy_menu: PopupMenu
+var _copy_menu_text := ""
 
 
 func configure_plugin_panel(owner_plugin_id: String, panel_name: String, broker: PluginWebviewBroker) -> void:
@@ -120,7 +128,10 @@ func _ready() -> void:
 	clip_contents = true
 	_apply_editor_style()
 	_build_ui()
-	set_process_input(_input_trace_enabled())
+	set_process_input(OS.get_name() == "Linux" or _input_trace_enabled())
+	get_viewport().gui_focus_changed.connect(_on_host_focus_changed)
+	get_window().focus_exited.connect(_cancel_copy_request)
+	visibility_changed.connect(_cancel_copy_request)
 	if _input_trace_enabled():
 		get_viewport().gui_focus_changed.connect(_trace_main_focus_changed)
 	SingletonObject.theme_changed.connect(_on_theme_changed)
@@ -130,12 +141,23 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not _input_trace_enabled() or _svc == null or _sv == null or not is_visible_in_tree():
+	if _svc == null or _sv == null or not is_visible_in_tree():
 		return
-	if event is InputEventKey:
-		_trace_key_route(event)
-	elif event is InputEventMouseButton:
-		_trace_route("host_mouse_down" if event.pressed else "host_mouse_up")
+	var key := event as InputEventKey
+	if OS.get_name() == "Linux" and key != null and key.pressed \
+			and key.keycode == KEY_C and key.ctrl_pressed and not key.alt_pressed \
+			and not key.shift_pressed and not key.meta_pressed \
+			and _has_copy_focus():
+		get_viewport().set_input_as_handled()
+		if not key.echo:
+			_request_copy_selection(false, Vector2i.ZERO)
+	if not _input_trace_enabled():
+		return
+	if key != null:
+		_trace_key_route(key)
+	var button := event as InputEventMouseButton
+	if button != null:
+		_trace_route("host_mouse_down" if button.pressed else "host_mouse_up")
 
 
 func _trace_main_focus_changed(_control: Control) -> void:
@@ -192,6 +214,10 @@ func _exit_tree() -> void:
 
 func _revoke_document() -> void:
 	_document_generation += 1
+	_copy_request_id = ""
+	_copy_menu_text = ""
+	if is_instance_valid(_copy_menu):
+		_copy_menu.hide()
 	_history_requests.clear()
 	if _history_context != null:
 		_history_context.cancel()
@@ -318,6 +344,8 @@ func set_html(source: String) -> void:
 
 	_cef = cef
 	_svc = svc
+	svc.gui_input.connect(_on_webview_gui_input)
+	sv.gui_focus_changed.connect(_on_webview_focus_changed)
 	if _input_trace_enabled():
 		cef.console_message.connect(_trace_console_message)
 		cef.focus_entered.connect(_trace_route.bind("texture_focus_enter"))
@@ -397,6 +425,98 @@ func _show_fallback(message: String) -> void:
 	_fallback_label.size_flags_horizontal = SIZE_EXPAND_FILL
 	_fallback_label.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(_fallback_label)
+
+
+func _on_webview_gui_input(event: InputEvent) -> void:
+	var button := event as InputEventMouseButton
+	if button == null:
+		return
+	if button.pressed and button.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+		_activate_copy_panel()
+	elif button.button_index == MOUSE_BUTTON_RIGHT and _is_active_copy_panel():
+		_request_copy_selection(true, Vector2i(_svc.get_screen_transform() * button.position))
+
+
+func _on_webview_focus_changed(control: Control) -> void:
+	if control != null:
+		_activate_copy_panel()
+
+
+func _on_host_focus_changed(control: Control) -> void:
+	if control != null:
+		_cancel_copy_request()
+
+
+func _cancel_copy_request() -> void:
+	_copy_request_id = ""
+
+
+func _activate_copy_panel() -> void:
+	if _active_copy_panel != null:
+		var previous: CefWebViewEditor = _active_copy_panel.get_ref()
+		if previous == self:
+			return
+		if previous != null:
+			previous._cancel_copy_request()
+	_active_copy_panel = weakref(self)
+
+
+func _is_active_copy_panel() -> bool:
+	return _active_copy_panel != null and _active_copy_panel.get_ref() == self \
+		and is_visible_in_tree() and get_window().has_focus()
+
+
+func _has_copy_focus() -> bool:
+	return _is_active_copy_panel() and _sv.gui_get_focus_owner() != null \
+		and get_viewport().gui_get_focus_owner() == null
+
+
+## The page can return a selection only in response to a fresh host input event.
+func _request_copy_selection(from_menu: bool, at: Vector2i) -> void:
+	_copy_request_id = Crypto.new().generate_random_bytes(16).hex_encode()
+	_copy_request_expires = Time.get_ticks_msec() + 2000
+	_copy_from_menu = from_menu
+	_copy_request_at = at
+	_defer_eval("window.minerva._selectionForCopy('%s')" % _copy_request_id)
+
+
+func _receive_copy_selection(payload: Dictionary) -> void:
+	if _copy_request_id.is_empty() or payload.get("request_id") != _copy_request_id:
+		return
+	_copy_request_id = ""
+	if Time.get_ticks_msec() > _copy_request_expires or not _is_active_copy_panel():
+		return
+	var text_value: Variant = payload.get("text")
+	if not text_value is String:
+		return
+	var selection: String = str(text_value)
+	if selection.is_empty():
+		return
+	if not _copy_from_menu:
+		if _has_copy_focus():
+			DisplayServer.clipboard_set(selection)
+		return
+	if not is_instance_valid(_copy_menu):
+		_copy_menu = PopupMenu.new()
+		_copy_menu.initial_position = Window.WINDOW_INITIAL_POSITION_ABSOLUTE
+		_copy_menu.add_item(tr("Copy"))
+		_copy_menu.id_pressed.connect(_copy_menu_selected)
+		_copy_menu.popup_hide.connect(_clear_copy_menu_text, CONNECT_DEFERRED)
+		add_child(_copy_menu)
+	_copy_menu_text = selection
+	_copy_menu.reset_size()
+	_copy_menu.position = _copy_request_at
+	_copy_menu.popup()
+
+
+func _copy_menu_selected(_id: int) -> void:
+	if not _copy_menu_text.is_empty():
+		DisplayServer.clipboard_set(_copy_menu_text)
+
+
+func _clear_copy_menu_text() -> void:
+	if not _copy_menu.visible:
+		_copy_menu_text = ""
 
 
 func _inject_bridge(source: String) -> String:
@@ -551,6 +671,10 @@ func _validate_and_dispatch_ipc(msg: String, generation: int) -> void:
 
 	if message_type in [DOCUMENT_SNAPSHOT, DOCUMENT_EDIT, DOCUMENT_HISTORY]:
 		_handle_paired_document_ipc(ipc_id, message_type, payload, generation)
+		return
+	if message_type == CLIPBOARD_SELECTION:
+		_receive_copy_selection(payload)
+		_send_ipc_reply(ipc_id, {"success": true}, generation)
 		return
 
 	if message_type == "minerva.call" or message_type == PluginWebviewBroker.FOLDER_PICKER_MESSAGE \

@@ -57,6 +57,15 @@ const BRIDGE_JS: String = """
 				try { callback(snapshot); } catch (error) { console.error('Document change handler failed:', error); }
 			}
 		},
+		_selectionForCopy: function(requestId) {
+			const field = document.activeElement;
+			if (field?.matches('input[type=password]')) return;
+			const text = typeof field?.selectionStart === 'number'
+				? field.value.slice(field.selectionStart, field.selectionEnd)
+				: window.getSelection()?.toString() || '';
+			if (text) request('minerva.clipboard.selection', {request_id: requestId, text})
+				.catch(error => window.minerva._dispatchIPCError(error));
+		},
 		// Call any MCP tool: minerva.call('minerva_get_note', {note_id: 'note-id'})
 		call: function(toolName, args) {
 			return request('minerva.call', {tool: toolName, arguments: args || {}});
