@@ -51,7 +51,7 @@ scanner="${GITLEAKS_BIN:-$CACHE/gitleaks}"
 if [[ -z "${GITLEAKS_BIN:-}" && ! -x "$scanner" ]]; then
   mkdir -p "$CACHE"
   archive="$CACHE/$asset"
-  curl --fail --location --output "$archive.tmp" \
+  curl --fail --location --retry 3 --retry-all-errors --retry-delay 2 --output "$archive.tmp" \
     "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/$asset"
   actual="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$archive.tmp")"
   if [[ "$actual" != "$expected" ]]; then
