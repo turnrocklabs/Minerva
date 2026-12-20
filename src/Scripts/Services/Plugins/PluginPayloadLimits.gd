@@ -5,6 +5,8 @@ extends RefCounted
 const CONTROL_BYTES := 64 * 1024
 const ROUTING_BYTES := 4096
 const BULK_BYTES := 8 * 1024 * 1024
+## The CEF data channel counts the CBOR text header as well as the UTF-8 frame.
+const CEF_BULK_FRAME_BYTES := BULK_BYTES - 5
 
 
 static func size_bytes(payload: Dictionary) -> int:

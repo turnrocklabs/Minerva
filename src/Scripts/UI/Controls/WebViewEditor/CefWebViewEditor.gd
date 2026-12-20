@@ -318,6 +318,8 @@ func set_html(source: String) -> void:
 		return
 	if cef.has_signal("ipc_message"):
 		cef.ipc_message.connect(_on_ipc_message.bind(_document_generation))
+	if cef.has_signal("ipc_data_message"):
+		cef.connect("ipc_data_message", _on_ipc_data_message.bind(_document_generation))
 	cef.set("url", _document.file_url)
 
 	# Force software OSR: Vulkan DMA-BUF accelerated path is broken on our
@@ -638,6 +640,8 @@ func _panel_context_js() -> String:
 		"data_directory": data_dir,
 		"paired_document": is_paired_document(),
 	}
+	if is_paired_document():
+		ctx["bulk_payload_bytes"] = PluginPayloadLimits.CEF_BULK_FRAME_BYTES
 	return "<script>window.__MINERVA_PANEL = %s;</script>" % _encode_json(ctx)
 
 
@@ -651,26 +655,30 @@ func _encode_json(value: Variant) -> String:
 
 
 func _on_ipc_message(msg: String, generation: int) -> void:
-	if _document == null or generation != _document_generation \
-			or msg.to_utf8_buffer().size() > PluginPayloadLimits.CONTROL_BYTES:
-		return
 	_validate_and_dispatch_ipc(msg, generation)
 
 
-func _validate_and_dispatch_ipc(msg: String, generation: int) -> void:
+func _on_ipc_data_message(data: Variant, generation: int) -> void:
+	if data is String and paired_source() != null:
+		var frame: String = data
+		_validate_and_dispatch_ipc(frame, generation, true)
+
+
+func _validate_and_dispatch_ipc(msg: String, generation: int, bulk_transport: bool = false) -> void:
+	if _document == null or generation != _document_generation:
+		return
+	var frame_size := msg.to_utf8_buffer().size()
+	var paired := paired_source() != null
+	var frame_limit := PluginPayloadLimits.CEF_BULK_FRAME_BYTES if bulk_transport else PluginPayloadLimits.CONTROL_BYTES
+	if frame_size > frame_limit:
+		return
 	var captured_document = _document
 
 	var json := JSON.new()
 	if json.parse(msg) != OK or not json.data is Dictionary:
 		push_warning("[CefWebViewEditor:%s] Invalid IPC JSON" % editor_id)
 		return
-	var wire = load("res://Scripts/Services/MCP/MCPWireValue.gd").create(msg, json.data)
-	var validation: Dictionary = await load(
-		"res://Scripts/Services/MCP/MCPWireAdapter.gd").validate_for_application(wire)
-	if not validation.get("ok", false) or captured_document != _document \
-			or generation != _document_generation:
-		return
-	var data: Dictionary = wire.parsed
+	var data: Dictionary = json.data
 	if data.get("capability") != _document.capability:
 		return
 	var ipc_id_value: Variant = data.get("id", "")
@@ -678,20 +686,34 @@ func _validate_and_dispatch_ipc(msg: String, generation: int) -> void:
 		return
 	var ipc_id: String = ipc_id_value
 	var message_value: Variant = data.get("type")
-	var payload_value: Variant = data.get("payload", {})
 	if not message_value is String:
 		return
+	var message_type: String = message_value
+	var route_error := PluginPayloadLimits.check({"id": ipc_id, "type": message_type}, plugin_id, PluginPayloadLimits.ROUTING_BYTES)
+	if not route_error.is_empty():
+		_send_ipc_reply(ipc_id, route_error, generation)
+		return
+	var bulk_requested: Variant = data.get("bulk")
+	var bulk: bool = bulk_transport and bulk_requested is bool and bulk_requested and paired and (message_type == DOCUMENT_EDIT \
+		or (not _document_panel_name.is_empty() and PluginWebviewBroker.is_page_backend_message(message_type)))
+	if bulk_transport and not bulk:
+		_send_ipc_reply(ipc_id, PluginErrors.permission_denied(plugin_id,
+			"Only a paired document edit or backend message may use bulk page IPC."), generation)
+		return
+	var wire = load("res://Scripts/Services/MCP/MCPWireValue.gd").create(msg, data)
+	var validation: Dictionary = await load(
+		"res://Scripts/Services/MCP/MCPWireAdapter.gd").validate_for_application(wire)
+	if not validation.get("ok", false) or captured_document != _document \
+			or generation != _document_generation:
+		return
+	var validated_data: Dictionary = wire.parsed
+	var payload_value: Variant = validated_data.get("payload", {})
 	if not payload_value is Dictionary:
 		_send_ipc_reply(ipc_id, {"success": false, "error_message": "IPC payload must be an object"}, generation)
 		return
-	var message_type: String = message_value
 	var payload: Dictionary = payload_value
 	if message_type == "bridge.probe.ack":
 		bridge_probe_completed.emit(payload.get("success", false))
-		return
-	var route_error := PluginPayloadLimits.check({"id": ipc_id, "type": message_type}, plugin_id, PluginPayloadLimits.ROUTING_BYTES)
-	if not route_error.is_empty():
-		_send_ipc_reply(ipc_id, route_error)
 		return
 
 	if message_type in [DOCUMENT_SNAPSHOT, DOCUMENT_EDIT, DOCUMENT_HISTORY]:
@@ -717,7 +739,7 @@ func _validate_and_dispatch_ipc(msg: String, generation: int) -> void:
 		if message_type == "minerva.call":
 			_handle_minerva_call(ipc_id, payload, generation, context)
 		else:
-			_handle_plugin_ipc(ipc_id, message_type, payload, generation, context)
+			_handle_plugin_ipc(ipc_id, message_type, payload, generation, context, bulk)
 	else:
 		print("[CefWebViewEditor:%s] Non-plugin IPC type=%s" % [editor_id, message_type])
 
@@ -733,7 +755,7 @@ func _begin_ipc(ipc_id: String, generation: int, timeout_seconds: float = 15.0) 
 
 
 func _handle_plugin_ipc(ipc_id: String, message_type: String, payload: Dictionary,
-		generation: int, context: MCPExecutionContext) -> void:
+		generation: int, context: MCPExecutionContext, bulk: bool = false) -> void:
 	if message_type == PluginWebviewBroker.DICTATION_MESSAGE:
 		if _panel_broker == null or _document_panel_name.is_empty():
 			_send_ipc_reply(ipc_id, {"success": false, "error_message": "Plugin panel required"}, generation)
@@ -763,7 +785,7 @@ func _handle_plugin_ipc(ipc_id: String, message_type: String, payload: Dictionar
 
 	var reply := await broker.handle_page_ipc_message(
 		_document_panel_name, message_type, payload, context, _document_plugin_id,
-		_paired_document if paired_source() != null else null)
+		_paired_document if paired_source() != null else null, bulk)
 	_send_ipc_reply(ipc_id, reply.payload, generation, reply.limit)
 
 

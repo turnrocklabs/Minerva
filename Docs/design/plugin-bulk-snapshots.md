@@ -76,12 +76,21 @@ installed Council/CEF behavior remains part of the Council integration gate.
 
 ## Control messages and browser calls
 
-Scene and webview plugin IPC budget the complete JSON payload dictionary at
-65,536 UTF-8 bytes in each direction. Reply success/error wrappers count;
+Ordinary scene and webview plugin IPC budget the JSON payload dictionary at
+65,536 UTF-8 bytes. Reply success/error wrappers count;
 routing and correlation fields are separate (4 KiB), so adding the browser's
 reply `id` does not consume the result budget twice. Dictionary serialization,
 including JSON escaping, determines the count; character counts are not bytes.
 The public browser helper also rejects message types over 1,024 UTF-8 bytes.
+
+An HTML panel paired with a live source can pass `{bulk: true}` as the third
+argument to `window.minerva.pluginIPC` for its declared backend messages that
+carry a whole document. The bridge uses CEF's bounded native data channel.
+The serialized browser request and its CBOR text header fit within 8 MiB.
+Paired backend replies and document snapshots
+use the 8 MiB reply budget. `window.minerva.document.replace` uses the bulk
+budget for the versioned replacement of the panel's own document. Calls to
+host tools and capabilities retain the control budget.
 
 Plugin event/state notifications are checked before state storage or delivery.
 Oversized updates preserve the last accepted state and log a bounded failure.

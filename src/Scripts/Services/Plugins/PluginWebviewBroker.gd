@@ -399,12 +399,20 @@ func handle_ipc_message(
 	return await _handle_ipc_message(panel_name, message_type, payload, context, expected_plugin_id)
 
 
-## Only the host view can grant the bulk budget for a live paired source.
+## Bulk page requests are limited to a paired view's declared backend messages.
+static func is_page_backend_message(message_type: String) -> bool:
+	return not message_type.begins_with("capability:") and not message_type.begins_with("mcp.proxy:") \
+		and not message_type.begins_with("minerva.") and not message_type.begins_with("bridge.")
+
+
 func handle_page_ipc_message(panel_name: String, message_type: String, payload: Dictionary,
-		context: MCPExecutionContext, expected_plugin_id: String, document: PairedDocument = null) -> PageReply:
+		context: MCPExecutionContext, expected_plugin_id: String, document: PairedDocument = null,
+		bulk_requested: bool = false) -> PageReply:
 	var reply := PageReply.new()
+	var request_limit := PluginPayloadLimits.BULK_BYTES if bulk_requested and document != null \
+		and document.source() != null and is_page_backend_message(message_type) else MAX_PAYLOAD_BYTES
 	reply.payload = await _handle_ipc_message(panel_name, message_type, payload, context,
-		expected_plugin_id, reply, document)
+		expected_plugin_id, reply, document, request_limit)
 	return reply
 
 
@@ -415,7 +423,8 @@ func _handle_ipc_message(
 		context: MCPExecutionContext,
 		expected_plugin_id: String,
 		page_reply: PageReply = null,
-		document: PairedDocument = null
+		document: PairedDocument = null,
+		request_limit: int = MAX_PAYLOAD_BYTES
 ) -> Dictionary:
 
 	# --- 1. Basic input validation -------------------------------------------
@@ -470,14 +479,14 @@ func _handle_ipc_message(
 
 	# --- 5. Validate payload size ---------------------------------------------
 	var payload_size := PluginPayloadLimits.size_bytes(payload)
-	if payload_size > MAX_PAYLOAD_BYTES:
+	if payload_size > request_limit:
 		_audit(plugin_id, EVENT_IPC_DENIED, {
 			"panel_name": panel_name,
 			"message_type": message_type,
 			"reason": "payload_too_large",
 			"size": payload_size,
 		})
-		return PluginErrors.payload_too_large(plugin_id, MAX_PAYLOAD_BYTES, payload_size)
+		return PluginErrors.payload_too_large(plugin_id, request_limit, payload_size)
 
 	# --- 6. Dispatch -----------------------------------------------------------
 	_audit(plugin_id, EVENT_IPC_ALLOWED, {

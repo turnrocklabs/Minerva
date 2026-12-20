@@ -10,26 +10,23 @@ const BRIDGE_JS: String = """
 	const CONTROL_BYTES = 65536;
 	const CAPABILITY = '__MINERVA_DOCUMENT_CAPABILITY__';
 	const sendNative = window.sendIpcMessage.bind(window);
+	const sendNativeData = window.sendIpcData?.bind(window);
 	const pending = new Map();
 	const documentListeners = new Set();
 	const MAX_PENDING = 128;
 	const TIMEOUT_MS = 15000;
 	const DICTATION_FINISH_TIMEOUT_MS = 155000;
-	function encodeBounded(value, tooLarge) {
-		const encoded = JSON.stringify(value);
-		if (new TextEncoder().encode(encoded).length > CONTROL_BYTES) {
-			throw new Error(tooLarge || 'payload_too_large: control messages are limited to 65536 UTF-8 bytes; use the scene bulk route for documents');
-		}
-		return encoded;
-	}
-	function request(type, payload) {
+	function request(type, payload, bulk = false) {
 		if (pending.size >= MAX_PENDING) return Promise.reject(new Error('too_many_pending_calls'));
 		const id = crypto.randomUUID ? crypto.randomUUID() : '' + Date.now() + Math.random();
+		const bulkLimit = bulk && sendNativeData ? window.__MINERVA_PANEL?.bulk_payload_bytes : undefined;
 		let encoded;
 		try {
-			const tooLarge = type === 'minerva.document.edit'
-				? 'This document is too large to edit from the page; edit it in the text tab.' : undefined;
-			encoded = encodeBounded({capability: CAPABILITY, id, type, payload: payload || {}}, tooLarge);
+			const limit = bulkLimit ?? CONTROL_BYTES;
+			encoded = JSON.stringify({capability: CAPABILITY, id, type, payload: payload || {}, ...(bulkLimit ? {bulk: true} : {})});
+			if (new TextEncoder().encode(encoded).length > limit) {
+				throw new Error('payload_too_large: this request exceeds ' + limit + ' UTF-8 bytes');
+			}
 		} catch (error) {
 			return Promise.reject(error);
 		}
@@ -41,7 +38,7 @@ const BRIDGE_JS: String = """
 				pending.delete(id); reject(new Error('bridge_timeout'));
 			}, timeout);
 			pending.set(id, {resolve, reject, timer});
-			try { sendNative(encoded); }
+			try { (bulkLimit ? sendNativeData : sendNative)(encoded); }
 			catch (error) { pending.delete(id); clearTimeout(timer); reject(error); }
 		});
 	}
@@ -49,7 +46,7 @@ const BRIDGE_JS: String = """
 	window.minerva = {
 		document: {
 			snapshot: () => request('minerva.document.snapshot'),
-			replace: (text, version) => request('minerva.document.edit', {text, version}),
+			replace: (text, version) => request('minerva.document.edit', {text, version}, true),
 			onChanged: function(callback) {
 				documentListeners.add(callback);
 				return () => documentListeners.delete(callback);
@@ -97,10 +94,9 @@ const BRIDGE_JS: String = """
 		},
 
 		// Plugin IPC -- sends through the native CEF bridge to the Minerva broker
-		pluginIPC: async function(messageType, payload) {
-			encodeBounded(payload || {});
+		pluginIPC: async function(messageType, payload, {bulk = false} = {}) {
 			if (new TextEncoder().encode(messageType).length > 1024) throw new Error('IPC message type too long');
-			return request(messageType, payload || {});
+			return request(messageType, payload, bulk === true);
 		},
 
 		onIPCError: function(callback) {
