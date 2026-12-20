@@ -14,6 +14,7 @@ const BRIDGE_JS: String = """
 	const documentListeners = new Set();
 	const MAX_PENDING = 128;
 	const TIMEOUT_MS = 15000;
+	const DICTATION_FINISH_TIMEOUT_MS = 155000;
 	function encodeBounded(value, tooLarge) {
 		const encoded = JSON.stringify(value);
 		if (new TextEncoder().encode(encoded).length > CONTROL_BYTES) {
@@ -34,9 +35,11 @@ const BRIDGE_JS: String = """
 		}
 		return new Promise(function(resolve, reject) {
 			// A native dialog is user-paced, including minutes spent creating folders.
+			const timeout = type === 'minerva.dictation' && payload?.action === 'finish'
+				? DICTATION_FINISH_TIMEOUT_MS : TIMEOUT_MS;
 			const timer = type === 'minerva.pickFolder' ? null : setTimeout(function() {
 				pending.delete(id); reject(new Error('bridge_timeout'));
-			}, TIMEOUT_MS);
+			}, timeout);
 			pending.set(id, {resolve, reject, timer});
 			try { sendNative(encoded); }
 			catch (error) { pending.delete(id); clearTimeout(timer); reject(error); }
@@ -75,6 +78,17 @@ const BRIDGE_JS: String = """
 				return Promise.reject(new Error('pickFolder options must be an object'));
 			}
 			return request('minerva.pickFolder', options || {});
+		},
+		dictation: {
+			start: function(event) {
+				if (!(event instanceof Event) || event.isTrusted !== true || event.type !== 'click' || navigator.userActivation?.isActive !== true) {
+					return Promise.reject(new Error('Press Dictate to start recording.'));
+				}
+				return request('minerva.dictation', {action: 'start'});
+			},
+			finish: (requestId) => request('minerva.dictation', {action: 'finish', request_id: requestId}),
+			cancel: (requestId) => request('minerva.dictation', {action: 'cancel', request_id: requestId}),
+			status: (requestId) => request('minerva.dictation', {action: 'status', request_id: requestId}),
 		},
 
 		// Convenience: create a note

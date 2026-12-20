@@ -1099,6 +1099,11 @@ static func _parse_panel_entry(panel: Dictionary, ipc_allowlist: Array[String]) 
 		if not dialogs_raw is bool:
 			return {"error": "panel_file_dialogs_not_bool", "detail": {"name": panel_name}}
 		result["file_dialogs"] = dialogs_raw
+		var dictation_raw: Variant = panel.get("dictation", false)
+		if not dictation_raw is bool:
+			return {"error": "panel_dictation_not_bool", "detail": {"name": panel_name}}
+		if dictation_raw:
+			result["dictation"] = true
 
 	# --- file_extensions (optional) ---
 	var file_exts_raw: Variant = panel.get("file_extensions", null)

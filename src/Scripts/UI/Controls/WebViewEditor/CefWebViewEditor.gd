@@ -10,6 +10,7 @@ const DOCUMENT_SNAPSHOT := "minerva.document.snapshot"
 const DOCUMENT_EDIT := "minerva.document.edit"
 const DOCUMENT_HISTORY := "minerva.document.history"
 const CLIPBOARD_SELECTION := "minerva.clipboard.selection"
+const DICTATION_GESTURE_MSEC: int = 1000
 
 var html_source: String = ""
 var _last_saved_html: String = ""
@@ -40,12 +41,16 @@ var _copy_request_at := Vector2i.ZERO
 var _copy_from_menu := false
 var _copy_menu: PopupMenu
 var _copy_menu_text := ""
+var _dictation_owner: MCPExecutionContext
+var _dictation_gesture_at: int = -DICTATION_GESTURE_MSEC - 1
 
 
 func configure_plugin_panel(owner_plugin_id: String, panel_name: String, broker: PluginWebviewBroker) -> void:
 	plugin_id = owner_plugin_id
 	plugin_panel_name = panel_name
 	_panel_broker = broker
+	if is_inside_tree() and _supports_dictation():
+		set_process_input(true)
 
 
 func bind_paired_source(source: Control, buffer: DocumentBuffer, history: Callable) -> void:
@@ -128,7 +133,7 @@ func _ready() -> void:
 	clip_contents = true
 	_apply_editor_style()
 	_build_ui()
-	set_process_input(OS.get_name() == "Linux" or _input_trace_enabled())
+	set_process_input(OS.get_name() == "Linux" or _input_trace_enabled() or _supports_dictation())
 	get_viewport().gui_focus_changed.connect(_on_host_focus_changed)
 	get_window().focus_exited.connect(_cancel_copy_request)
 	visibility_changed.connect(_cancel_copy_request)
@@ -144,6 +149,9 @@ func _input(event: InputEvent) -> void:
 	if _svc == null or _sv == null or not is_visible_in_tree():
 		return
 	var key := event as InputEventKey
+	if key != null and key.pressed and not key.echo and key.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE] \
+			and _is_active_copy_panel() and _sv.gui_get_focus_owner() != null and _supports_dictation():
+		_dictation_gesture_at = Time.get_ticks_msec()
 	if OS.get_name() == "Linux" and key != null and key.pressed \
 			and key.keycode == KEY_C and key.ctrl_pressed and not key.alt_pressed \
 			and not key.shift_pressed and not key.meta_pressed \
@@ -214,6 +222,11 @@ func _exit_tree() -> void:
 
 func _revoke_document() -> void:
 	_document_generation += 1
+	_dictation_gesture_at = -DICTATION_GESTURE_MSEC - 1
+	if _dictation_owner != null:
+		var previous_dictation_owner := _dictation_owner
+		_dictation_owner = null
+		previous_dictation_owner.cancel()
 	_copy_request_id = ""
 	_copy_menu_text = ""
 	if is_instance_valid(_copy_menu):
@@ -433,8 +446,20 @@ func _on_webview_gui_input(event: InputEvent) -> void:
 		return
 	if button.pressed and button.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 		_activate_copy_panel()
+	elif button.button_index == MOUSE_BUTTON_LEFT and _is_active_copy_panel() and _supports_dictation():
+		_dictation_gesture_at = Time.get_ticks_msec()
 	elif button.button_index == MOUSE_BUTTON_RIGHT and _is_active_copy_panel():
 		_request_copy_selection(true, Vector2i(_svc.get_screen_transform() * button.position))
+
+
+func _supports_dictation() -> bool:
+	return _panel_broker != null and _panel_broker.supports_panel_dictation(plugin_id, plugin_panel_name)
+
+
+func _consume_dictation_gesture() -> bool:
+	var age := Time.get_ticks_msec() - _dictation_gesture_at
+	_dictation_gesture_at = -DICTATION_GESTURE_MSEC - 1
+	return age <= DICTATION_GESTURE_MSEC and _is_active_copy_panel()
 
 
 func _on_webview_focus_changed(control: Control) -> void:
@@ -678,10 +703,12 @@ func _validate_and_dispatch_ipc(msg: String, generation: int) -> void:
 		return
 
 	if message_type == "minerva.call" or message_type == PluginWebviewBroker.FOLDER_PICKER_MESSAGE \
-			or not _document_panel_name.is_empty():
+			or message_type == PluginWebviewBroker.DICTATION_MESSAGE or not _document_panel_name.is_empty():
 		if _pending_ipc.has(ipc_id):
 			return
-		var timeout_seconds := 0.0 if message_type == PluginWebviewBroker.FOLDER_PICKER_MESSAGE else 15.0
+		var dialog: bool = message_type == PluginWebviewBroker.FOLDER_PICKER_MESSAGE
+		var transcribing: bool = message_type == PluginWebviewBroker.DICTATION_MESSAGE and payload.get("action") == "finish"
+		var timeout_seconds := 0.0 if dialog or transcribing else 15.0
 		var context: MCPExecutionContext = _begin_ipc(ipc_id, generation, timeout_seconds)
 		if context == null:
 			_send_ipc_reply(ipc_id, {"success": false,
@@ -707,6 +734,17 @@ func _begin_ipc(ipc_id: String, generation: int, timeout_seconds: float = 15.0) 
 
 func _handle_plugin_ipc(ipc_id: String, message_type: String, payload: Dictionary,
 		generation: int, context: MCPExecutionContext) -> void:
+	if message_type == PluginWebviewBroker.DICTATION_MESSAGE:
+		if _panel_broker == null or _document_panel_name.is_empty():
+			_send_ipc_reply(ipc_id, {"success": false, "error_message": "Plugin panel required"}, generation)
+			return
+		if _dictation_owner == null:
+			_dictation_owner = MCPExecutionContext.create("webview-dictation")
+		var gesture: bool = payload.get("action") == "start" and _consume_dictation_gesture()
+		var result: Dictionary = await _panel_broker.request_panel_dictation(
+			_document_plugin_id, _document_panel_name, payload, _dictation_owner, gesture)
+		_send_ipc_reply(ipc_id, result, generation)
+		return
 	if message_type == PluginWebviewBroker.FOLDER_PICKER_MESSAGE:
 		if _panel_broker == null:
 			_send_ipc_reply(ipc_id, {"success": false, "error_message": "Plugin panel required"}, generation)

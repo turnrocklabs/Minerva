@@ -742,6 +742,7 @@ entries, and `PluginDependencyContract.parse`; it excludes nested `settings[]`,
 | `ui.panels[].layout_hint` | manifest_field | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#32-field-reference) |
 | `ui.panels[].multi_window` | manifest_field | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#32-field-reference) |
 | `ui.panels[].undo` | manifest_field | HTML-only opt-in for backend history; [host contract](../../Docs/design/Plugin-platform-design.md#html-panel-history). |
+| `ui.panels[].dictation` | manifest_field | HTML-only opt-in for `window.minerva.dictation`. Call `start(event)` from a trusted click and use the returned request ID for `finish`, `cancel`, or `status`. The host delivers a transcript only to the originating document. |
 | `ui.panels[].file_dialogs` | manifest_field | HTML-only native folder picker opt-in; [host contract](../../Docs/design/Plugin-platform-design.md#html-native-folder-picker). |
 | `ui.panels[].name` | manifest_field | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#32-field-reference) |
 | `ui.panels[].native_save_extensions` | manifest_field | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#32-field-reference) |

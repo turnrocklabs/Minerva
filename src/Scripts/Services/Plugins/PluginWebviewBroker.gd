@@ -33,6 +33,7 @@ const EVENT_IPC_ALLOWED   := "ipc_allowed"
 const EVENT_IPC_DENIED    := "ipc_denied"
 const EVENT_IPC_DISPATCHED := "ipc_dispatched"
 const FOLDER_PICKER_MESSAGE := "minerva.pickFolder"
+const DICTATION_MESSAGE := "minerva.dictation"
 
 const PairedDocument := preload("res://Scripts/UI/Controls/WebViewEditor/PairedWebDocument.gd")
 
@@ -65,6 +66,7 @@ var capability_broker: CapabilityBroker = null
 
 ## PluginAuditLog: used to record every IPC decision.
 var audit_log: PluginAuditLog = null
+var dictation: PluginWebviewDictation
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +170,10 @@ func get_panel_owner(panel_name: String) -> String:
 ## The host supplies both IDs; different plugins may declare the same panel name.
 func supports_panel_undo(plugin_id: String, panel_name: String) -> bool:
 	return _html_panel_enabled(plugin_id, panel_name, "undo")
+
+
+func supports_panel_dictation(plugin_id: String, panel_name: String) -> bool:
+	return _html_panel_enabled(plugin_id, panel_name, "dictation")
 
 
 func _html_panel_enabled(plugin_id: String, panel_name: String, option: String) -> bool:
@@ -332,6 +338,8 @@ func request_panel_history(plugin_id: String, panel_name: String, redo: bool,
 
 
 func _cancel_panel_requests(plugin_id: String, panel_name: String = "") -> void:
+	if dictation != null:
+		dictation.revoke_panel(plugin_id, panel_name)
 	if _folder_dialog != null and _folder_dialog.plugin_id == plugin_id \
 			and (panel_name.is_empty() or _folder_dialog.panel_name == panel_name):
 		_cancel_folder_dialog(_folder_dialog.id)
@@ -341,6 +349,29 @@ func _cancel_panel_requests(plugin_id: String, panel_name: String = "") -> void:
 		if pending.plugin_id == plugin_id \
 				and (panel_name.is_empty() or pending.panel_name == panel_name):
 			pending.context.cancel()
+
+
+func request_panel_dictation(plugin_id: String, panel_name: String, payload: Dictionary,
+		owner: MCPExecutionContext, gesture: bool) -> Dictionary:
+	if dictation == null or not supports_panel_dictation(plugin_id, panel_name):
+		_audit(plugin_id, EVENT_IPC_DENIED, {"panel_name": panel_name,
+			"message_type": DICTATION_MESSAGE, "reason": "panel_not_opted_in"})
+		return PluginErrors.permission_denied(plugin_id, "HTML panel has not opted into dictation")
+	var action_value: Variant = payload.get("action")
+	var request_value: Variant = payload.get("request_id", "")
+	if not action_value is String or not request_value is String:
+		return PluginErrors.schema_validation_failed(plugin_id, "Invalid dictation request")
+	var action: String = action_value
+	var request_id: String = request_value
+	if action not in ["start", "finish", "cancel", "status"] or request_id.length() > 20:
+		return PluginErrors.schema_validation_failed(plugin_id, "Invalid dictation request")
+	if payload.size() != (1 if action == "start" else 2) \
+			or (action != "start" and request_id.is_empty()):
+		return PluginErrors.schema_validation_failed(plugin_id, "Invalid dictation request fields")
+	var reply: Dictionary = await dictation.request(plugin_id, panel_name, action, request_id, owner, gesture)
+	_audit(plugin_id, EVENT_IPC_DISPATCHED, {"panel_name": panel_name, "message_type": DICTATION_MESSAGE,
+		"action": action, "success": reply.get("success", false)})
+	return PluginPayloadLimits.bound_reply(reply, plugin_id)
 
 
 # ---------------------------------------------------------------------------

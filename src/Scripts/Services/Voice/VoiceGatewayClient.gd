@@ -60,6 +60,7 @@ var _idle_timer: Timer = null
 
 # PTT state
 var _ptt_active := false
+var _web_ptt_reserved: bool = false
 var _ptt_saved_engagement: String = ""
 
 # Reconnection
@@ -253,6 +254,8 @@ func _on_capture_tick() -> void:
 
 
 func _process_captured_frames(frames: PackedVector2Array, native_rate: int, discarded_frames: int) -> void:
+	if _web_ptt_reserved:
+		return
 	if not _stt_stream_session.is_empty() and discarded_frames != _recording_discarded_start:
 		_fail_active_stt_stream("capture_overflow", "Voice capture lost audio before transcription.")
 		return
@@ -354,7 +357,7 @@ func _on_detector_start_failed(reason: String) -> void:
 
 
 func _on_detector_event(parsed: Dictionary) -> void:
-	if not _should_connect or not _connected:
+	if not _should_connect or not _connected or _web_ptt_reserved:
 		return
 
 	var event_type: String = parsed.get("type", "")
@@ -398,7 +401,7 @@ func _handle_vad_start() -> void:
 
 
 func _begin_recording_if_admitted() -> void:
-	if _ptt_active:
+	if _ptt_active or _web_ptt_reserved:
 		return  # PTT: AudioToText owns recording.
 	if engagement_state != "ENGAGED":
 		return  # STANDBY: ignore speech
@@ -569,6 +572,25 @@ func notify_tts_finished() -> void:
 	if engagement_state == "ENGAGED":
 		_start_idle_timer()
 	_emit_resting_feedback()
+
+
+## Keep the detector and hands-free recorder out of panel capture, including reconnects.
+func reserve_web_ptt() -> bool:
+	if _recording or _ptt_active or _web_ptt_reserved:
+		return false
+	_web_ptt_reserved = true
+	_vad_active = false
+	_pre_vad_buffer.clear()
+	_input_converter = null
+	return true
+
+
+func release_web_ptt() -> void:
+	if not _web_ptt_reserved:
+		return
+	if _capture_effect != null:
+		_capture_effect.clear_buffer()
+	_web_ptt_reserved = false
 
 
 func ptt_down() -> void:

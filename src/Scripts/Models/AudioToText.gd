@@ -79,6 +79,9 @@ var _whisper_fallback_from := "none"
 ## True if the most recent start_ptt called voice_gateway.ptt_down(). Gates stop_ptt's
 ## ptt_up() call so stop_ptt is idempotent.
 var _ptt_gateway_down: bool = false
+var _web_ptt_completion: Callable
+var _web_ptt_gateway: VoiceGatewayClient
+var _web_ptt_error: String = ""
 
 
 func _ready():
@@ -114,6 +117,8 @@ func _stop_mic():
 
 
 func _exit_tree():
+	if _web_ptt_completion.is_valid():
+		cancel_web_ptt()
 	_cancel_voice_transcription()
 	_remove_normalization_capture()
 	_stop_mic()
@@ -195,6 +200,8 @@ func _abort_streaming_capture(message: String) -> void:
 		operation.cancel()
 	_reset_normalization_capture()
 	_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": message})
+	stop_ptt()
+	_complete_web_ptt("", message)
 
 
 func _finish_normalization_capture() -> Dictionary:
@@ -251,6 +258,8 @@ func _remove_normalization_capture() -> void:
 ## after a short hold so transient failures don't leave the button stuck red.
 func _set_ptt_state(new_state: int, info: Dictionary = {}) -> void:
 	ptt_state = new_state
+	if new_state == PTTState.ERROR and _web_ptt_completion.is_valid():
+		_web_ptt_error = str(info.get("error_message", ""))
 	ptt_state_changed.emit(new_state, info)
 	var target: Control = null
 	if is_instance_valid(info.get("target", _field_for_filling)):
@@ -285,19 +294,15 @@ func start_ptt(req: PTTRequest) -> int:
 	if req == null or not is_instance_valid(req.target):
 		push_warning("AudioToText.start_ptt: req.target is required")
 		return ERR_INVALID_PARAMETER
+	if _web_ptt_completion.is_valid():
+		return ERR_BUSY
 	# A second press ends the active recording; keep its locally normalized PCM
 	# until _StartConverting performs the final drain and buffered dispatch or stream END.
 	var stopping_recording: bool = effect != null and effect.is_recording_active()
 	if not stopping_recording:
 		_cancel_voice_transcription()
 
-	# Cancel any in-flight TTS before binding the mic. Output stream must end before
-	# the driver renegotiates for input, otherwise the mic capture comes up zombied.
-	# Non-blocking: cancel_tts() stops playback and its owned local Core await.
-	# Future speech operations are independent of this cancellation.
-	var chats := SingletonObject.Chats
-	if chats != null and chats.has_method("cancel_tts"):
-		chats.cancel_tts()
+	_cancel_tts_for_capture()
 
 	# Populate internal fields so existing _finish_transcription / _StartConverting paths work.
 	_field_for_filling = req.target
@@ -332,6 +337,73 @@ func start_ptt(req: PTTRequest) -> int:
 	return OK
 
 
+## The webview broker owns admission for a live panel. AudioToTexts owns the mic.
+func start_web_ptt(completion: Callable, gateway: VoiceGatewayClient) -> int:
+	if not completion.is_valid():
+		return ERR_INVALID_PARAMETER
+	if _web_ptt_completion.is_valid() or ptt_state != PTTState.READY:
+		return ERR_BUSY
+	var recorder := effect as AudioEffectRecord
+	if recorder == null or not is_instance_valid(mic_player):
+		return ERR_UNAVAILABLE
+	if recorder.is_recording_active():
+		return ERR_BUSY
+	if is_instance_valid(gateway) and not gateway.reserve_web_ptt():
+		return ERR_BUSY
+	_web_ptt_gateway = gateway
+	_web_ptt_completion = completion
+	_web_ptt_error = ""
+	_cancel_voice_transcription()
+	_cancel_tts_for_capture()
+	_field_for_filling = null
+	_btn = null
+	_btn_stop = null
+	_active_ptt_req = null
+	stop_signal = false
+	var result := _begin_ptt_capture()
+	if result != OK:
+		_complete_web_ptt("", _web_ptt_error)
+	return result
+
+
+func finish_web_ptt() -> int:
+	if not _web_ptt_completion.is_valid() or ptt_state != PTTState.LISTENING:
+		return ERR_UNAVAILABLE
+	var result := _finish_ptt_capture()
+	if result != OK:
+		_complete_web_ptt("", _web_ptt_error)
+	return result
+
+
+func cancel_web_ptt() -> void:
+	if not _web_ptt_completion.is_valid():
+		return
+	_stop_capture()
+	_complete_web_ptt("", "Dictation cancelled")
+
+
+func _complete_web_ptt(text: String, error_message: String = "") -> void:
+	if not _web_ptt_completion.is_valid():
+		return
+	var completion := _web_ptt_completion
+	_web_ptt_completion = Callable()
+	_web_ptt_error = ""
+	recording = null
+	_ptt_submit_started_msec = 0
+	var gateway := _web_ptt_gateway
+	_web_ptt_gateway = null
+	if is_instance_valid(gateway):
+		gateway.release_web_ptt()
+	completion.call(text, error_message)
+
+
+func _cancel_tts_for_capture() -> void:
+	# Stop playback before switching the device to microphone input.
+	var chats := SingletonObject.Chats
+	if chats != null and chats.has_method("cancel_tts"):
+		chats.cancel_tts()
+
+
 ## Tear down the gateway side of PTT. Idempotent — safe to call when no PTT is active.
 ## Does NOT stop recording (that's owned by _StartConverting toggle / btnStop press).
 func stop_ptt() -> void:
@@ -346,6 +418,8 @@ func stop_ptt() -> void:
 
 ## Start/stop recording toggle. Routes STT based on VoiceConfig provider selection.
 func _StartConverting():
+	if _web_ptt_completion.is_valid():
+		return ERR_BUSY
 	stop_signal = false
 	if effect.is_recording_active():
 		return _finish_ptt_capture()
@@ -406,13 +480,17 @@ func _finish_ptt_capture() -> int:
 	# Freeze the upload payload before artifact I/O can allow unrelated capture frames in.
 	var conversion_started_msec := Time.get_ticks_msec()
 	var converted := _finish_normalization_capture()
+	# Draining a failed stream can complete panel dictation and release its recording.
+	if recording == null:
+		return ERR_INVALID_DATA
 	var completed_stream_session := _stt_stream_session
 	var conversion_msec := Time.get_ticks_msec() - conversion_started_msec
 	_reset_normalization_capture()
 
 	# Preserve the existing user-visible capture artifact independently of upload preparation.
 	var file_save_started_msec := Time.get_ticks_msec()
-	recording.save_to_wav(file_path)
+	if not _web_ptt_completion.is_valid():
+		recording.save_to_wav(file_path)
 	var file_save_msec := Time.get_ticks_msec() - file_save_started_msec
 	var source_bytes: int = recording.data.size()
 	var source_rate: int = recording.mix_rate
@@ -488,6 +566,8 @@ func _on_ptt_stream_terminal(outcome: Dictionary, request) -> void:
 		operation.cancel()
 	var visible: Dictionary = SingletonObject.get_voice_client().normalize_stream_failure(outcome)
 	_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": visible.get("error_message", "Microphone streaming stopped.")})
+	stop_ptt()
+	_complete_web_ptt("", _web_ptt_error)
 
 
 ## STT via voice-service (Core WebSocket).
@@ -546,6 +626,14 @@ func _start_whisper_stt(wav_bytes: PackedByteArray) -> void:
 
 
 func _StopConverting():
+	if _web_ptt_completion.is_valid():
+		cancel_web_ptt()
+		return
+	stop_ptt()
+	_stop_capture()
+
+
+func _stop_capture() -> void:
 	_cancel_voice_transcription()
 	stop_signal = true
 	if effect != null and effect.is_recording_active():
@@ -600,6 +688,11 @@ func _insert_native_transcript(text: String, active_req: PTTRequest) -> Control:
 
 ## Shared completion handler — fills text field and emits signal.
 func _finish_transcription(text: String, successful_empty: bool = false, error_message: String = "") -> void:
+	if _web_ptt_completion.is_valid():
+		_set_ptt_state(PTTState.READY)
+		_emit_feedback(FeedbackState.IDLE)
+		_complete_web_ptt(text, error_message)
+		return
 	var active_req := _active_ptt_req
 	var insertion_status := "empty"
 
