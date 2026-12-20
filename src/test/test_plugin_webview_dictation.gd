@@ -6,6 +6,9 @@ var _failed := 0
 
 
 func _initialize() -> void:
+	create_timer(45.0).timeout.connect(func() -> void:
+		printerr("FAIL: web dictation lifecycle did not finish")
+		quit(1))
 	_run.call_deferred()
 
 
@@ -30,7 +33,11 @@ func _run() -> void:
 	root.add_child(native)
 	native.text = "Keep"
 	var native_deliveries: Array[String] = []
-	audio.transcription_completed.connect(func(value: String) -> void: native_deliveries.append(value))
+	# Match ChatPane's native completion wiring, which releases the gateway in the signal.
+	audio.transcription_completed.connect(func(value: String) -> void:
+		audio.stop_ptt()
+		native_deliveries.append(value)
+	)
 
 	_check("start needs a host gesture", broker.request("test", "panel", "start", "", owner, false).error_code == "dictation_gesture_required")
 	gateway._recording = true
@@ -108,7 +115,6 @@ func _run() -> void:
 	broker.request("test", "panel", "cancel", after_native.result.request_id, other, false)
 	_check("native dictation can restart after web cancellation", audio.start_ptt(req) == OK)
 	audio._finish_transcription("native")
-	audio.stop_ptt()
 	_check("native dictation still inserts and emits completion", native.text == "Keep native" and native_deliveries == ["native"])
 
 	id = broker.request("test", "panel", "start", "", other, true).result.request_id
