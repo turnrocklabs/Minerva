@@ -378,7 +378,7 @@ func _get_plugin_restart_tool_def() -> Dictionary:
 func _get_plugin_reload_tool_def() -> Dictionary:
 	return {
 		"name": "minerva_plugin_reload",
-		"description": "Load changed plugin code. Opt-in live_reload scene plugins swap their panels while preserving unsaved state. Other manifest-lane plugins validate and save manifest.json before restarting; reopen their HTML panels after reload. Marketplace plugins restart their backend. Use minerva_plugin_restart for a backend-only restart.",
+		"description": "Reload a plugin from its installed files. Opt-in live_reload scene plugins swap their panels while preserving unsaved state. For other manifest-lane plugins, Minerva validates the installed manifest, saves the refreshed definition, and restarts the backend. If HTML assets were changed in a separate checkout, refresh the installed assets before reopening the panels. Marketplace plugins restart their backend. Use minerva_plugin_restart for a backend-only restart.",
 		"input_schema": {
 			"type": "object",
 			"properties": {
@@ -697,7 +697,9 @@ func _handle_plugin_reload(args: Dictionary) -> Dictionary:
 	if result.get("manifest_refreshed", false):
 		reply["manifest_refreshed"] = true
 		reply["panels_need_reopen"] = true
-		reply["message"] = "Plugin '%s' manifest refreshed and backend restarted. Reopen its HTML panels to apply UI changes." % id
+		reply["message"] = ("Plugin '%s' reloaded its installed manifest and restarted its backend. "
+			+ "Reopened HTML panels read from the plugin's installed directory. "
+			+ "If UI files changed in a separate checkout, refresh the installed assets first.") % id
 	return reply
 
 
