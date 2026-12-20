@@ -601,7 +601,10 @@ func initialize_plugins() -> void:
 	# Webview IPC broker (references manager, policy, capability broker, audit log)
 	plugin_webview_broker = WebviewBrokerClass.new(plugin_manager, plugin_policy, plugin_capability_broker, plugin_audit_log)
 	plugin_webview_broker.dictation = PluginWebviewDictation.new(AtT, get_tree(),
-		func() -> VoiceGatewayClient: return Chats.get("_voice_gateway") as VoiceGatewayClient if is_instance_valid(Chats) else null)
+		func() -> VoiceGatewayClient:
+			var gateway: Node = Chats._voice_gateway if is_instance_valid(Chats) else null
+			return gateway if gateway is VoiceGatewayClient else null
+	)
 
 	# Native Godot-scene IPC broker (same security/dependency surface as webview panels)
 	plugin_scene_panel_broker = ScenePanelBrokerClass.new(plugin_manager, plugin_policy, plugin_capability_broker, plugin_audit_log)

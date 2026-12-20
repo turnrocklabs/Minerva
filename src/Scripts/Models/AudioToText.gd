@@ -343,9 +343,9 @@ func start_web_ptt(completion: Callable, gateway: VoiceGatewayClient) -> int:
 		return ERR_INVALID_PARAMETER
 	if _web_ptt_completion.is_valid() or ptt_state != PTTState.READY:
 		return ERR_BUSY
-	var recorder := effect as AudioEffectRecord
-	if recorder == null or not is_instance_valid(mic_player):
+	if not effect is AudioEffectRecord or not is_instance_valid(mic_player):
 		return ERR_UNAVAILABLE
+	var recorder: AudioEffectRecord = effect
 	if recorder.is_recording_active():
 		return ERR_BUSY
 	if is_instance_valid(gateway) and not gateway.reserve_web_ptt():
