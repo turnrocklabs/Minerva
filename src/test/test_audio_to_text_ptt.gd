@@ -9,6 +9,8 @@ extends SceneTree
 
 var _pass_count: int = 0
 var _fail_count: int = 0
+var _audio_script: GDScript
+var _capture_fixture: GDScript
 
 
 # ── Fakes ─────────────────────────────────────────────────────────────
@@ -39,6 +41,8 @@ func _initialize() -> void:
 
 func _run() -> void:
 	await process_frame
+	_audio_script = load("res://Scripts/Models/AudioToText.gd")
+	_capture_fixture = load("res://test/fixtures/audio_to_text_ptt.gd")
 	print("=== AudioToText PTT Tests ===\n")
 
 	test_start_ptt_null_target_returns_invalid()
@@ -72,9 +76,8 @@ func check(description: String, condition: bool) -> void:
 ## Build an AudioToText instance without triggering _ready (which needs the "Rec" bus).
 ## We bypass _ready by constructing via .new() and not adding to the tree; the PTT
 ## code paths we exercise don't touch `effect` or `mic_player`.
-func _make_att() -> AudioToTexts:
-	var att: AudioToTexts = AudioToTexts.new()
-	return att
+func _make_att():
+	return _audio_script.new()
 
 
 func _make_text_edit(initial: String = "") -> TextEdit:
@@ -87,10 +90,10 @@ func _make_text_edit(initial: String = "") -> TextEdit:
 
 func test_start_ptt_null_target_returns_invalid():
 	print("test_start_ptt_null_target_returns_invalid:")
-	var att := _make_att()
-	var req := AudioToTexts.PTTRequest.new()
+	var att = _make_att()
+	var req = _audio_script.PTTRequest.new()
 	# req.target left null
-	var err := att.start_ptt(req)
+	var err: int = att.start_ptt(req)
 	check("returns ERR_INVALID_PARAMETER when target is null", err == ERR_INVALID_PARAMETER)
 	check("_field_for_filling not set on invalid input", att._field_for_filling == null)
 	att.free()
@@ -100,19 +103,19 @@ func test_start_ptt_populates_legacy_fields():
 	print("test_start_ptt_populates_legacy_fields:")
 	# We can't call _StartConverting safely without a bus, so we stub the instance:
 	# swap in a script that overrides _StartConverting to a no-op returning OK.
-	var att := _StubbedATT.new()
+	var att = _capture_fixture.new()
 	var te := _make_text_edit()
 	var btn := Button.new()
 	var stop_btn := Button.new()
-	var req := AudioToTexts.PTTRequest.new()
+	var req = _audio_script.PTTRequest.new()
 	req.target = te
 	req.mic_button = btn
 	req.stop_button = stop_btn
 	var singleton := root.get_node("SingletonObject")
-	var original: AudioToTexts = singleton.get("AtT")
+	var original = singleton.get("AtT")
 	singleton.set("AtT", att)
-	var err := att.start_ptt(req)
-	att._set_ptt_state(AudioToTexts.PTTState.LISTENING, {"mic_button": btn, "target": te})
+	var err: int = att.start_ptt(req)
+	att._set_ptt_state(_audio_script.PTTState.LISTENING, {"mic_button": btn, "target": te})
 	singleton.set("AtT", original)
 	check("start_ptt returns OK with stub", err == OK)
 	check("_field_for_filling == target", att._field_for_filling == te)
@@ -127,13 +130,13 @@ func test_start_ptt_populates_legacy_fields():
 
 func test_start_ptt_calls_ptt_down():
 	print("test_start_ptt_calls_ptt_down:")
-	var att := _StubbedATT.new()
+	var att = _capture_fixture.new()
 	var te := _make_text_edit()
 	var gw := FakeGateway.new()
-	var req := AudioToTexts.PTTRequest.new()
+	var req = _audio_script.PTTRequest.new()
 	req.target = te
 	req.voice_gateway = gw
-	var err := att.start_ptt(req)
+	var err: int = att.start_ptt(req)
 	check("start_ptt returns OK", err == OK)
 	check("ptt_down was called exactly once", gw.ptt_down_calls == 1)
 	check("ptt_up not called yet", gw.ptt_up_calls == 0)
@@ -144,11 +147,11 @@ func test_start_ptt_calls_ptt_down():
 
 
 func test_disconnected_gateway_does_not_hold_engagement() -> void:
-	var att := _StubbedATT.new()
+	var att = _capture_fixture.new()
 	var te := _make_text_edit()
 	var gw := FakeGateway.new()
 	gw._connected = false
-	var req := AudioToTexts.PTTRequest.new()
+	var req = _audio_script.PTTRequest.new()
 	req.target = te
 	req.voice_gateway = gw
 	check("disconnected detector does not prevent manual capture", att.start_ptt(req) == OK)
@@ -161,10 +164,10 @@ func test_disconnected_gateway_does_not_hold_engagement() -> void:
 
 func test_stop_ptt_idempotent():
 	print("test_stop_ptt_idempotent:")
-	var att := _StubbedATT.new()
+	var att = _capture_fixture.new()
 	var te := _make_text_edit()
 	var gw := FakeGateway.new()
-	var req := AudioToTexts.PTTRequest.new()
+	var req = _audio_script.PTTRequest.new()
 	req.target = te
 	req.voice_gateway = gw
 	att.start_ptt(req)
@@ -173,7 +176,7 @@ func test_stop_ptt_idempotent():
 	att.stop_ptt()
 	check("second stop_ptt is a no-op (still 1)", gw.ptt_up_calls == 1)
 	# stop_ptt with no active PTT (fresh instance)
-	var att2 := _StubbedATT.new()
+	var att2 = _capture_fixture.new()
 	att2.stop_ptt()  # should not crash
 	check("stop_ptt on fresh instance is safe", true)
 	te.free()
@@ -183,13 +186,14 @@ func test_stop_ptt_idempotent():
 
 func test_start_ptt_rollback_on_error():
 	print("test_start_ptt_rollback_on_error:")
-	var att := _FailingATT.new()
+	var att = _capture_fixture.new()
+	att.capture_result = ERR_INVALID_DATA
 	var te := _make_text_edit()
 	var gw := FakeGateway.new()
-	var req := AudioToTexts.PTTRequest.new()
+	var req = _audio_script.PTTRequest.new()
 	req.target = te
 	req.voice_gateway = gw
-	var err := att.start_ptt(req)
+	var err: int = att.start_ptt(req)
 	check("start_ptt propagates error from _StartConverting", err == ERR_INVALID_DATA)
 	check("ptt_down was called", gw.ptt_down_calls == 1)
 	check("ptt_up called to roll back gateway", gw.ptt_up_calls == 1)
@@ -202,11 +206,11 @@ func test_start_ptt_rollback_on_error():
 
 func test_finish_transcription_append_empty():
 	print("test_finish_transcription_append_empty:")
-	var att := _StubbedATT.new()
+	var att = _capture_fixture.new()
 	var te := _make_text_edit("")
-	var req := AudioToTexts.PTTRequest.new()
+	var req = _audio_script.PTTRequest.new()
 	req.target = te
-	req.insert_mode = AudioToTexts.InsertMode.APPEND
+	req.insert_mode = _audio_script.InsertMode.APPEND
 	att._active_ptt_req = req
 	att._field_for_filling = te
 	att._insert_native_transcript("hello", att._active_ptt_req)
@@ -220,11 +224,11 @@ func test_finish_transcription_append_empty():
 
 func test_finish_transcription_append_nonempty():
 	print("test_finish_transcription_append_nonempty:")
-	var att := _StubbedATT.new()
+	var att = _capture_fixture.new()
 	var te := _make_text_edit("hi")
-	var req := AudioToTexts.PTTRequest.new()
+	var req = _audio_script.PTTRequest.new()
 	req.target = te
-	req.insert_mode = AudioToTexts.InsertMode.APPEND
+	req.insert_mode = _audio_script.InsertMode.APPEND
 	att._active_ptt_req = req
 	att._field_for_filling = te
 	att._insert_native_transcript("there", att._active_ptt_req)
@@ -235,11 +239,11 @@ func test_finish_transcription_append_nonempty():
 
 func test_finish_transcription_replace():
 	print("test_finish_transcription_replace:")
-	var att := _StubbedATT.new()
+	var att = _capture_fixture.new()
 	var te := _make_text_edit("old content")
-	var req := AudioToTexts.PTTRequest.new()
+	var req = _audio_script.PTTRequest.new()
 	req.target = te
-	req.insert_mode = AudioToTexts.InsertMode.REPLACE
+	req.insert_mode = _audio_script.InsertMode.REPLACE
 	att._active_ptt_req = req
 	att._field_for_filling = te
 	att._insert_native_transcript("fresh", att._active_ptt_req)
@@ -251,7 +255,7 @@ func test_finish_transcription_replace():
 func test_finish_transcription_legacy_path():
 	print("test_finish_transcription_legacy_path:")
 	# No PTTRequest — simulates current 13 call sites.
-	var att := _StubbedATT.new()
+	var att = _capture_fixture.new()
 	var te := _make_text_edit("old")
 	att._field_for_filling = te
 	att._active_ptt_req = null
@@ -261,21 +265,3 @@ func test_finish_transcription_legacy_path():
 	check("legacy append preserves existing text", te.text == "old new")
 	te.free()
 	att.free()
-
-
-# ── Test doubles ──────────────────────────────────────────────────────
-
-## Stubs out audio capture and records gateway ordering.
-class _StubbedATT extends AudioToTexts:
-	var saw_gateway_down_before_convert: bool = false
-
-	func _StartConverting():
-		var req := _active_ptt_req
-		if req != null and req.voice_gateway != null:
-			saw_gateway_down_before_convert = (req.voice_gateway.last_action == "down")
-		return OK
-
-
-class _FailingATT extends AudioToTexts:
-	func _StartConverting():
-		return ERR_INVALID_DATA
