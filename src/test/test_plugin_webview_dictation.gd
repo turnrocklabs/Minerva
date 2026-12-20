@@ -16,6 +16,9 @@ func _run() -> void:
 	root.add_child(audio)
 	var gateway = load("res://test/fixtures/voice_gateway_lifecycle.gd").new()
 	root.add_child(gateway)
+	var feature: GDScript = load("res://Scripts/Services/Voice/VoiceFeatureControl.gd")
+	var originally_enabled: bool = feature.is_enabled()
+	feature.set_enabled(true)
 	gateway.start()
 	gateway.detector.emit_connected()
 	var broker = load("res://Scripts/Services/Plugins/PluginWebviewDictation.gd").new(
@@ -97,7 +100,7 @@ func _run() -> void:
 	_check("cancel returns cancelled", broker.request("test", "panel", "cancel", id, other, false).result.state == "cancelled")
 	req.voice_gateway = gateway
 	_check("cancel makes the microphone available for native dictation", audio.start_ptt(req) == OK)
-	_check("native dictation holds the detector", gateway._ptt_active)
+	_check("native dictation holds the connected detector", gateway.is_detector_connected() and gateway._ptt_active)
 	audio._StopConverting()
 	_check("native stop releases the detector", not gateway._ptt_active)
 	var after_native: Dictionary = broker.request("test", "panel", "start", "", other, true)
@@ -108,6 +111,13 @@ func _run() -> void:
 	audio.stop_ptt()
 	_check("native dictation still inserts and emits completion", native.text == "Keep native" and native_deliveries == ["native"])
 
+	id = broker.request("test", "panel", "start", "", other, true).result.request_id
+	audio.overflow_on_finish = true
+	var overflow: Dictionary = await broker.request("test", "panel", "finish", id, other, false)
+	_check("final stream drain abort returns one visible failure without accessing a cleared recording",
+		overflow.get("error_code") == "dictation_failed" and "overflowed" in overflow.get("error_message", ""))
+	_check("final stream drain abort releases the detector", not gateway._web_ptt_reserved)
+	feature.set_enabled(originally_enabled)
 	native.queue_free()
 	audio.queue_free()
 	gateway.queue_free()
