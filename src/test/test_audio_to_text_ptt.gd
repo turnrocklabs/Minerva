@@ -33,7 +33,12 @@ class FakeGateway:
 
 # ── Runner ────────────────────────────────────────────────────────────
 
-func _init():
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	await process_frame
 	print("=== AudioToText PTT Tests ===\n")
 
 	test_start_ptt_null_target_returns_invalid()
@@ -103,7 +108,12 @@ func test_start_ptt_populates_legacy_fields():
 	req.target = te
 	req.mic_button = btn
 	req.stop_button = stop_btn
+	var singleton := root.get_node("SingletonObject")
+	var original: AudioToTexts = singleton.get("AtT")
+	singleton.set("AtT", att)
 	var err := att.start_ptt(req)
+	att._set_ptt_state(AudioToTexts.PTTState.LISTENING, {"mic_button": btn, "target": te})
+	singleton.set("AtT", original)
 	check("start_ptt returns OK with stub", err == OK)
 	check("_field_for_filling == target", att._field_for_filling == te)
 	check("_btn == mic_button", att._btn == btn)
@@ -199,7 +209,7 @@ func test_finish_transcription_append_empty():
 	req.insert_mode = AudioToTexts.InsertMode.APPEND
 	att._active_ptt_req = req
 	att._field_for_filling = te
-	att._finish_transcription_no_notify("hello")
+	att._insert_native_transcript("hello", att._active_ptt_req)
 	check("empty target appends without leading space", te.text == "hello")
 	check("caret at end line", te.get_caret_line() == te.get_line_count() - 1)
 	var last_line: String = te.get_line(te.get_line_count() - 1)
@@ -217,7 +227,7 @@ func test_finish_transcription_append_nonempty():
 	req.insert_mode = AudioToTexts.InsertMode.APPEND
 	att._active_ptt_req = req
 	att._field_for_filling = te
-	att._finish_transcription_no_notify("there")
+	att._insert_native_transcript("there", att._active_ptt_req)
 	check("non-empty target gets single leading space", te.text == "hi there")
 	te.free()
 	att.free()
@@ -232,7 +242,7 @@ func test_finish_transcription_replace():
 	req.insert_mode = AudioToTexts.InsertMode.REPLACE
 	att._active_ptt_req = req
 	att._field_for_filling = te
-	att._finish_transcription_no_notify("fresh")
+	att._insert_native_transcript("fresh", att._active_ptt_req)
 	check("REPLACE overwrites target text", te.text == "fresh")
 	te.free()
 	att.free()
@@ -245,7 +255,7 @@ func test_finish_transcription_legacy_path():
 	var te := _make_text_edit("old")
 	att._field_for_filling = te
 	att._active_ptt_req = null
-	att._finish_transcription_no_notify("new")
+	att._insert_native_transcript("new", att._active_ptt_req)
 	# Legacy behaviour: APPEND with space separator. Our new rule only drops the
 	# leading space when the target is empty; "old" is non-empty so we get "old new".
 	check("legacy append preserves existing text", te.text == "old new")
@@ -255,9 +265,7 @@ func test_finish_transcription_legacy_path():
 
 # ── Test doubles ──────────────────────────────────────────────────────
 
-## Stubs out _StartConverting (returns OK) and _finish_transcription's notification
-## side-effects (SingletonObject.transcription_notification_player is unavailable in
-## headless tests). Also records gateway ordering for the ptt_down-before-convert test.
+## Stubs out audio capture and records gateway ordering.
 class _StubbedATT extends AudioToTexts:
 	var saw_gateway_down_before_convert: bool = false
 
@@ -266,38 +274,6 @@ class _StubbedATT extends AudioToTexts:
 		if req != null and req.voice_gateway != null:
 			saw_gateway_down_before_convert = (req.voice_gateway.last_action == "down")
 		return OK
-
-	## Mirror of _finish_transcription minus the SingletonObject notification + signal,
-	## which aren't available under `godot --headless --script`. Exercises the real
-	## insertion logic path via a small inlined copy — kept in sync manually.
-	func _finish_transcription_no_notify(text: String) -> void:
-		var active_req := _active_ptt_req
-		if text.is_empty():
-			return
-		var target: Control = null
-		if active_req != null:
-			target = active_req.target
-		else:
-			target = _field_for_filling
-		if target == null:
-			return
-		var mode: int = active_req.insert_mode if active_req != null else AudioToTexts.InsertMode.APPEND
-		if active_req != null and mode == AudioToTexts.InsertMode.REPLACE:
-			target.text = text
-		elif active_req != null and mode == AudioToTexts.InsertMode.AT_CARET and target.has_method("insert_text_at_caret"):
-			target.insert_text_at_caret(text)
-		else:
-			var prefix := "" if target.text.is_empty() else " "
-			target.text += prefix + text
-		# Inline caret-to-end (inner-class inheritance can't reliably resolve parent helpers).
-		if target is TextEdit:
-			var te: TextEdit = target
-			var last_line: int = max(te.get_line_count() - 1, 0)
-			te.set_caret_line(last_line)
-			te.set_caret_column(te.get_line(last_line).length())
-		elif target is LineEdit:
-			(target as LineEdit).caret_column = (target as LineEdit).text.length()
-		_active_ptt_req = null
 
 
 class _FailingATT extends AudioToTexts:

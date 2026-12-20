@@ -348,105 +348,112 @@ func stop_ptt() -> void:
 func _StartConverting():
 	stop_signal = false
 	if effect.is_recording_active():
-		var prepare_started_msec := Time.get_ticks_msec()
-		_ptt_submit_started_msec = prepare_started_msec
-		if _ptt_diagnostic_id.is_empty():
-			_ptt_sequence += 1
-			_ptt_diagnostic_id = "ptt-%d" % _ptt_sequence
-		# Stop recording and get the in-memory PCM captured by AudioEffectRecord.
-		recording = effect.get_recording()
-		effect.set_recording_active(false)
-		_stop_mic()
+		return _finish_ptt_capture()
+	return _begin_ptt_capture()
 
-		# Guard: recording_data can be empty when PTT is tapped faster than the mic
-		# takes to prime, or when no samples were captured before stop. In that case
-		# get_recording() returns null.
-		if recording == null:
-			push_warning("AudioToText: no audio captured (PTT tap too fast or mic not primed)")
-			_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": "No audio captured"})
+
+func _begin_ptt_capture() -> int:
+	_ptt_capture_started_msec = Time.get_ticks_msec()
+	_ptt_diagnostic_id = ""
+	var voice_config: VoiceConfig = SingletonObject.get_voice_config()
+	if not _begin_normalization_capture():
+		_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": "Audio normalization is unavailable"})
+		return ERR_CANT_CREATE
+	_start_mic()
+	effect.set_recording_active(true)
+	if voice_config.stt_provider == VoiceConfig.STTProvider.VOICE_SERVICE and voice_config.stt_transport == VoiceConfig.STTTransport.STREAMED:
+		_ptt_sequence += 1
+		_ptt_diagnostic_id = "ptt-%d" % _ptt_sequence
+		var operation := VoiceOperation.new()
+		operation.voice_owner = VoiceFeature.MANUAL_PTT_OWNER
+		operation.diagnostic_id = _ptt_diagnostic_id
+		var session: Dictionary = SingletonObject.get_voice_client().begin_transcription_stream(voice_config, operation, _ptt_diagnostic_id)
+		if not session.success:
+			effect.set_recording_active(false)
+			_stop_mic()
 			_reset_normalization_capture()
-			_cancel_voice_transcription()
-			return ERR_INVALID_DATA
+			_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": session.error_message})
+			return ERR_CANT_CONNECT
+		_voice_operation = operation
+		_stt_stream_session = session
+		var stream_request = session.request
+		stream_request.finished.connect(_on_ptt_stream_terminal.bind(stream_request), CONNECT_ONE_SHOT)
+	_set_ptt_state(PTTState.LISTENING, {"mic_button": _btn, "target": _field_for_filling})
+	return OK
 
-		# Freeze the upload payload before artifact I/O can allow unrelated capture frames in.
-		var conversion_started_msec := Time.get_ticks_msec()
-		var converted := _finish_normalization_capture()
-		var completed_stream_session := _stt_stream_session
-		var conversion_msec := Time.get_ticks_msec() - conversion_started_msec
+
+func _finish_ptt_capture() -> int:
+	var prepare_started_msec := Time.get_ticks_msec()
+	_ptt_submit_started_msec = prepare_started_msec
+	if _ptt_diagnostic_id.is_empty():
+		_ptt_sequence += 1
+		_ptt_diagnostic_id = "ptt-%d" % _ptt_sequence
+	# Stop recording and get the in-memory PCM captured by AudioEffectRecord.
+	recording = effect.get_recording()
+	effect.set_recording_active(false)
+	_stop_mic()
+
+	# Guard: recording_data can be empty when PTT is tapped faster than the mic
+	# takes to prime, or when no samples were captured before stop. In that case
+	# get_recording() returns null.
+	if recording == null:
+		push_warning("AudioToText: no audio captured (PTT tap too fast or mic not primed)")
+		_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": "No audio captured"})
 		_reset_normalization_capture()
+		_cancel_voice_transcription()
+		return ERR_INVALID_DATA
 
-		# Preserve the existing user-visible capture artifact independently of upload preparation.
-		var file_save_started_msec := Time.get_ticks_msec()
-		recording.save_to_wav(file_path)
-		var file_save_msec := Time.get_ticks_msec() - file_save_started_msec
-		var source_bytes: int = recording.data.size()
-		var source_rate: int = recording.mix_rate
-		var source_channels := 2 if recording.stereo else 1
-		print("[VoiceSTT] operation=%s stage=captured capture_ms=%d file_save_ms=%d audio_bytes=%d sample_rate=%d channels=%d" % [
-			_ptt_diagnostic_id, prepare_started_msec - _ptt_capture_started_msec if _ptt_capture_started_msec > 0 else 0,
-			file_save_msec, source_bytes, source_rate, source_channels])
-		if not converted.success:
-			push_warning("[VoiceSTT] operation=%s stage=conversion elapsed_ms=%d status=invalid_capture" % [_ptt_diagnostic_id, conversion_msec])
-			_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": converted.error_message})
-			_cancel_voice_transcription()
-			return ERR_INVALID_DATA
-		if converted.get("streaming", false):
-			print("[VoiceSTT] operation=%s stage=stream_prepared elapsed_ms=%d audio_bytes=%d sample_rate=%d channels=1" % [
-				_ptt_diagnostic_id, conversion_msec, int(converted.audio_bytes), AudioConverter.TARGET_RATE])
-			_finish_voice_service_stream(completed_stream_session)
-			return OK
-		var wav_bytes: PackedByteArray = converted.wav
-		print("[VoiceSTT] operation=%s stage=converted elapsed_ms=%d audio_bytes=%d sample_rate=%d channels=1 status=success" % [
-			_ptt_diagnostic_id, conversion_msec, wav_bytes.size(), AudioConverter.TARGET_RATE])
+	# Freeze the upload payload before artifact I/O can allow unrelated capture frames in.
+	var conversion_started_msec := Time.get_ticks_msec()
+	var converted := _finish_normalization_capture()
+	var completed_stream_session := _stt_stream_session
+	var conversion_msec := Time.get_ticks_msec() - conversion_started_msec
+	_reset_normalization_capture()
 
-		if stop_signal:
-			print("Conversion stopped")
-			_set_ptt_state(PTTState.READY, {"mic_button": _btn})
-			return ERR_SKIP
+	# Preserve the existing user-visible capture artifact independently of upload preparation.
+	var file_save_started_msec := Time.get_ticks_msec()
+	recording.save_to_wav(file_path)
+	var file_save_msec := Time.get_ticks_msec() - file_save_started_msec
+	var source_bytes: int = recording.data.size()
+	var source_rate: int = recording.mix_rate
+	var source_channels := 2 if recording.stereo else 1
+	print("[VoiceSTT] operation=%s stage=captured capture_ms=%d file_save_ms=%d audio_bytes=%d sample_rate=%d channels=%d" % [
+		_ptt_diagnostic_id, prepare_started_msec - _ptt_capture_started_msec if _ptt_capture_started_msec > 0 else 0,
+		file_save_msec, source_bytes, source_rate, source_channels])
+	if not converted.success:
+		push_warning("[VoiceSTT] operation=%s stage=conversion elapsed_ms=%d status=invalid_capture" % [_ptt_diagnostic_id, conversion_msec])
+		_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": converted.error_message})
+		_cancel_voice_transcription()
+		return ERR_INVALID_DATA
+	if converted.get("streaming", false):
+		print("[VoiceSTT] operation=%s stage=stream_prepared elapsed_ms=%d audio_bytes=%d sample_rate=%d channels=1" % [
+			_ptt_diagnostic_id, conversion_msec, int(converted.audio_bytes), AudioConverter.TARGET_RATE])
+		_finish_voice_service_stream(completed_stream_session)
+		return OK
+	var wav_bytes: PackedByteArray = converted.wav
+	print("[VoiceSTT] operation=%s stage=converted elapsed_ms=%d audio_bytes=%d sample_rate=%d channels=1 status=success" % [
+		_ptt_diagnostic_id, conversion_msec, wav_bytes.size(), AudioConverter.TARGET_RATE])
 
-		# Route to appropriate STT backend
-		var voice_config := SingletonObject.get_voice_config()
-		var provider := voice_config.get_effective_stt_provider()
-		var capture_msec := prepare_started_msec - _ptt_capture_started_msec if _ptt_capture_started_msec > 0 else 0
-		_whisper_fallback_from = "core_disconnected" if voice_config.stt_provider == VoiceConfig.STTProvider.VOICE_SERVICE and provider == VoiceConfig.STTProvider.OPENAI_WHISPER else "none"
-		print("[VoiceSTT] operation=%s stage=prepared prepare_ms=%d capture_ms=%d audio_bytes=%d sample_rate=%d channels=%d backend=%s model=%s fallback_from=%s" % [
-			_ptt_diagnostic_id, Time.get_ticks_msec() - prepare_started_msec, capture_msec, wav_bytes.size(), AudioConverter.TARGET_RATE, 1,
-			voice_config.stt_backend if provider == VoiceConfig.STTProvider.VOICE_SERVICE else "openai",
-			voice_config.stt_model if provider == VoiceConfig.STTProvider.VOICE_SERVICE else OpenAITranscription.MODEL, _whisper_fallback_from])
+	if stop_signal:
+		print("Conversion stopped")
+		_set_ptt_state(PTTState.READY, {"mic_button": _btn})
+		return ERR_SKIP
 
-		if provider == VoiceConfig.STTProvider.VOICE_SERVICE:
-			# Fire-and-forget: runs async, _StartConverting returns OK immediately
-			_start_voice_service_stt(wav_bytes, voice_config)
-		else:
-			_start_whisper_stt(wav_bytes)
+	# Route to appropriate STT backend
+	var voice_config := SingletonObject.get_voice_config()
+	var provider := voice_config.get_effective_stt_provider()
+	var capture_msec := prepare_started_msec - _ptt_capture_started_msec if _ptt_capture_started_msec > 0 else 0
+	_whisper_fallback_from = "core_disconnected" if voice_config.stt_provider == VoiceConfig.STTProvider.VOICE_SERVICE and provider == VoiceConfig.STTProvider.OPENAI_WHISPER else "none"
+	print("[VoiceSTT] operation=%s stage=prepared prepare_ms=%d capture_ms=%d audio_bytes=%d sample_rate=%d channels=%d backend=%s model=%s fallback_from=%s" % [
+		_ptt_diagnostic_id, Time.get_ticks_msec() - prepare_started_msec, capture_msec, wav_bytes.size(), AudioConverter.TARGET_RATE, 1,
+		voice_config.stt_backend if provider == VoiceConfig.STTProvider.VOICE_SERVICE else "openai",
+		voice_config.stt_model if provider == VoiceConfig.STTProvider.VOICE_SERVICE else OpenAITranscription.MODEL, _whisper_fallback_from])
+
+	if provider == VoiceConfig.STTProvider.VOICE_SERVICE:
+		# Fire-and-forget: runs async, _StartConverting returns OK immediately
+		_start_voice_service_stt(wav_bytes, voice_config)
 	else:
-		_ptt_capture_started_msec = Time.get_ticks_msec()
-		_ptt_diagnostic_id = ""
-		var voice_config: VoiceConfig = SingletonObject.get_voice_config()
-		if not _begin_normalization_capture():
-			_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": "Audio normalization is unavailable"})
-			return ERR_CANT_CREATE
-		_start_mic()
-		effect.set_recording_active(true)
-		if voice_config.stt_provider == VoiceConfig.STTProvider.VOICE_SERVICE and voice_config.stt_transport == VoiceConfig.STTTransport.STREAMED:
-			_ptt_sequence += 1
-			_ptt_diagnostic_id = "ptt-%d" % _ptt_sequence
-			var operation := VoiceOperation.new()
-			operation.voice_owner = VoiceFeature.MANUAL_PTT_OWNER
-			operation.diagnostic_id = _ptt_diagnostic_id
-			var session: Dictionary = SingletonObject.get_voice_client().begin_transcription_stream(voice_config, operation, _ptt_diagnostic_id)
-			if not session.success:
-				effect.set_recording_active(false)
-				_stop_mic()
-				_reset_normalization_capture()
-				_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": session.error_message})
-				return ERR_CANT_CONNECT
-			_voice_operation = operation
-			_stt_stream_session = session
-			var stream_request = session.request
-			stream_request.finished.connect(_on_ptt_stream_terminal.bind(stream_request), CONNECT_ONE_SHOT)
-		_set_ptt_state(PTTState.LISTENING, {"mic_button": _btn, "target": _field_for_filling})
-
+		_start_whisper_stt(wav_bytes)
 	return OK
 
 
@@ -568,6 +575,29 @@ func _move_caret_to_end(ctrl: Control) -> void:
 		le.caret_column = le.text.length()
 
 
+func _insert_native_transcript(text: String, active_req: PTTRequest) -> Control:
+	var target: Control = null
+	if active_req != null:
+		if is_instance_valid(active_req.target):
+			target = active_req.target
+	elif is_instance_valid(_field_for_filling):
+		target = _field_for_filling
+	if target == null or text.is_empty():
+		return null
+	var mode: int = active_req.insert_mode if active_req != null else InsertMode.APPEND
+	if active_req != null and mode == InsertMode.REPLACE:
+		target.text = text
+	elif active_req != null and mode == InsertMode.AT_CARET and target.has_method("insert_text_at_caret"):
+		target.insert_text_at_caret(text)
+	else:
+		# APPEND (or legacy). Drop the leading space when target is empty.
+		var prefix := "" if target.text.is_empty() else " "
+		target.text += prefix + text
+
+	_move_caret_to_end(target)
+	return target
+
+
 ## Shared completion handler — fills text field and emits signal.
 func _finish_transcription(text: String, successful_empty: bool = false, error_message: String = "") -> void:
 	var active_req := _active_ptt_req
@@ -581,27 +611,9 @@ func _finish_transcription(text: String, successful_empty: bool = false, error_m
 	else:
 		_set_ptt_state(PTTState.READY, {"mic_button": _btn})
 		print("Transcription:", text)
-		var target: Control = null
-		if active_req != null:
-			if is_instance_valid(active_req.target):
-				target = active_req.target
-		elif is_instance_valid(_field_for_filling):
-			target = _field_for_filling
-
-		if is_instance_valid(target) and not text.is_empty():
-			var mode: int = active_req.insert_mode if active_req != null else InsertMode.APPEND
-			if active_req != null and mode == InsertMode.REPLACE:
-				target.text = text
-			elif active_req != null and mode == InsertMode.AT_CARET and target.has_method("insert_text_at_caret"):
-				target.insert_text_at_caret(text)
-			else:
-				# APPEND (or legacy). Drop the leading space when target is empty.
-				var prefix := "" if target.text.is_empty() else " "
-				target.text += prefix + text
-
-			_move_caret_to_end(target)
-			if target.has_method("grab_focus"):
-				target.grab_focus()
+		var target := _insert_native_transcript(text, active_req)
+		if target != null:
+			target.grab_focus()
 			insertion_status = "success"
 		elif not text.is_empty():
 			insertion_status = "target_unavailable"
