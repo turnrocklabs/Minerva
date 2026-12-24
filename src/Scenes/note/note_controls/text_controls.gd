@@ -16,7 +16,8 @@ var entry_log: NoteEntryLog = NoteEntryLog.new()
 ## keeps the ids of entries the edit left untouched and bumps its revision.
 var content: String:
 	set(value):
-		entry_log.set_body(value)
+		if entry_log.set_body(value):
+			note.file_content_changed = true
 		_show_body()
 	get:
 		return entry_log.get_body()
@@ -34,6 +35,7 @@ func append_entry(text: String, author: String) -> NoteEntryLog.Entry:
 	var entry: = entry_log.append(text, author)
 	if entry == null:
 		return null
+	note.file_content_changed = true
 	_show_body()
 	return entry
 

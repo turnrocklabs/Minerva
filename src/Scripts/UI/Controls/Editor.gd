@@ -1831,9 +1831,6 @@ func save_file_to_disc(path: String) -> bool:
 			code_edit.saved_content = code_edit.text
 			_save_annotations_sidecar(path)
 
-			if associated_object is Note:
-				_update_note(associated_object)
-
 		Type.GRAPHICS:
 			if not ImageViewer.can_write(path):
 				return await prompt_close(true, true, path.get_base_dir())
@@ -1844,9 +1841,6 @@ func save_file_to_disc(path: String) -> bool:
 				SingletonObject.ErrorDisplay("Couldn't save image", error_string(image_save_error))
 				SingletonObject.UpdateUnsavedTabIcon.emit()
 				return false
-			if associated_object is Note:
-				_update_note(associated_object)
-			graphics_editor.saved = true
 
 		Type.IMAGE_VIEWER:
 			if path == file:
@@ -1919,6 +1913,11 @@ func save_file_to_disc(path: String) -> bool:
 				_show_plugin_save_error(str(save_r.error))
 				return false
 			_plugin_scene_modified = false
+
+	if associated_object is Note and type in [Type.TEXT, Type.GRAPHICS]:
+		await _update_note(associated_object, path)
+	if type == Type.GRAPHICS:
+		graphics_editor.saved = true
 
 	# Update editor state only after a successful write.
 	file = path
@@ -2579,7 +2578,7 @@ func _notify_plugin_chrome_error(message: String) -> void:
 				ToastNotification.Type.ERROR)
 
 
-func _update_note(note: Note) -> void:
+func _update_note(note: Note, saved_path: String = "") -> void:
 	if type == Type.TEXT:
 		if note.source_extension.is_empty():
 			note.source_extension = source_extension()
@@ -2645,6 +2644,9 @@ func _update_note(note: Note) -> void:
 				var alt2: String = str(d2.get("preview_alt_text", ""))
 				if not alt2.is_empty():
 					controls_pd.caption = alt2
+
+	if not saved_path.is_empty():
+		note.mark_linked_content_saved(saved_path)
 
 
 var _proxy_note: Note.Proxy

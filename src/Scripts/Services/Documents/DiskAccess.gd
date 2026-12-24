@@ -48,14 +48,34 @@ static func write(path: String, text: String) -> Dictionary:
 		var mk := DirAccess.make_dir_recursive_absolute(base_dir)
 		if mk != OK:
 			return {"ok": false, "error": "cannot_create_dir: %s (code=%d)" % [base_dir, mk]}
+	var bytes := text.to_utf8_buffer()
 	var f := FileAccess.open(abs_path, FileAccess.WRITE)
 	if f == null:
 		var code := FileAccess.get_open_error()
 		return {"ok": false, "error": "cannot_open_for_write: %s (code=%d)" % [abs_path, code]}
 
-	f.store_string(text)
-	f.close()
+	if not store_verified(f, bytes):
+		return {"ok": false, "error": "cannot_finish_write: %s" % abs_path}
 	return {"ok": true}
+
+
+## Store bytes, close the supplied handle and confirm what reached the file.
+## Godot flushes buffered writes on close without returning a flush error.
+static func store_verified(file: FileAccess, bytes: PackedByteArray) -> bool:
+	var path := file.get_path_absolute()
+	var stored := file.store_buffer(bytes)
+	var written := file.get_error() == OK
+	file.close()
+	if not stored or not written:
+		return false
+	var readback := FileAccess.open(path, FileAccess.READ)
+	if readback == null:
+		return false
+	var matches := readback.get_length() == bytes.size()
+	if matches and not bytes.is_empty():
+		matches = readback.get_buffer(bytes.size()) == bytes
+	readback.close()
+	return matches
 
 
 ## Whether a file exists at the given path. Returns false on resolve failure.

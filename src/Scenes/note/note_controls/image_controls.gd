@@ -19,6 +19,8 @@ var _image_cache: Image
 ## Like so, if there is a caption available it is set in the retuned image [caption] meta.
 var image: Image:
 	set(value):
+		var pixels_changed := not _same_pixels(_image_cache, value)
+
 		# Store a cached copy to avoid expensive get_image() calls on every access
 		_image_cache = value.duplicate() if value else null
 
@@ -33,6 +35,8 @@ var image: Image:
 		else:
 			_image_backing = value
 
+		if pixels_changed:
+			note.file_content_changed = true
 		note.changed.emit(&"image")
 	get:
 		# Return cached image instead of expensive GPU->CPU texture extraction
@@ -47,6 +51,27 @@ var image: Image:
 			return _image_cache
 		else:
 			return _image_backing
+
+static func _same_pixels(before: Image, after: Image) -> bool:
+	if before == after:
+		return true
+	if before == null or after == null or before.get_size() != after.get_size():
+		return false
+
+	var before_format := before.get_format()
+	var after_format := after.get_format()
+	if before_format == after_format:
+		return before.get_data() == after.get_data()
+
+	# An unchanged RGB picture can come back from Graphics as an RGBA8 composite.
+	if before_format == Image.FORMAT_RGB8 and after_format == Image.FORMAT_RGBA8:
+		var converted := before.duplicate() as Image
+		converted.convert(Image.FORMAT_RGBA8)
+		return converted.get_data() == after.get_data()
+	if after_format == Image.FORMAT_RGB8 and before_format == Image.FORMAT_RGBA8:
+		return _same_pixels(after, before)
+	return false
+
 
 var _caption_backing: String
 ## Image caption.
@@ -83,11 +108,3 @@ func _ready() -> void:
 
 	_caption_line_edit.text = _caption_backing
 	_caption_backing = ""
-
-
-func _exit_tree() -> void:
-	# Explicitly release the texture and cache to prevent leaks during shutdown
-	if _texture_rect and _texture_rect.texture:
-		print("[NoteImageControls] Releasing texture on exit")
-		_texture_rect.texture = null
-	_image_cache = null

@@ -10,6 +10,7 @@ static var _audio_controls_scene: = preload("res://Scenes/note/note_controls/aud
 static var _html_controls_scene = load("res://Scenes/note/note_controls/html_controls.tscn")
 
 static var _remove_icon: = preload("res://assets/icons/remove.svg")
+const _DEFAULT_ERROR_WARNING := "This note is invalid"
 
 ## Emitted when the title changes.
 signal title_changed
@@ -120,10 +121,10 @@ var content_type: String:
 
 
 ## File path of the file attached to this note.[br]
-## Changing this property doesn't reload the note,
-## but makes the note load the content from that file on deserialization,
-## and save to that file on serialize, taking the [property type] into account.
+## Linked content is written only after it was edited in Minerva.
 var file: String
+var file_content_changed := false
+var _unavailable_file: String
 
 ## Linked spreadsheet editor name. When set, this note displays spreadsheet data as markdown.[br]
 ## The Edit button will open/focus the spreadsheet editor instead of a text editor.
@@ -238,8 +239,9 @@ static func create_text_note(note_title: String, content: String, note_uuid: Str
 
 	return note_scene
 
-static func create_error_note(note_title: String, content: String, warning: String = "This note is invalid") -> Note:
-	var note: = create_text_note(note_title, content)
+static func create_error_note(note_title: String, content: String, warning: String = _DEFAULT_ERROR_WARNING,
+		note_uuid: String = "", register: bool = true) -> Note:
+	var note := create_text_note(note_title, content, note_uuid, register)
 	
 	note.ready.connect(
 		func():
@@ -424,7 +426,8 @@ static func create_file_note(note_title: String, file_path: String, note_uuid: S
 		var img: = Image.load_from_file(file_path)
 		if img == null:
 			push_error("Couldn't open the note file %s. Image object null." % file_path)
-			return create_error_note(note_title, "Couldn't open the note file (%s). Image object is null." % file_path)
+			return create_error_note(note_title, "Couldn't open the note file (%s). Image object is null." % file_path,
+				_DEFAULT_ERROR_WARNING, note_uuid, register)
 
 		note = create_image_note(note_title, img, "", note_uuid, register)
 
@@ -434,7 +437,8 @@ static func create_file_note(note_title: String, file_path: String, note_uuid: S
 		if fa == null:
 			var err: = FileAccess.get_open_error()
 			push_error("Couldn't open the note file (%s): %s" % [file_path, error_string(err)])
-			return create_error_note(note_title, "Couldn't open the note file (%s): %s" % [file_path, error_string(err)])
+			return create_error_note(note_title, "Couldn't open the note file (%s): %s" % [file_path, error_string(err)],
+				_DEFAULT_ERROR_WARNING, note_uuid, register)
 
 		var audio_stream: AudioStream	
 	
@@ -464,12 +468,14 @@ static func create_file_note(note_title: String, file_path: String, note_uuid: S
 		if fa == null:
 			var err: = FileAccess.get_open_error()
 			push_error("Couldn't open the note file (%s): %s" % [file_path, error_string(err)])
-			return create_error_note(note_title, "Couldn't open the note file (%s): %s" % [file_path, error_string(err)])
+			return create_error_note(note_title, "Couldn't open the note file (%s): %s" % [file_path, error_string(err)],
+				_DEFAULT_ERROR_WARNING, note_uuid, register)
 
 		note = create_text_note(note_title, fa.get_as_text(), note_uuid, register)
 
 	note.file = file_path
-	
+	note.file_content_changed = false
+
 	return note
 
 
@@ -531,6 +537,7 @@ func refresh_file_note() -> int:
 
 		(get_controls_container() as NoteTextControls).content = fa.get_as_text()
 
+	file_content_changed = false
 	return OK
 
 ## Adds the note controls to the note hierarchy
@@ -1082,67 +1089,82 @@ func serialize() -> Dictionary:
 
 	return note_data
 
-## Serializes the controls (NoteTextControls, NoteImageControls, etc..) container.[br]
-## Tries to find the first child that is one of the above containers and returns it's data.[br]
-## If the note has file attached, the data will be saved to the file and `File` field
-## in the returned data will be populated by this method.
+## Serializes the controls and writes an existing linked file only for an edited note.
 func _serialize_controls_data() -> Dictionary:
-	var data: = {}
-	var controls_container: = get_controls_container()
+	if not _unavailable_file.is_empty() and not file_content_changed:
+		return {"File": _unavailable_file}
 
+	var data: Dictionary = {}
+	var controls_container := get_controls_container()
 	if not controls_container:
 		push_warning("Couldn't serialize Note object (%s) controls container as a valid child wasn't found." % self)
-		return {}
-	
-	if controls_container is NoteTextControls:
-		var fa: = _get_file_handle()
-		if fa:
-			fa.store_string(controls_container.content)
-			data["File"] = file
-		else:
+		return data
+
+	if controls_container is NoteTextControls or controls_container is NoteImageControls:
+		var store_inline := file.is_empty() or not FileAccess.file_exists(file)
+		var linked_path := _unavailable_file if file.is_empty() else file
+		if not linked_path.is_empty():
+			data["File"] = linked_path
+		if not store_inline and file_content_changed:
+			store_inline = not _write_linked_content(controls_container)
+		if store_inline and not linked_path.is_empty():
+			# Legacy records sometimes carried Content even though File was authoritative.
+			if file.is_empty():
+				data["LinkedFileFallback"] = "dormant"
+			else:
+				data["LinkedFileFallback"] = "edited" if file_content_changed else "snapshot"
+
+		if controls_container is NoteTextControls and store_inline:
 			data["Content"] = controls_container.content
 			data["Entries"] = controls_container.entry_log.to_index()
 			data["Revision"] = controls_container.entry_log.revision
-	
-	# Generally audio note's content can't be changed in terms of the audio
-	# But if the audio was recorded inside the app, we still need to save the data
-	# So if there's no file attached, that means we recorded the audio ourselves
-	# and we need to save it. Recorded audio is always in WAV format, see AudioEffectRecord.get_recording()
+		elif controls_container is NoteImageControls:
+			if store_inline:
+				data["MemoryImage"] = Marshalls.raw_to_base64(controls_container.image.save_png_to_buffer())
+			data["ImageCaption"] = controls_container.caption
+
 	elif controls_container is NoteAudioControls:
 		if file:
 			data["File"] = file
 		else:
 			data["Audio"] = controls_container.get_audio_data()
-			
-	elif controls_container is NoteImageControls:
-		var fa: = _get_file_handle()
-		if fa:
-			fa.store_buffer(controls_container.image.save_png_to_buffer())
-			data["File"] = file
-		else:
-			data["MemoryImage"] = Marshalls.raw_to_base64(controls_container.image.save_png_to_buffer())
-		
-		data["ImageCaption"] = controls_container.caption
-
 	elif controls_container.get_script() and controls_container.get_script().get_global_name() == &"NoteHtmlControls":
 		data["Content"] = controls_container.content
 
 	return data
 
-## Tries to retrieve a file handle for this Notes [property file].[br]
-## Returns `null` if there's no file attached or it couldn't be open.
-func _get_file_handle() -> FileAccess:
-	# if this note doesn't have a file attached return immediately
-	if not file: return null
 
-	var fa: = FileAccess.open(file, FileAccess.WRITE)
+func mark_linked_content_saved(path: String) -> void:
+	if file.is_empty():
+		return
+	var linked := PathResolver.resolve_canonical(file)
+	var saved := PathResolver.resolve_canonical(path)
+	if linked.ok and saved.ok and linked.path == saved.path:
+		file_content_changed = false
 
-	if fa == null:
-		var err: = FileAccess.get_open_error()
-		push_error("Couldn't retrieve a file handle for the Note object (%s) @ %s. %s" % [self, file, error_string(err)])
-		return null
-	
-	return fa
+
+func _write_linked_content(controls_container: Control) -> bool:
+	var problem: String
+	var image_controls := controls_container as NoteImageControls
+	if image_controls != null:
+		var error := ERR_UNAVAILABLE
+		if ImageViewer.can_write(file):
+			error = ImageViewer.write_image(image_controls.image, file)
+		if error != OK:
+			problem = error_string(error)
+	else:
+		var result := DiskAccess.write(file, (controls_container as NoteTextControls).content)
+		if not result.ok:
+			problem = str(result.get("error", "Write did not complete"))
+
+	if problem.is_empty():
+		file_content_changed = false
+		return true
+
+	var message := "Couldn't update linked file %s. %s. The note content is stored in the project." % [file, problem]
+	push_error(message)
+	SingletonObject.create_toast_notification(message, ToastNotification.Type.ERROR)
+	return false
 
 
 ## Call the controls container to generate the SHA256 hash for the content stored in this note.[br]
@@ -1178,16 +1200,25 @@ static func generate_content_sha256(input: PackedByteArray) -> String:
 
 ## Deserializes the [param note_data] dictionary into a [class Note] object.[br]
 ## For [param register] see [method create_text_note] or similar methods.
-static func deserialize(note_data: Dictionary, register = true) -> Note:
+static func deserialize(note_data: Dictionary, register: bool = true) -> Note:
 	# print(note_data)
 
 	var note: Note
 
-	# If a file is attached to a note, if takes priority
-	# over other content fileds in the data. If the file is not valid,
-	# the note will be loaded with an error message.
-	if note_data.has("File") and note_data["File"]:
-		note = Note.create_file_note(note_data.get("Title", "Unknown"), note_data["File"])
+	var linked_path: String = note_data.get("File") if note_data.get("File") is String else ""
+	var saved_kind: String = note_data.get("ContentType", "text")
+	var embedded_image: String = note_data.get("MemoryImage") if note_data.get("MemoryImage") is String else ""
+	var fallback: Variant = note_data.get("LinkedFileFallback")
+	var use_snapshot: bool = fallback == "snapshot" and not linked_path.is_empty() and not FileAccess.file_exists(linked_path)
+	var has_inline: bool = (fallback in ["edited", "dormant"] or use_snapshot) and (\
+		(saved_kind in ["", "text"] and note_data.get("Content") is String) \
+		or (saved_kind == "image" and not embedded_image.is_empty()))
+	if not linked_path.is_empty() and not has_inline:
+		var saved_uuid: String = note_data.get("UUID") if note_data.get("UUID") is String else ""
+		note = create_file_note(str(note_data.get("Title", "Unknown")), linked_path, saved_uuid, register)
+		if note.file.is_empty():
+			note._unavailable_file = linked_path
+			note.file_content_changed = false
 
 	else:
 		match note_data.get("ContentType", "text"):
@@ -1262,13 +1293,20 @@ static func deserialize(note_data: Dictionary, register = true) -> Note:
 				push_error("Couldn't deserialize note with content type: %s" % note_data.get("ContentType"))
 				return
 
+	if not linked_path.is_empty() and has_inline:
+		if fallback == "dormant":
+			note._unavailable_file = linked_path
+		else:
+			note.file = linked_path
+		note.file_content_changed = fallback != "snapshot"
+
 	# Text notes saved with an entry index get their entry ids and revision
 	# back; without one the body stays a single entry (see NoteEntryLog).
 	var entries_v: Variant = note_data.get("Entries")
 	var extension: Variant = note_data.get("SourceExtension")
 	if note.type == Type.TEXT and extension is String:
 		note.source_extension = extension
-	if note.type == Type.TEXT and entries_v is Array and not note_data.get("File"):
+	if note.type == Type.TEXT and entries_v is Array and (linked_path.is_empty() or has_inline):
 		var text_controls: = note.get_controls_container() as NoteTextControls
 		if text_controls:
 			text_controls.entry_log.restore(entries_v, int(note_data.get("Revision", 0)))

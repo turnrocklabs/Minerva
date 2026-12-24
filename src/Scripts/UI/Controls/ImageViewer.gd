@@ -64,17 +64,28 @@ static func can_write(path: String) -> bool:
 static func write_image(source: Image, path: String) -> Error:
 	if source == null or source.is_empty():
 		return ERR_INVALID_DATA
+	var bytes: PackedByteArray
 	match path.get_extension().to_lower():
-		"png": return source.save_png(path)
+		"png":
+			bytes = source.save_png_to_buffer()
 		"jpg", "jpeg":
 			var pixels := source.duplicate() as Image
 			pixels.convert(Image.FORMAT_RGBA8)
 			var background := Image.create_empty(source.get_width(), source.get_height(), false, Image.FORMAT_RGBA8)
 			background.fill(Color.WHITE)
 			background.blend_rect(pixels, Rect2i(Vector2i.ZERO, pixels.get_size()), Vector2i.ZERO)
-			return background.save_jpg(path, 0.9)
-		"webp": return source.save_webp(path)
-	return ERR_UNAVAILABLE
+			bytes = background.save_jpg_to_buffer(0.9)
+		"webp":
+			bytes = source.save_webp_to_buffer()
+		_:
+			return ERR_UNAVAILABLE
+
+	if bytes.is_empty():
+		return ERR_INVALID_DATA
+	var output := FileAccess.open(path, FileAccess.WRITE)
+	if output == null:
+		return FileAccess.get_open_error()
+	return OK if DiskAccess.store_verified(output, bytes) else ERR_FILE_CANT_WRITE
 
 
 func _refresh_image() -> void:
