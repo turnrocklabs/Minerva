@@ -210,7 +210,7 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 			continue
 		var known_type: bool = ser_type != Editor.Type.UNAVAILABLE and ser_type in Editor.Type.values()
 		var file: Variant = editor_ser.get("file")
-		var associated_object: Variant = SingletonObject.get_registered_object(editor_ser.get("associated_object"))
+		var associated_object: Object = SingletonObject.get_registered_object(editor_ser.get("associated_object"))
 		var editor_inst: Editor
 		if ser_type == Editor.Type.PLUGIN_SCENE:
 			editor_inst = Editor.create_plugin_scene(
@@ -440,15 +440,17 @@ static func _deserialize_plugin_scene_editor(
 		_show_plugin_placeholder(editor, original_entry, "The '%s' panel could not load. After fixing the plugin, choose Retry." % plugin_id)
 		return
 
+	if retrying:
+		var file: Variant = editor.file
+		var path: String = file if file is String else ""
+		if not path.is_empty():
+			editor.load_plugin_scene_file(path)
+
 	if snapshot is Dictionary:
 		var saved_snapshot: Dictionary = snapshot
 		_restore_panel_state(editor, panel, saved_snapshot, sheet, original_entry)
 
 	if retrying and not editor.plugin_restore_busy:
-		var file: Variant = editor.file
-		if file is String and not file.is_empty():
-			var path: String = file
-			editor.load_plugin_scene_file(path)
 		editor.refresh_plugin_surface_actions()
 
 	# Backend state is independent of panel state. A backend failure leaves
@@ -479,8 +481,8 @@ static func _show_plugin_placeholder(editor: Editor, entry: Dictionary, reason: 
 	editor.show_project_placeholder(entry, reason, _retry_plugin_entry.bind(weakref(editor)))
 
 
-static func _retry_plugin_entry(owner: WeakRef) -> void:
-	var editor := owner.get_ref() as Editor
+static func _retry_plugin_entry(editor_ref: WeakRef) -> void:
+	var editor: Editor = _editor_from_ref(editor_ref)
 	if not is_instance_valid(editor) or editor.is_queued_for_deletion() or not editor.is_inside_tree():
 		return
 	if editor.plugin_restore_busy or editor.pending_plugin_entry.is_empty():
@@ -492,7 +494,7 @@ static func _retry_plugin_entry(owner: WeakRef) -> void:
 		var plugin_id: String = editor.plugin_id
 		editor = null
 		await manager.start_plugin(plugin_id)
-		editor = owner.get_ref() as Editor
+		editor = _editor_from_ref(editor_ref)
 		if not is_instance_valid(editor):
 			return
 		editor.plugin_restore_busy = false
@@ -505,6 +507,11 @@ static func _retry_plugin_entry(owner: WeakRef) -> void:
 	editor.retire_plugin_surface()
 	editor.pending_plugin_entry = {}
 	await _deserialize_plugin_scene_editor(editor, entry, original_entry, true)
+
+
+static func _editor_from_ref(editor_ref: WeakRef) -> Editor:
+	var referenced: Variant = editor_ref.get_ref()
+	return referenced if referenced is Editor else null
 
 
 ## Ensure that every plugin referenced by a PLUGIN_SCENE entry in `entries`
@@ -577,16 +584,16 @@ static func _restore_panel_state(
 		sheet: bool,
 		original_entry: Dictionary
 ) -> void:
-	var owner: WeakRef = weakref(editor)
+	var editor_ref: WeakRef = weakref(editor)
 	var apply := func() -> void:
-		var current := owner.get_ref() as Editor
+		var current: Editor = _editor_from_ref(editor_ref)
 		if not is_instance_valid(current) or current.is_queued_for_deletion() or not is_instance_valid(panel) or current.plugin_scene_root != panel:
 			return
 		if sheet:
 			if not PluginScenePanelHost.invoke_restore_from_note(panel, snapshot):
 				# Child readiness can run before the editor finishes entering the tree.
 				current.plugin_restore_busy = true
-				_refuse_sheet_snapshot.call_deferred(owner, panel, original_entry)
+				_refuse_sheet_snapshot.call_deferred(editor_ref, panel, original_entry)
 		elif panel.has_method("_on_panel_load_request"):
 			panel._on_panel_load_request(snapshot)
 
@@ -596,8 +603,8 @@ static func _restore_panel_state(
 		panel.ready.connect(apply, CONNECT_ONE_SHOT)
 
 
-static func _refuse_sheet_snapshot(owner: WeakRef, panel: Control, entry: Dictionary) -> void:
-	var editor := owner.get_ref() as Editor
+static func _refuse_sheet_snapshot(editor_ref: WeakRef, panel: Control, entry: Dictionary) -> void:
+	var editor: Editor = _editor_from_ref(editor_ref)
 	if not is_instance_valid(editor) or editor.is_queued_for_deletion():
 		return
 	editor.plugin_restore_busy = false

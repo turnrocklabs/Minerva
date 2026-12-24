@@ -792,16 +792,19 @@ func retire_plugin_surface() -> void:
 	old.queue_free()
 
 
-func show_project_placeholder(entry: Dictionary, reason: String, retry_callback: Variant = null) -> void:
+func show_project_placeholder(entry: Dictionary, reason: String, retry_callback: Callable = Callable()) -> void:
 	retire_plugin_surface()
-	var placeholder: Control = PluginScenePanelHost._build_placeholder(
-		reason + "\nThe original tab data will be kept when you save the project.", retry_callback, true
-	)
+	var message: String = reason + "\nThe original tab data will be kept when you save the project."
+	var placeholder: Control
+	if retry_callback.is_valid():
+		placeholder = PluginScenePanelHost._build_placeholder(message, retry_callback, true)
+	else:
+		placeholder = PluginScenePanelHost._build_placeholder(message, null, true)
 	get_node("VBoxContainer").add_child(placeholder)
 	remount_plugin_surface(placeholder)
 	pending_plugin_entry = entry.duplicate(true)
 	if not pending_plugin_entry.has("file"):
-		pending_plugin_entry["file"] = null
+		pending_plugin_entry["file"] = ""
 
 
 func _sync_annotation_dock_layout() -> void:
