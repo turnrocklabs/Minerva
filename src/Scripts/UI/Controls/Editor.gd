@@ -1596,6 +1596,8 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 				var destination_dialog: FileDialog = $FileDialog
 				destination_dialog.filters = PackedStringArray(["*" + untitled_extension + " ; Plugin file"])
 				line_edit.text = tab_title.trim_suffix(" (source)").trim_suffix(untitled_extension) + untitled_extension
+		elif type in [Type.GRAPHICS, Type.IMAGE_VIEWER]:
+			line_edit.text = tab_title if ImageViewer.can_write(tab_title) else tab_title.get_basename() + ".png"
 		elif type != Type.PLUGIN_SCENE or plugin_native_save_extensions.is_empty():
 			line_edit.text = tab_title
 		$FileDialog.popup_centered(Vector2i(700, 500))
