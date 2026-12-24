@@ -73,6 +73,8 @@ var video_player: VideoPlayer:
 
 var code_edit: EditorCodeEdit
 var graphics_editor: GraphicsEditorV2
+## The project snapshot supplies the layers when this tab enters the tree.
+var has_project_graphics: bool = false
 var package_editor: PackageEditor
 var logs_viewer  # AutocoderLogsViewer - type annotation removed to avoid circular dependency
 var kanban_board  # AutocoderKanbanBoard - type annotation removed to avoid circular dependency
@@ -425,7 +427,7 @@ static func create(type_: Type, file_ = null, name_ = null, associated_object_ =
 			
 			if initial_setup:
 				new_graphics_editor.ready.connect(new_graphics_editor.setup)
-				new_graphics_editor.graphics_editor_changed.connect(editor._on_graphics_editor_changed)
+			new_graphics_editor.graphics_editor_changed.connect(editor._on_graphics_editor_changed)
 			# new_graphics_editor.masking_color = Color(0.25098, 0.227451, 0.243137, 0.6)
 			#new_graphics_editor.changed.connect(editor._on_editor_changed)
 			vbox_container.add_child(new_graphics_editor)
@@ -612,7 +614,9 @@ func _ready():
 	if file:
 		match type:
 			Type.TEXT: _load_text_file(file)
-			Type.GRAPHICS: _load_graphics_file(file)
+			Type.GRAPHICS:
+				if not has_project_graphics:
+					_load_graphics_file(file)
 			Type.VIDEO: video_player.video_path = file
 			Type.KANBAN: _load_kanban_file(file)
 			Type.WEBVIEW: _load_webview_file(file)
@@ -1315,8 +1319,11 @@ func _on_buffer_text_changed(new_text: String, _new_version: int) -> void:
 	_set_code_edit_text_from_buffer(new_text)
 
 
-func _load_graphics_file(filename: String):
-	var image = Image.load_from_file(filename)
+func _load_graphics_file(filename: String) -> void:
+	var image := Image.load_from_file(filename)
+	if image == null or image.is_empty():
+		graphics_editor.display_message("Cannot open image", "Minerva could not read %s." % filename)
+		return
 	graphics_editor.create_new_image_layer(filename.get_file().get_basename(), image)
 	#_file_saved = true
 	#SingletonObject.UpdateUnsavedTabIcon.emit()

@@ -80,42 +80,43 @@ var type: Type
 # Unscaled image that will be used to create scaled versions of the image
 var base_image: Image = null
 
-var image: Image:
-	set(value):
-		image = value
-		if not image or image.is_empty(): return
+var _image: Image
 
+var image: Image:
+	get:
+		return _image
+	set(value):
+		_image = value
+		if image == null or image.is_empty():
+			return
 		if not is_node_ready():
 			await ready
 
-		if not base_image:
+		if base_image == null:
 			base_image = image.duplicate()
 
-		# Reuse existing ImageTexture if possible to avoid leaks
-		var img: ImageTexture
-		if texture_rect.texture is ImageTexture:
-			img = texture_rect.texture as ImageTexture
-			img.set_image(image)
-		else:
-			img = ImageTexture.create_from_image(image)
-			texture_rect.texture = img
-
+		_refresh_image_texture()
+		var image_size: Vector2i = image.get_size()
 		await get_tree().process_frame
 
-		# Set the layer's minimum size to match the image
-		size = img.get_size()
-
-		# Set the actual size if it's currently zero
-		if size == Vector2.ZERO:
-			size = img.get_size()
-
-		# Set pivot to center for proper rotation
+		size = image_size
 		pivot_offset = size / 2
-
-		# Set texture size to match image
-		texture_rect.size = img.get_size()
-
+		texture_rect.size = size
 		queue_redraw()
+
+
+## Restore a raster without fitting the layer to the bitmap or resampling the pixels.
+func restore_project_image(current: Image, original: Image) -> void:
+	_image = current
+	base_image = original
+	if image != null:
+		_refresh_image_texture()
+		texture_rect.size = size
+
+
+func original_or_current_image() -> Image:
+	return base_image if base_image != null else image
+
 
 var speech_bubble: CloudControl:
 	set(value):
@@ -199,23 +200,19 @@ func _exit_tree() -> void:
 
 
 static func create_image_layer(name_: String, image_: Image) -> LayerV2:
-	var layer: LayerV2 = _scene.instantiate()
+	var layer := create_raster_layer(name_, Type.IMAGE)
 
 	layer.image = image_
-	layer.name = name_
-	layer.type = Type.IMAGE
 
 	return layer
 
 static func create_drawing_layer(name_: String, size_: Vector2i, background_color: = Color.TRANSPARENT) -> LayerV2:
-	var layer: LayerV2 = _scene.instantiate()
+	var layer := create_raster_layer(name_, Type.DRAWING)
 
 	var img = Image.create(size_.x, size_.y, false, Image.Format.FORMAT_RGBA8)
 	img.fill(background_color)
 	
 	layer.image = img
-	layer.name = name_
-	layer.type = Type.DRAWING
 
 	return layer
 
@@ -232,28 +229,24 @@ static func create_speech_bubble_layer(name_: String, type_: CloudControl.Type =
 
 
 static func create_mask_layer(name_: String, size_: Vector2i, background_color: = Color.TRANSPARENT) -> LayerV2:
-	var layer: = _scene.instantiate()
+	var layer := create_raster_layer(name_, Type.MASK)
 
 	var img = Image.create(size_.x, size_.y, false, Image.Format.FORMAT_RGBA8)
 	img.fill(background_color)
 
 	layer.image = img
-	layer.name = name_
-	layer.type = Type.MASK
 
 	return layer
 
 
 static func create_control_layer(name_: String, size_: Vector2i, control_type_: ControlType = ControlType.POSE) -> LayerV2:
-	var layer: = _scene.instantiate()
+	var layer := create_raster_layer(name_, Type.CONTROL)
 
 	# Create transparent image for the control layer
 	var img = Image.create(size_.x, size_.y, false, Image.Format.FORMAT_RGBA8)
 	img.fill(Color.TRANSPARENT)
 
 	layer.image = img
-	layer.name = name_
-	layer.type = Type.CONTROL
 	layer.control_type = control_type_
 
 	return layer
@@ -314,27 +307,40 @@ static func create_diagram_connector(name_: String, source_layer: LayerV2,
 									  line_color: Color = Color(0.53, 0.81, 0.92),
 									  line_width: int = 2,
 									  arrow_head: ArrowHeadType = ArrowHeadType.SINGLE) -> LayerV2:
-	var layer: LayerV2 = _scene.instantiate()
-
-	layer.name = name_
-	layer.type = Type.DIAGRAM_CONNECTOR
-	layer.connector_source_layer_id = source_layer.get_instance_id()
-	layer.connector_target_layer_id = target_layer.get_instance_id()
+	var layer := create_connector_layer(name_)
 	layer.connector_source_anchor = source_anchor
 	layer.connector_target_anchor = target_anchor
 	layer.connector_line_color = line_color
 	layer.connector_line_width = line_width
 	layer.connector_arrow_head = arrow_head
-	layer._source_layer_ref = weakref(source_layer)
-	layer._target_layer_ref = weakref(target_layer)
+	layer.connect_shape_layers(source_layer, target_layer)
+	return layer
+
+
+static func create_connector_layer(name_: String) -> LayerV2:
+	var layer: LayerV2 = _scene.instantiate()
+	layer.name = name_
+	layer.type = Type.DIAGRAM_CONNECTOR
 	layer.connector_text_font = ThemeDB.get_fallback_font()
+	return layer
 
-	# Subscribe to shape movements so connector updates when shapes move
-	source_layer.shape_moved.connect(layer._on_connected_shape_moved)
-	target_layer.shape_moved.connect(layer._on_connected_shape_moved)
 
-	# Note: _update_connector_bounds() should be called after the layer is added to the tree
+## Bind endpoints after both shapes exist, including when loading a project.
+func connect_shape_layers(source_layer: LayerV2, target_layer: LayerV2) -> void:
+	connector_source_layer_id = source_layer.get_instance_id()
+	connector_target_layer_id = target_layer.get_instance_id()
+	_source_layer_ref = weakref(source_layer)
+	_target_layer_ref = weakref(target_layer)
+	source_layer.shape_moved.connect(_on_connected_shape_moved)
+	if target_layer != source_layer:
+		target_layer.shape_moved.connect(_on_connected_shape_moved)
+	queue_redraw()
 
+
+static func create_raster_layer(name_: String, type_: Type) -> LayerV2:
+	var layer: LayerV2 = _scene.instantiate()
+	layer.name = name_
+	layer.type = type_
 	return layer
 
 
@@ -367,12 +373,9 @@ func _draw() -> void:
 
 ## Update texture from image, reusing existing ImageTexture if possible
 func _update_texture_from_image() -> void:
-	if not image: return
-	# Reuse existing ImageTexture to avoid creating new texture on every draw
-	if texture_rect.texture is ImageTexture:
-		(texture_rect.texture as ImageTexture).set_image(image)
-	else:
-		texture_rect.texture = ImageTexture.create_from_image(image)
+	if image == null or image.is_empty():
+		return
+	_refresh_image_texture()
 
 	# Draw the outline if visible
 	if outline_visible:
@@ -381,6 +384,13 @@ func _update_texture_from_image() -> void:
 	# Draw transform handles if visible
 	if transform_rect_visible:
 		_draw_transform_handles()
+
+func _refresh_image_texture() -> void:
+	if texture_rect.texture is ImageTexture:
+		(texture_rect.texture as ImageTexture).set_image(image)
+	else:
+		texture_rect.texture = ImageTexture.create_from_image(image)
+
 
 
 ## Draw text layer content using draw_string
@@ -1163,7 +1173,7 @@ func _adjust_control_size() -> void:
 			# Only resize the image if the size has changed significantly
 			if abs(image.get_width() - size.x) > 1 or abs(image.get_height() - size.y) > 1:
 
-				var scaled_image = base_image.duplicate()
+				var scaled_image := original_or_current_image().duplicate()
 
 				scaled_image.resize(int(size.x), int(size.y), Image.INTERPOLATE_LANCZOS)
 

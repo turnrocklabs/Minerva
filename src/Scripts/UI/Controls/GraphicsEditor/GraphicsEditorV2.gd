@@ -1122,32 +1122,26 @@ func set_custom_cursor(image: Resource = null, shape: int = 0, hotspot: Vector2 
 		layers_container.mouse_default_cursor_shape = casted_shape
 
 func reorder_layer(layer: LayerV2, index: int) -> void:
-	if not layer.has_meta("layer_card") or not layer.get_meta("layer_card") is LayerCard:
-		push_error("Can't reorder layer %s to index %s, because of the invalid metadata on it" % [layer, index])
+	var card: Variant = layer.get_meta("layer_card", null)
+	if not card is LayerCard:
+		push_error("Cannot reorder layer without its card: %s" % layer.name)
 		return
 
-	var layer_card: LayerCard = layer.get_meta("layer_card")
-	
-	if layer.type == LayerV2.Type.MASK:
-		if index - layer_card.get_index() == 1:
-			# same final order if we drop it on next index
-			return
-		if layer_card.get_index() < index:
-			index -= 1
-		if index == mask_layer_cards_container.get_child_count():
-			index -= 1
-		layers_container.move_child(layer, -(index+1))
-		mask_layer_cards_container.move_child(layer_card, index)
-	else:
-		if index - layer_card.get_index() == 1:
-			# same final order if we drop it on next index
-			return
-		if layer_card.get_index() < index:
-			index -= 1
-		if index == layer_cards_container.get_child_count():
-			index -= 1
-		layers_container.move_child(layer, -(index+1))
-		layer_cards_container.move_child(layer_card, index)
+	var layer_card: LayerCard = card
+	var cards: Node = layer_card.get_parent()
+	var old_index: int = layer_card.get_index()
+	var new_index: int = clampi(index - int(index > old_index), 0, cards.get_child_count() - 1)
+	if old_index == new_index:
+		return
+
+	var target := cards.get_child(new_index) as LayerCard
+	layers_container.move_child(layer, target.layer.get_index())
+	cards.move_child(layer_card, new_index)
+	layers.assign(layers_container.get_children().filter(func(node: Node) -> bool: return node is LayerV2))
+	_compose_result_expired = true
+	saved = false
+	graphics_editor_changed.emit()
+
 
 # Why graphics editor instead of just layers container?
 # When using layers container, pan tool acts wierd and i don't know why exactly.
@@ -2641,11 +2635,8 @@ func _on_mask_edit_button_pressed() -> void:
 
 #region LayersCards Masks PopUp panel
 func _on_new_mask_layer_button_pressed() -> void:
-	var new_layer_size: = Vector2.ZERO
-	if active_layer != null:
-		new_layer_size = active_layer.base_image.get_size()
-	else:
-		new_layer_size = canvas_size
+	var source: Image = active_layer.original_or_current_image() if active_layer != null else null
+	var new_layer_size: Vector2i = source.get_size() if source != null else canvas_size
 	create_new_mask_layer("Mask Layer", new_layer_size)
 	_on_mask_color_option_button_item_selected(mask_color_option_button.selected)
 
