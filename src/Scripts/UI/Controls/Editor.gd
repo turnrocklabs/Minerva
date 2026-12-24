@@ -134,11 +134,12 @@ var plugin_chrome_suppress: Array[String] = []
 
 const LEGACY_SPREADSHEET_TYPE: int = 6
 
-# A session that has not been accepted by its provider remains opaque.
+# Only an unavailable project tab keeps the original saved entry.
 var pending_plugin_entry: Dictionary = {}
 var plugin_restore_busy: bool = false
 
 enum Type {
+	UNAVAILABLE = -1,
 	TEXT = 0,
 	GRAPHICS = 1,
 	VIDEO = 2,
@@ -298,7 +299,7 @@ var _applying_buffer_text: bool = false
 
 ## Convenience factory for PLUGIN_SCENE editors that pre-sets plugin_id / panel_name
 ## on the editor instance before Editor.create() reads them in the match arm.
-static func create_plugin_scene(p_id: String, p_name: String, file_: Variant = null, name_ = null, associated_object_ = null, document_action: String = "") -> Editor:
+static func create_plugin_scene(p_id: String, p_name: String, file_: Variant = null, name_ = null, associated_object_ = null, document_action: String = "", mount_surface: bool = true) -> Editor:
 	# Instantiate a bare Editor node, set the plugin fields, then delegate to create().
 	# We must set the fields on the instance BEFORE create() runs the match arm,
 	# so we instantiate here and call create() with a dummy type that we override.
@@ -320,8 +321,9 @@ static func create_plugin_scene(p_id: String, p_name: String, file_: Variant = n
 	if file_:
 		editor.file = file_
 
-	var manager: PluginManager = _get_plugin_manager_safe()
-	editor.mount_plugin_scene(manager)
+	if mount_surface:
+		var manager: PluginManager = _get_plugin_manager_safe()
+		editor.mount_plugin_scene(manager)
 
 	return editor
 
@@ -352,7 +354,7 @@ func mount_plugin_scene(manager: PluginManager) -> void:
 		self.plugin_scene_root = root
 		if root != null and root.has_signal("content_changed"):
 			root.content_changed.connect(self._on_editor_changed)
-		if pm != null:
+		if pm != null and root != null and root.get_meta("_minerva_plugin_panel_load_ok", false):
 			var tscn_path: String = ""
 			var db2 = pm.get_db()
 			var def2 = db2.get_by_id(plugin_id) if db2 != null else null
@@ -620,7 +622,7 @@ func _ready():
 			Type.VIDEO: video_player.video_path = file
 			Type.KANBAN: _load_kanban_file(file)
 			Type.WEBVIEW: _load_webview_file(file)
-			Type.PLUGIN_SCENE: _load_plugin_scene_file(file)
+			Type.PLUGIN_SCENE: load_plugin_scene_file(file)
 
 	_note_check_button.disabled = type != Type.TEXT and type != Type.GRAPHICS and type != Type.KANBAN and type != Type.LOGS and type != Type.VIDEO_EDITOR and type != Type.ACTIVITY_LOG and type != Type.WEBVIEW and type != Type.PLUGIN_SCENE
 	
@@ -777,6 +779,29 @@ func release_plugin_scene() -> void:
 		var pm = _get_plugin_manager_safe()
 		if pm != null:
 			pm.unregister_live_panel(plugin_id, plugin_panel_key)
+
+
+func retire_plugin_surface() -> void:
+	var old: Control = plugin_scene_root
+	if not is_instance_valid(old):
+		return
+	release_plugin_scene()
+	remount_plugin_surface(null)
+	discard_plugin_surface_actions(old)
+	old.get_parent().remove_child(old)
+	old.queue_free()
+
+
+func show_project_placeholder(entry: Dictionary, reason: String, retry_callback: Variant = null) -> void:
+	retire_plugin_surface()
+	var placeholder: Control = PluginScenePanelHost._build_placeholder(
+		reason + "\nThe original tab data will be kept when you save the project.", retry_callback, true
+	)
+	get_node("VBoxContainer").add_child(placeholder)
+	remount_plugin_surface(placeholder)
+	pending_plugin_entry = entry.duplicate(true)
+	if not pending_plugin_entry.has("file"):
+		pending_plugin_entry["file"] = null
 
 
 func _sync_annotation_dock_layout() -> void:
@@ -1376,8 +1401,8 @@ func _preview_text() -> void:
 ## body is valid JSON Dictionary (round-trip from _on_panel_save_request), its
 ## keys are merged into the document. Otherwise `raw_text` carries the body so
 ## non-JSON plugin formats (.mcad, custom DSLs) can read their own document.
-func _load_plugin_scene_file(path: String) -> void:
-	if not pending_plugin_entry.is_empty():
+func load_plugin_scene_file(path: String) -> void:
+	if plugin_restore_busy or not pending_plugin_entry.is_empty():
 		return # A refused session must not be replaced by backing-file replay.
 	if not FileAccess.file_exists(path):
 		SingletonObject.ErrorDisplay("File not found", path)
@@ -1631,6 +1656,8 @@ func save():
 
 ## Returns the bitmask of the saved state for the editor.
 func get_saved_state() -> int:
+	if not pending_plugin_entry.is_empty():
+		return FILE_SAVED | ASSOCIATED_OBJECT_SAVED
 	var state: int = 0x0
 
 	match type:
@@ -1757,12 +1784,6 @@ func _on_file_dialog_file_selected(path: String):
 	save_file_to_disc(path)
 
 
-func _show_pending_sheet_restore() -> void:
-	var manager: PluginManager = _get_plugin_manager_safe()
-	preload("res://Scripts/Services/Plugins/SpreadsheetSession.gd").show_failure(self, manager,
-		"Sheets plugin is unavailable or refused this snapshot; your original data is preserved. File Save was refused.")
-
-
 func save_file_to_disc(path: String) -> bool:
 	if is_paired_web_view():
 		var source := paired_web_source()
@@ -1770,7 +1791,7 @@ func save_file_to_disc(path: String) -> bool:
 			return false
 		return await source.save_file_to_disc(path)
 	if not pending_plugin_entry.is_empty():
-		_show_pending_sheet_restore()
+		SingletonObject.ErrorDisplay("Tab unavailable", "The original tab data is stored in the project. Open the tab before saving it to a separate file.")
 		return false
 	match type:
 		Type.TEXT:

@@ -41,6 +41,10 @@ func serialize() -> Array:
 	var editors_serialized: Array[Dictionary] = []
 	var tab_idx := 0
 	for editor in editor_pane.get_open_editors():
+		if not editor.pending_plugin_entry.is_empty():
+			editors_serialized.append(editor.pending_plugin_entry.duplicate(true))
+			tab_idx += 1
+			continue
 		var content
 		match editor.type:
 			Editor.Type.TEXT:
@@ -163,7 +167,7 @@ func serialize() -> Array:
 				editor,
 				editor_pane.Tabs.get_tab_title(tab_idx)
 			)
-			if editor.plugin_id == "sheets" and editor.pending_plugin_entry.is_empty() and editor.has_meta("legacy_spreadsheet_reference"):
+			if editor.plugin_id == "sheets" and editor.has_meta("legacy_spreadsheet_reference"):
 				plugin_entry["legacy_spreadsheet_reference"] = editor.get_meta("legacy_spreadsheet_reference")
 			editors_serialized.append(plugin_entry)
 			tab_idx += 1
@@ -196,42 +200,51 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 
 	for entry_index: int in editors_array.size():
 		var editor_ser: Dictionary = editors_array[entry_index]
-		var ser_type: int = int(editor_ser.get("type", -1))
-		# Saved layouts can contain retired types; omit them before creating a blank tab.
-		if ser_type not in Editor.Type.values():
-			print("[EditorContainer] Skipping unsupported saved editor type: %s" % str(ser_type))
+		var original_entry: Dictionary = original_entries[entry_index]
+		var saved_type: Variant = editor_ser.get("type")
+		var ser_type: int = Editor.Type.UNAVAILABLE
+		if (saved_type is int or saved_type is float) and saved_type == int(saved_type):
+			ser_type = int(saved_type)
+		# Type 13 was the retired Docket tab. Project layouts omit it.
+		if ser_type == 13:
 			continue
-		prints("Getting registered object:", editor_ser.get("associated_object"))
+		var known_type: bool = ser_type != Editor.Type.UNAVAILABLE and ser_type in Editor.Type.values()
+		var file: Variant = editor_ser.get("file")
+		var associated_object: Variant = SingletonObject.get_registered_object(editor_ser.get("associated_object"))
 		var editor_inst: Editor
 		if ser_type == Editor.Type.PLUGIN_SCENE:
 			editor_inst = Editor.create_plugin_scene(
 				editor_ser.get("plugin_id", ""),
 				editor_ser.get("panel_name", ""),
-				editor_ser.get("file"),
+				file,
 				null,
-				SingletonObject.get_registered_object(editor_ser.get("associated_object")),
+				associated_object,
+				"",
+				false,
 			)
 		else:
+			var editor_type := (ser_type as Editor.Type) if known_type else Editor.Type.UNAVAILABLE
 			editor_inst = Editor.create(
-				ser_type,
-				editor_ser.get("file"),
+				editor_type,
+				file if file is String else null,
 				null,
-				SingletonObject.get_registered_object(editor_ser.get("associated_object")),
+				associated_object,
 				false
 			)
 		if SpreadsheetSession.is_sheet(editor_ser):
-			var original_entry: Dictionary = original_entries[entry_index]
-			editor_inst.pending_plugin_entry = original_entry.duplicate(true)
 			var reference: Variant = editor_ser.get("legacy_spreadsheet_reference")
 			if reference is String:
 				var legacy_reference: String = reference
 				if not legacy_reference.is_empty():
 					editor_inst.set_meta("legacy_spreadsheet_reference", legacy_reference)
-		editor_inst.tab_title = editor_ser.get("name")
+		editor_inst.tab_title = str(editor_ser.get("name", "Unavailable tab"))
 		
 		await SingletonObject.editor_container.get_tree().process_frame
 
-		if editor_inst.type == Editor.Type.TEXT:
+		if not known_type:
+			editor_inst.show_project_placeholder(original_entry, "This build cannot open this tab type.")
+
+		elif editor_inst.type == Editor.Type.TEXT:
 			editor_inst.code_edit.text = editor_ser.get("content")
 		
 		elif editor_inst.type == Editor.Type.KANBAN:
@@ -245,17 +258,27 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 		elif editor_inst.type == Editor.Type.GRAPHICS and editor_ser.has("content"):
 			editor_inst.has_project_graphics = true
 			editor_inst.ready.connect(
-				GraphicsProjectRestore.apply.bind(editor_inst.graphics_editor, editor_ser["content"]),
+				_restore_graphics_editor.bind(editor_inst, original_entry),
 				CONNECT_ONE_SHOT
 			)
 
 		elif editor_inst.type == Editor.Type.PLUGIN_SCENE:
-			await _deserialize_plugin_scene_editor(editor_inst, editor_ser)
+			await _deserialize_plugin_scene_editor(editor_inst, editor_ser, original_entry)
 
 		editor_instances.append(editor_inst)
 	
 	return editor_instances
 
+
+static func _restore_graphics_editor(editor: Editor, entry: Dictionary) -> void:
+	if GraphicsProjectRestore.apply(editor.graphics_editor, entry["content"]):
+		return
+	var graphics: GraphicsEditorV2 = editor.graphics_editor
+	graphics.hide()
+	graphics.queue_free()
+	editor.graphics_editor = null
+	editor.type = Editor.Type.UNAVAILABLE
+	editor.show_project_placeholder(entry, "The saved graphics data could not be read.")
 
 
 ## Serialise a PLUGIN_SCENE editor into a project-file manifest entry (design §8.1).
@@ -269,8 +292,6 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 ##
 ## tab_title is the display name of the tab (taken from Tabs.get_tab_title).
 func _serialize_plugin_scene_editor(editor: Editor, tab_title: String) -> Dictionary:
-	if not editor.pending_plugin_entry.is_empty():
-		return editor.pending_plugin_entry.duplicate(true)
 	var plugin_id: String = editor.plugin_id
 	var panel_name: String = editor.panel_name
 	var raw_editor_id = SingletonObject.registered_object_get_uuid(editor.associated_object)
@@ -389,97 +410,101 @@ func _serialize_plugin_scene_editor(editor: Editor, tab_title: String) -> Dictio
 ## Deserialise a PLUGIN_SCENE entry from a project-file manifest back into
 ## an already-created Editor node (design §8.1, §8.3).
 ##
-## `editor_inst` was created by Editor.create_plugin_scene() (or with Type.PLUGIN_SCENE).
-## `editor_ser` is the raw Dictionary entry from the Editors array in the .minproj.
-##
-## Handles:
-##   - Plugin not installed → placeholder label in the editor's VBox.
-##   - Plugin version mismatch → stored_version passed to deserialize_channel.
-##   - Normal path → waits for panel_loaded then dispatches deserialize_channel.
+## Mount a saved panel and apply the panel snapshot before contacting its backend.
 static func _deserialize_plugin_scene_editor(
-		editor_inst: Editor,
-		editor_ser: Dictionary
+		editor: Editor,
+		entry: Dictionary,
+		original_entry: Dictionary,
+		retrying: bool = false
 ) -> void:
-	var plugin_id: String = editor_ser.get("plugin_id", editor_inst.plugin_id)
-	var panel_name: String = editor_ser.get("panel_name", editor_inst.panel_name)
-	var sheet_entry: bool = SpreadsheetSession.is_sheet(editor_ser)
-	var plugin_state: Dictionary = SpreadsheetSession.state(editor_ser) if sheet_entry else editor_ser.get("plugin_state", {})
-	var stored_version: String = str(editor_ser.get("plugin_version", ""))
-	var payload: Dictionary = SpreadsheetSession.payload(editor_ser) if sheet_entry else plugin_state.get("payload", {})
-
-	# Ensure the editor instance has the right plugin identity.
-	editor_inst.plugin_id = plugin_id
-	editor_inst.panel_name = panel_name
-
-	if sheet_entry:
-		var manager: PluginManager = SingletonObject.get("plugin_manager")
-		SpreadsheetSession.restore(editor_inst, editor_ser, manager)
-
-	# Check if plugin is installed.
-	var def: PluginDefinition = _get_plugin_def_static(plugin_id)
-	if def == null:
-		if sheet_entry:
-			return
-		# Plugin not installed — show a placeholder label.
-		_show_placeholder(
-			editor_inst,
-			("Install '%s' to open this document.") % plugin_id
-		)
+	var plugin_id: String = editor.plugin_id
+	var definition: PluginDefinition = _get_plugin_def_static(plugin_id)
+	if definition == null:
+		_show_plugin_placeholder(editor, original_entry, "Install '%s' to open this tab, then Retry." % plugin_id)
 		return
 
-	# Wait one frame to allow the just-instantiated panel's _ready and
-	# _on_panel_loaded hooks to run before we push state into it.
-	await SingletonObject.editor_container.get_tree().process_frame
+	var sheet: bool = SpreadsheetSession.is_sheet(entry)
+	var payload: Dictionary = SpreadsheetSession.payload(entry)
+	var snapshot: Variant = payload.get("__panel_state")
+	if sheet and (SpreadsheetSession.state(entry).get("version") != 1 or not snapshot is Dictionary):
+		_show_plugin_placeholder(editor, original_entry, "The saved Sheets data is malformed or unsupported.")
+		return
+	if payload.has("__panel_state") and not snapshot is Dictionary:
+		_show_plugin_placeholder(editor, original_entry, "The saved panel data is malformed.")
+		return
 
-	# Platform-managed panel-state restore — runs UNCONDITIONALLY of plugin server
-	# state.  __panel_state lives in the .minproj and only needs the panel to be
-	# mounted (which it already is, courtesy of Editor.create_plugin_scene).
-	# Doing this before the server-side dispatch means a closed/crashed plugin
-	# server still gets a faithful UI restore — the user's text comes back even
-	# if the plugin's backend isn't running yet.
-	if not sheet_entry:
-		_restore_panel_state(editor_inst, payload)
+	var manager: PluginManager = SingletonObject.get("plugin_manager")
+	editor.mount_plugin_scene(manager)
+	var panel: Control = editor.plugin_scene_root
+	if panel == null or not panel.get_meta("_minerva_plugin_panel_load_ok", false):
+		_show_plugin_placeholder(editor, original_entry, "The '%s' panel could not load. After fixing the plugin, choose Retry." % plugin_id)
+		return
 
-	# Server-side deserialize is best-effort: only fires when the plugin is
-	# running AND declares a deserialize_channel. A plugin with no channel and
-	# no server-side payload (panel-state only, like drive) has nothing to
-	# restore here; a warning is owed only when there IS a payload that cannot
-	# be delivered — the panel UI restore above is the load-bearing step.
-	if def.project_file_deserialize_channel.is_empty():
-		# __panel_state is the platform's, restored above; only what is left
-		# would have needed the plugin's own channel.
+	if snapshot is Dictionary:
+		var saved_snapshot: Dictionary = snapshot
+		_restore_panel_state(editor, panel, saved_snapshot, sheet, original_entry)
+
+	if retrying and not editor.plugin_restore_busy:
+		var file: Variant = editor.file
+		if file is String and not file.is_empty():
+			var path: String = file
+			editor.load_plugin_scene_file(path)
+		editor.refresh_plugin_surface_actions()
+
+	# Backend state is independent of panel state. A backend failure leaves
+	# the working panel available and its next save uses the panel's live data.
+	if definition.project_file_deserialize_channel.is_empty():
 		var server_side: Dictionary = payload.duplicate()
 		server_side.erase("__panel_state")
 		if not server_side.is_empty():
-			push_warning(
-				("[EditorContainer] deserialize: plugin '%s' carries server-side " +
-				"state but declares no project_file.deserialize_channel — not restored.") %
-				plugin_id
-			)
+			push_warning(("[EditorContainer] deserialize: plugin '%s' carries server-side " +
+				"state but declares no project_file.deserialize_channel — not restored.") % plugin_id)
 		return
 
-	var conn: MCPServerConnection = _get_plugin_connection_static(plugin_id)
-	if conn == null:
-		push_warning(
-			("[EditorContainer] deserialize: plugin '%s' is not running; " +
-			"server-side state not restored (UI was restored from __panel_state).") %
-			plugin_id
-		)
+	var connection: MCPServerConnection = _get_plugin_connection_static(plugin_id)
+	if connection == null:
+		push_warning(("[EditorContainer] deserialize: plugin '%s' is not running; " +
+			"server-side state not restored.") % plugin_id)
 		return
 
-	var call_result = await conn.call_tool(
-		def.project_file_deserialize_channel,
-		{
-			"tab_state": payload,
-			"stored_version": stored_version,
-		}
-	)
+	var result: Variant = await connection.call_tool(definition.project_file_deserialize_channel, {
+		"tab_state": payload,
+		"stored_version": str(entry.get("plugin_version", "")),
+	})
+	if result is Dictionary and result.get("isError", false):
+		push_warning("[EditorContainer] deserialize: plugin '%s' returned an error: %s" % [plugin_id, str(result)])
 
-	if call_result is Dictionary and call_result.get("isError", false):
-		push_warning(
-			("[EditorContainer] deserialize: plugin '%s' deserialize_channel returned " +
-			"an error: %s") % [plugin_id, str(call_result)]
-		)
+
+static func _show_plugin_placeholder(editor: Editor, entry: Dictionary, reason: String) -> void:
+	editor.show_project_placeholder(entry, reason, _retry_plugin_entry.bind(weakref(editor)))
+
+
+static func _retry_plugin_entry(owner: WeakRef) -> void:
+	var editor := owner.get_ref() as Editor
+	if not is_instance_valid(editor) or editor.is_queued_for_deletion() or not editor.is_inside_tree():
+		return
+	if editor.plugin_restore_busy or editor.pending_plugin_entry.is_empty():
+		return
+
+	var manager: PluginManager = SingletonObject.get("plugin_manager")
+	if manager != null and _get_plugin_def_static(editor.plugin_id) != null:
+		editor.plugin_restore_busy = true
+		var plugin_id: String = editor.plugin_id
+		editor = null
+		await manager.start_plugin(plugin_id)
+		editor = owner.get_ref() as Editor
+		if not is_instance_valid(editor):
+			return
+		editor.plugin_restore_busy = false
+		if editor.is_queued_for_deletion() or not editor.is_inside_tree():
+			return
+
+	var original_entry: Dictionary = editor.pending_plugin_entry
+	var converted: Array = SpreadsheetSession.convert_entries([original_entry])
+	var entry: Dictionary = converted[0]
+	editor.retire_plugin_surface()
+	editor.pending_plugin_entry = {}
+	await _deserialize_plugin_scene_editor(editor, entry, original_entry, true)
 
 
 ## Ensure that every plugin referenced by a PLUGIN_SCENE entry in `entries`
@@ -544,34 +569,40 @@ static func _wait_for_plugin_ready(plugin_id: String, timeout_ms: int) -> bool:
 	return result.get("ok", false) == true
 
 
-## Restore the panel's __panel_state via the host_owned _on_panel_load_request
-## hook.  Server-independent — runs whether or not the plugin process is alive.
-##
-## During project deserialize the editor isn't yet in the live tree
-## (ProjectMenuActions adds it AFTER EditorContainer.deserialize() returns),
-## which means the panel root's _ready hasn't fired and its child node
-## refs are still null.  Calling _on_panel_load_request now would no-op
-## because plugin scenes typically guard against null fields.  Defer via
-## the ready signal — _on_panel_loaded was wired via the same pattern in
-## PluginScenePanelHost.instantiate_into and was connected EARLIER, so it
-## fires first when the signal emits.  Restore lands after the panel
-## paints its initial state.
-static func _restore_panel_state(editor_inst: Editor, payload: Dictionary) -> void:
-	var panel_state = payload.get("__panel_state", null)
-	if not (panel_state is Dictionary):
-		return
-	if editor_inst.plugin_scene_root == null:
-		return
-	var panel_root: Control = editor_inst.plugin_scene_root
-	if not panel_root.has_method("_on_panel_load_request"):
-		return
-	if panel_root.is_node_ready():
-		panel_root._on_panel_load_request(panel_state)
+## Restore only on the surface this snapshot was prepared for.
+static func _restore_panel_state(
+		editor: Editor,
+		panel: Control,
+		snapshot: Dictionary,
+		sheet: bool,
+		original_entry: Dictionary
+) -> void:
+	var owner: WeakRef = weakref(editor)
+	var apply := func() -> void:
+		var current := owner.get_ref() as Editor
+		if not is_instance_valid(current) or current.is_queued_for_deletion() or not is_instance_valid(panel) or current.plugin_scene_root != panel:
+			return
+		if sheet:
+			if not PluginScenePanelHost.invoke_restore_from_note(panel, snapshot):
+				# Child readiness can run before the editor finishes entering the tree.
+				current.plugin_restore_busy = true
+				_refuse_sheet_snapshot.call_deferred(owner, panel, original_entry)
+		elif panel.has_method("_on_panel_load_request"):
+			panel._on_panel_load_request(snapshot)
+
+	if panel.is_node_ready():
+		apply.call()
 	else:
-		panel_root.ready.connect(func() -> void:
-			if is_instance_valid(panel_root):
-				panel_root._on_panel_load_request(panel_state)
-		, CONNECT_ONE_SHOT)
+		panel.ready.connect(apply, CONNECT_ONE_SHOT)
+
+
+static func _refuse_sheet_snapshot(owner: WeakRef, panel: Control, entry: Dictionary) -> void:
+	var editor := owner.get_ref() as Editor
+	if not is_instance_valid(editor) or editor.is_queued_for_deletion():
+		return
+	editor.plugin_restore_busy = false
+	if is_instance_valid(panel) and editor.plugin_scene_root == panel:
+		_show_plugin_placeholder(editor, entry, "Sheets refused the saved snapshot.")
 
 
 ## Return a PluginDefinition for the given plugin_id, or null.
@@ -610,22 +641,6 @@ static func _get_plugin_connection_static(plugin_id: String) -> MCPServerConnect
 	if def == null or def.state != PluginDefinition.State.RUNNING:
 		return null
 	return pm.get_connection(plugin_id)
-
-
-## Show a placeholder label inside the editor's VBox (used when a plugin is
-## unavailable during deserialize — design §8.3, §12).
-static func _show_placeholder(editor_inst: Editor, message: String) -> void:
-	var vbox = editor_inst.get_node_or_null("VBoxContainer")
-	if vbox == null:
-		push_warning("[EditorContainer] _show_placeholder: VBoxContainer not found")
-		return
-	var lbl := Label.new()
-	lbl.text = message
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vbox.add_child(lbl)
 
 
 func clear_editor_tabs():

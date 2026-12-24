@@ -3,7 +3,7 @@ extends RefCounted
 ## Applies saved graphics data once the editor and its canvas have entered the scene tree.
 
 
-static func apply(graphics: GraphicsEditorV2, saved_content: Variant) -> void:
+static func apply(graphics: GraphicsEditorV2, saved_content: Variant) -> bool:
 	var content: Dictionary
 	if saved_content is Dictionary:
 		content = saved_content
@@ -12,8 +12,7 @@ static func apply(graphics: GraphicsEditorV2, saved_content: Variant) -> void:
 
 	var saved_layers: Variant = content.get("layers")
 	if not saved_layers is Array:
-		_show_issues(graphics, PackedStringArray(["The saved graphics layer list is unreadable."]))
-		return
+		return false
 
 	var records: Array = saved_layers
 	graphics.canvas_size = Vector2i(
@@ -23,31 +22,32 @@ static func apply(graphics: GraphicsEditorV2, saved_content: Variant) -> void:
 	var saved_selection: Variant = content.get("selected_layer_names", [])
 	var selected_names: Array = saved_selection if saved_selection is Array else []
 	var issues := PackedStringArray()
+	var unreadable: bool = false
 	var by_name: Dictionary[String, LayerV2] = {}
 	var connector_records: Dictionary[LayerV2, Dictionary] = {}
 	for i: int in range(records.size()):
 		var entry: Variant = records[i]
 		if not entry is Dictionary:
-			issues.append("Layer %d is unreadable." % (i + 1))
+			unreadable = true
 			continue
 		var record: Dictionary = entry
 		var layer_name: String = str(record.get("name", "Layer"))
 		var default_type: float = NAN if record.has("type") else float(LayerV2.Type.DRAWING)
 		var raw_type: float = _number(record, "type", default_type)
 		if not is_finite(raw_type) or raw_type != floorf(raw_type) or int(raw_type) not in LayerV2.Type.values():
-			issues.append("Layer %d has an unknown type." % (i + 1))
+			unreadable = true
 			continue
 		var layer_type := int(raw_type) as LayerV2.Type
 
 		var image: Image = _read_png(record.get("layer_img"))
 		var raster: bool = layer_type in [LayerV2.Type.IMAGE, LayerV2.Type.DRAWING, LayerV2.Type.MASK, LayerV2.Type.CONTROL]
 		if image == null and (raster or record.has("layer_img")):
-			issues.append("The picture for layer %d is unreadable." % (i + 1))
+			unreadable = true
 			if raster:
 				continue
 		var original: Image = _read_png(record.get("base_img"))
 		if original == null and record.has("base_img"):
-			issues.append("The original picture for layer %d is unreadable." % (i + 1))
+			unreadable = true
 
 		var layer: LayerV2 = _create_layer(record, layer_name, layer_type)
 		layer.locked = _flag(record, "locked", false)
@@ -77,8 +77,9 @@ static func apply(graphics: GraphicsEditorV2, saved_content: Variant) -> void:
 		if source == null or target == null:
 			issues.append("A saved diagram connector could not find both layers.")
 
-	if not issues.is_empty():
+	if not unreadable and not issues.is_empty():
 		_show_issues(graphics, issues)
+	return not unreadable
 
 
 static func _create_layer(record: Dictionary, layer_name: String, layer_type: LayerV2.Type) -> LayerV2:

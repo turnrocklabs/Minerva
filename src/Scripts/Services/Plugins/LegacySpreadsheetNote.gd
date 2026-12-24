@@ -38,7 +38,8 @@ static func open(reference_key: String, markdown: String, pane: EditorPane, mana
 		if editor.plugin_scene_root != null and editor.plugin_scene_root.get_meta("_minerva_plugin_panel_load_ok", false):
 			editor.set_meta(REFERENCE, reference_key)
 			return # Repeated Edit never overwrites a live model with the old snapshot.
-		Session.retire_surface(editor, manager)
+		editor.retire_plugin_surface()
+		editor.pending_plugin_entry = {}
 		editor.mount_plugin_scene(manager)
 	else:
 		editor = pane.add_plugin_scene_editor("sheets", "sheets_panel", null, reference_key)
@@ -56,13 +57,6 @@ static func open(reference_key: String, markdown: String, pane: EditorPane, mana
 
 static func _failure(editor: Editor, manager: PluginManager, reference_key: String, markdown: String, pane: EditorPane, message: String) -> void:
 	push_warning(message)
-	if editor.has_meta(REFERENCE):
-		# The same typed seed survives a project save while Sheets is absent.
-		editor.pending_plugin_entry = {"type": Editor.Type.PLUGIN_SCENE, "name": editor.tab_title, "file": null,
-			"plugin_id": "sheets", "panel_name": "sheets_panel", "plugin_version": "",
-			"legacy_spreadsheet_reference": reference_key,
-			"plugin_state": {"version": 1, "payload": {"__panel_state": {"version": 1, "legacy_markdown": markdown}}}}
-	Session.retire_surface(editor, manager)
 	var pane_ref: WeakRef = weakref(pane)
 	var manager_ref: WeakRef = weakref(manager) if manager != null else null
 	var retry := func() -> void:
@@ -70,6 +64,14 @@ static func _failure(editor: Editor, manager: PluginManager, reference_key: Stri
 		var provider: PluginManager = manager_ref.get_ref() if manager_ref != null else null
 		if current != null:
 			open(reference_key, markdown, current, provider)
+	if editor.has_meta(REFERENCE):
+		# The same typed seed survives a project save while Sheets is absent.
+		editor.show_project_placeholder({"type": Editor.Type.PLUGIN_SCENE, "name": editor.tab_title, "file": null,
+			"plugin_id": "sheets", "panel_name": "sheets_panel", "plugin_version": "",
+			"legacy_spreadsheet_reference": reference_key,
+			"plugin_state": {"version": 1, "payload": {"__panel_state": {"version": 1, "legacy_markdown": markdown}}}}, message, retry)
+		return
+	editor.retire_plugin_surface()
 	var placeholder: Control = PluginScenePanelHost._build_placeholder(message, retry, true)
 	editor.get_node("VBoxContainer").add_child(placeholder)
 	editor.remount_plugin_surface(placeholder)
