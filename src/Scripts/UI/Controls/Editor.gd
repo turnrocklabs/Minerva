@@ -36,6 +36,9 @@ static var editor_scene: PackedScene:
 static var graphics_editor_scene: PackedScene:
 	get: return load("res://Scenes/GraphicsEditorV2.tscn")
 
+static var image_viewer_scene: PackedScene:
+	get: return load("res://Scenes/ImageViewer.tscn")
+
 signal content_changed()
 signal activity_changed()
 ## The editor was given a document (attachment_revision counts them).
@@ -73,7 +76,8 @@ var video_player: VideoPlayer:
 
 var code_edit: EditorCodeEdit
 var graphics_editor: GraphicsEditorV2
-## The project snapshot supplies the layers when this tab enters the tree.
+var image_viewer: ImageViewer
+## The caller supplies graphics layers instead of loading the linked file.
 var has_project_graphics: bool = false
 var package_editor: PackageEditor
 var logs_viewer  # AutocoderLogsViewer - type annotation removed to avoid circular dependency
@@ -152,6 +156,7 @@ enum Type {
 	PLUGIN_MANAGER = 11,
 	WORKER_STATUS = 12,
 	PLUGIN_SCENE = 14,   ## Native Godot-scene panel contributed by a plugin (design §7.1).
+	IMAGE_VIEWER = 15,
 }
 
 
@@ -437,6 +442,10 @@ static func create(type_: Type, file_ = null, name_ = null, associated_object_ =
 			## TODO: Implement changed signal for graphics 
 			
 		# editor.get_node("%GraphicsEditor").changed.connect(editor._on_editor_changed)
+		Editor.Type.IMAGE_VIEWER:
+			var viewer: ImageViewer = image_viewer_scene.instantiate()
+			vbox_container.add_child(viewer)
+			editor.image_viewer = viewer
 		Editor.Type.VIDEO:
 			var new_video_player: VideoPlayer = SingletonObject.video_player_scene.instantiate()
 			new_video_player.video_path = file_
@@ -619,12 +628,14 @@ func _ready():
 			Type.GRAPHICS:
 				if not has_project_graphics:
 					_load_graphics_file(file)
+			Type.IMAGE_VIEWER: image_viewer.open_file(file)
 			Type.VIDEO: video_player.video_path = file
 			Type.KANBAN: _load_kanban_file(file)
 			Type.WEBVIEW: _load_webview_file(file)
 			Type.PLUGIN_SCENE: load_plugin_scene_file(file)
 
-	_note_check_button.disabled = type != Type.TEXT and type != Type.GRAPHICS and type != Type.KANBAN and type != Type.LOGS and type != Type.VIDEO_EDITOR and type != Type.ACTIVITY_LOG and type != Type.WEBVIEW and type != Type.PLUGIN_SCENE
+	_note_check_button.disabled = type not in [Type.TEXT, Type.GRAPHICS, Type.IMAGE_VIEWER,
+		Type.KANBAN, Type.LOGS, Type.VIDEO_EDITOR, Type.ACTIVITY_LOG, Type.WEBVIEW, Type.PLUGIN_SCENE]
 	
 	#set the text formats that are supported we add a "*" to the start of every ext
 	for ext in SingletonObject.supported_text_formats:
@@ -686,7 +697,7 @@ func _ready():
 		find_string_container.hide()
 		jump_to_line_panel.hide()
 		$VBoxContainer/ButtonsHBoxContainer.hide()
-	elif self.type == Type.WEBVIEW:
+	elif self.type in [Type.WEBVIEW, Type.IMAGE_VIEWER]:
 		mic_button.hide()
 		autowrap_button.hide()
 		find_string_container.hide()
@@ -698,6 +709,8 @@ func _ready():
 		export_area_button.hide()
 		$VBoxContainer/Control.hide()
 		$VBoxContainer/FillerControl3.hide()
+		if type == Type.IMAGE_VIEWER:
+			image_viewer.edit_requested.connect(_edit_viewed_image)
 	elif self.type == Type.PLUGIN_SCENE:
 		# Cycle 1 R2: PLUGIN_SCENE tabs participate in the editor-tab chrome
 		# contract. Hide controls that don't apply to plugin scenes (mic, find,
@@ -1200,7 +1213,7 @@ func paired_web_source() -> Editor:
 ## host.editors.export bypass host.documents.get_state.
 func export_formats() -> PackedStringArray:
 	var formats := PackedStringArray()
-	if type == Type.GRAPHICS and graphics_editor != null:
+	if (type == Type.GRAPHICS and graphics_editor != null) or (type == Type.IMAGE_VIEWER and image_viewer.has_image()):
 		formats.append("png")
 	return formats
 
@@ -1216,25 +1229,19 @@ func export_formats() -> PackedStringArray:
 ## NOTE: this is awaited because GraphicsEditorV2.compose_final_image() is
 ## async (it can wait on multiple frames for layer compositing).
 func export_to_format(format: String) -> Dictionary:
-	if type == Type.GRAPHICS and graphics_editor != null and format == "png":
-		var image: Image = await graphics_editor.compose_final_image()
+	if format != "png":
+		return {"success": false, "error_code": "format_not_supported"}
+	var image: Image
+	if type == Type.GRAPHICS and graphics_editor != null:
+		image = await graphics_editor.compose_final_image()
 		if image == null or image.is_empty():
-			return {
-				"success": false,
-				"error_code": "format_not_supported",
-				"detail": "graphics editor produced no composable image",
-			}
-		var bytes: PackedByteArray = image.save_png_to_buffer()
-		return {
-			"success": true,
-			"bytes": bytes,
-			"mime": "image/png",
-			"format": "png",
-		}
-	return {
-		"success": false,
-		"error_code": "format_not_supported",
-	}
+			return {"success": false, "error_code": "format_not_supported",
+				"detail": "graphics editor produced no composable image"}
+	elif type == Type.IMAGE_VIEWER and image_viewer.has_image():
+		image = image_viewer.image
+	else:
+		return {"success": false, "error_code": "format_not_supported"}
+	return {"success": true, "bytes": image.save_png_to_buffer(), "mime": "image/png", "format": "png"}
 
 
 ## Attach this editor to the DocumentRegistry buffer for path. Detaches from any
@@ -1534,12 +1541,14 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 			return false
 		return await source.prompt_close(show_save_file_dialog, new_entry, open_in_this_path)
 	var untitled_extension := source_extension() if type == Type.TEXT and file.is_empty() and _document_buffer != null else ""
-	var guarded_save := type == Type.PLUGIN_SCENE or not untitled_extension.is_empty()
+	var guarded_save := type in [Type.PLUGIN_SCENE, Type.GRAPHICS, Type.IMAGE_VIEWER] or not untitled_extension.is_empty()
 	if guarded_save:
 		if _plugin_save_prompt_busy:
 			return false
 		_plugin_save_prompt_busy = true
 		_file_saved = false
+	if type == Type.GRAPHICS and not file.is_empty() and not ImageViewer.can_write(file):
+		new_entry = true
 	if type == Type.PLUGIN_SCENE:
 		if not file.is_empty() and not PluginScenePanelHost.accepts_save_path(file, plugin_native_save_extensions):
 			new_entry = true
@@ -1548,8 +1557,11 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 		$FileDialog.current_path = open_in_this_path
 	
 	match type:
-		Type.GRAPHICS:
-			$FileDialog.filters = PackedStringArray(["*.png"])
+		Type.GRAPHICS, Type.IMAGE_VIEWER:
+			var image_dialog: FileDialog = $FileDialog
+			image_dialog.filters = PackedStringArray(ImageViewer.SAVE_FILTERS)
+			if new_entry and not file.is_empty() and not ImageViewer.can_write(file):
+				image_dialog.current_file = file.get_file().get_basename() + ".png"
 		Type.KANBAN:
 			$FileDialog.filters = PackedStringArray(["*.minkb ; Minerva Kanban"])
 		Type.WEBVIEW:
@@ -1637,8 +1649,16 @@ func save():
 		if source != null:
 			await source.save()
 		return
+	if type == Type.IMAGE_VIEWER:
+		if file.is_empty():
+			await prompt_close(true, true, SingletonObject.last_saved_path)
+		return
 	if associated_object is Note and associated_object.file:
-		save_file_to_disc(associated_object.file)
+		var note_file: String = associated_object.file
+		if type == Type.GRAPHICS and not ImageViewer.can_write(note_file):
+			await prompt_close(true, true, note_file.get_base_dir())
+		else:
+			save_file_to_disc(note_file)
 	elif SingletonObject.last_saved_path:
 		await prompt_close(true, false, SingletonObject.last_saved_path)
 	else:
@@ -1652,14 +1672,12 @@ func save():
 	match type:
 		Type.TEXT:
 			code_edit.text_changed.emit()
-		Type.GRAPHICS:
-			graphics_editor.saved = true
 
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
 ## Returns the bitmask of the saved state for the editor.
 func get_saved_state() -> int:
-	if not pending_plugin_entry.is_empty():
+	if type == Type.IMAGE_VIEWER or not pending_plugin_entry.is_empty():
 		return FILE_SAVED | ASSOCIATED_OBJECT_SAVED
 	var state: int = 0x0
 
@@ -1815,26 +1833,27 @@ func save_file_to_disc(path: String) -> bool:
 				_update_note(associated_object)
 
 		Type.GRAPHICS:
-			# Save image to file
-			var img = await graphics_editor.compose_final_image()
-			if img:
-				# Temporarily change filters for PNG save
-				var dialog = ($FileDialog as FileDialog)
-				var original_filters = dialog.filters
-				dialog.filters = ["*.png"]
-				
-				var err = img.save_png(path)
-				if err != OK:
-					push_warning("Failed to save image: " + error_string(err))
-					SingletonObject.ErrorDisplay("Save Failed", "Couldn't save image to " + path)
-					return false
-				
-				dialog.filters = original_filters  # Restore original filters
-				
-				if associated_object is Note:
-					_update_note(associated_object)
+			if not ImageViewer.can_write(path):
+				return await prompt_close(true, true, path.get_base_dir())
+			var image: Image = await graphics_editor.compose_final_image()
+			var image_save_error: Error = ImageViewer.write_image(image, path)
+			if image_save_error != OK:
+				graphics_editor.saved = false
+				SingletonObject.ErrorDisplay("Couldn't save image", error_string(image_save_error))
+				SingletonObject.UpdateUnsavedTabIcon.emit()
+				return false
+			if associated_object is Note:
+				_update_note(associated_object)
+			graphics_editor.saved = true
 
-				graphics_editor.saved = true
+		Type.IMAGE_VIEWER:
+			if path == file:
+				_file_saved = true
+				return true
+			var image_save_error: Error = ImageViewer.write_image(image_viewer.image, path)
+			if image_save_error != OK:
+				SingletonObject.ErrorDisplay("Couldn't save image", error_string(image_save_error))
+				return false
 
 		Type.VIDEO:
 			# Handle video file saving if needed
@@ -1927,6 +1946,10 @@ func _on_save_button_pressed():
 	save()
 
 
+func _edit_viewed_image() -> void:
+	SingletonObject.editor_pane.edit_viewed_image.call_deferred(self)
+
+
 func _on_create_note_button_pressed() -> void:
 	if is_paired_web_view():
 		var source := paired_web_source()
@@ -1950,6 +1973,9 @@ func _on_create_note_button_pressed() -> void:
 				new_note.source_extension = source_extension()
 		Type.GRAPHICS:
 			new_note = Note.create_image_note(tab_title, await graphics_editor.compose_final_image())
+		Type.IMAGE_VIEWER:
+			if image_viewer.has_image():
+				new_note = Note.create_image_note(tab_title, image_viewer.image)
 		Type.WEBVIEW:
 			if webview_editor:
 				var html = webview_editor.get_html()
@@ -2004,6 +2030,8 @@ func _on_reload_button_pressed() -> void:
 		match type:
 			Type.GRAPHICS:
 				_load_graphics_file(file)
+			Type.IMAGE_VIEWER:
+				image_viewer.open_file(file)
 			Type.TEXT:
 				_load_text_file(file)
 				text_is_smaller.visible = false
@@ -2324,6 +2352,8 @@ func redo_action(restore_focus: bool = true) -> void:
 ## Scene panels declare both history hooks; HTML panels opt in via the manifest.
 ## Other editor types retain their existing ribbon behaviour.
 func supports_undo() -> bool:
+	if type == Type.IMAGE_VIEWER:
+		return false
 	if type == Type.PLUGIN_SCENE:
 		return PluginScenePanelHost.supports_undo(plugin_scene_root)
 	if type == Type.WEBVIEW:
@@ -2354,7 +2384,7 @@ func _on_mic_button_pressed() -> void:
 
 ## Returns whether or not this editor instance can be turned into a [class Note] objects
 func _supports_note():
-	return type in [Type.TEXT, Type.GRAPHICS, Type.PLUGIN_SCENE]
+	return type in [Type.TEXT, Type.GRAPHICS, Type.PLUGIN_SCENE] or (type == Type.IMAGE_VIEWER and image_viewer.has_image())
 
 ## Creates a Note from this Editor.[br]
 ## If [member type] of this editor is not supported `null` is returned.
@@ -2382,6 +2412,8 @@ func _create_note() -> Note:
 				push_error("[Editor] compose_final_image() returned null!")
 			note = Note.create_image_note("Editor Note", image)
 			print("[Editor] Image note created: %s" % note)
+		Type.IMAGE_VIEWER:
+			note = Note.create_image_note("Editor Note", image_viewer.image)
 		Type.PLUGIN_SCENE:
 			note = await _create_plugin_scene_note()
 
@@ -2555,6 +2587,12 @@ func _update_note(note: Note) -> void:
 	elif type == Type.GRAPHICS:
 		var controls_container = note.get_controls_container() as NoteImageControls
 		controls_container.image = await graphics_editor.compose_final_image()
+
+	elif type == Type.IMAGE_VIEWER:
+		if image_viewer.has_image():
+			var controls := note.get_controls_container() as NoteImageControls
+			if controls != null:
+				controls.image = image_viewer.image
 
 	elif type == Type.WEBVIEW:
 		if webview_editor:

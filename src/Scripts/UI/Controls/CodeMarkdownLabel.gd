@@ -181,7 +181,7 @@ func _on_replace_all_pressed():
 		print("No active tab, created a new one.")
 	
 	# If the active tab is not a text editor, create a new text editor tab
-	elif active_tab_editor_node.type == Editor.Type.GRAPHICS:
+	elif active_tab_editor_node.type in [Editor.Type.GRAPHICS, Editor.Type.IMAGE_VIEWER]:
 		active_tab_editor_node = ep.add(Editor.Type.TEXT, null, %SyntaxLabel.text, null)
 		print("Active tab is not a text editor, created a new text tab.")
 	

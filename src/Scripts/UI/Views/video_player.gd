@@ -268,7 +268,7 @@ func _on_screenshot_button_pressed() -> void:
 	await RenderingServer.frame_post_draw  # Wait for the frame to be drawned
 	# Get the image from the Viewport's texture
 	var viewport_texture = viewport.get_texture()
-	var image = null
+	var image: Image
 	if viewport_texture:
 		image = viewport_texture.get_image()
 	else:
@@ -278,12 +278,9 @@ func _on_screenshot_button_pressed() -> void:
 		print("Failed to get image from viewport texture")
 		return
 	# Proceed with the rest of your code
-	var stream_position = "%s at position %s" % [video_path.get_file(), str(video_stream_player.stream_position)]
+	var stream_position: String = "%s at position %s" % [video_path.get_file(), str(video_stream_player.stream_position)]
 	var ep: EditorPane = SingletonObject.editor_container.editor_pane
-	SingletonObject.is_graph = true
-	SingletonObject.is_picture = true
-	var editor = ep.add(Editor.Type.GRAPHICS, null, stream_position)
-	editor.graphics_editor.create_new_image_layer("Layer", image)
+	ep.open_image(image, stream_position)
 	remove_child(viewport)
 	viewport.queue_free()
 	viewport = null

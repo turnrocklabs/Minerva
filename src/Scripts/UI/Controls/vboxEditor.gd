@@ -55,6 +55,9 @@ func serialize() -> Array:
 					content = editor.kanban_board.task_store.serialize()
 				else:
 					content = {"session_id": "", "version": 1, "next_id": 1, "tasks": []}
+			Editor.Type.IMAGE_VIEWER:
+				if editor.file.is_empty() and editor.image_viewer.has_image():
+					content = Marshalls.raw_to_base64(editor.image_viewer.image.save_png_to_buffer())
 			Editor.Type.GRAPHICS:
 				var layers: Array[Dictionary] = []
 				# Get the GraphicsEditorV2 instance
@@ -262,12 +265,29 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 				CONNECT_ONE_SHOT
 			)
 
+		elif editor_inst.type == Editor.Type.IMAGE_VIEWER and editor_inst.file.is_empty():
+			_restore_embedded_image(editor_inst, original_entry)
+
 		elif editor_inst.type == Editor.Type.PLUGIN_SCENE:
 			await _deserialize_plugin_scene_editor(editor_inst, editor_ser, original_entry)
 
 		editor_instances.append(editor_inst)
 	
 	return editor_instances
+
+
+static func _restore_embedded_image(editor: Editor, entry: Dictionary) -> void:
+	var stored_image: Variant = entry.get("content")
+	var image := Image.new()
+	if stored_image is String:
+		var encoded: String = stored_image
+		if image.load_png_from_buffer(Marshalls.base64_to_raw(encoded)) == OK and not image.is_empty():
+			editor.image_viewer.set_image(image)
+			return
+	editor.image_viewer.free()
+	editor.image_viewer = null
+	editor.type = Editor.Type.UNAVAILABLE
+	editor.show_project_placeholder(entry, "Couldn't read the image saved in this project.")
 
 
 static func _restore_graphics_editor(editor: Editor, entry: Dictionary) -> void:
@@ -655,16 +675,6 @@ func clear_editor_tabs():
 		editor.queue_free()
 
 
-func _is_graphics_file(filename: String) -> bool:
-	# Convert the filename to lower case to make the check case-insensitive
-	var lower_case_filename = filename.to_lower()
-	
-	# Check if the filename ends with either ".jpeg", ".jpg", or ".png"
-	if lower_case_filename.ends_with(".jpeg") or lower_case_filename.ends_with(".jpg") or lower_case_filename.ends_with(".png"):
-		return true
-	# If it doesn't match the above, it's not considered a graphics file
-	return false
-
 func _on_open_files(files: PackedStringArray):
 	for filename in files:
 		await open_file(filename)
@@ -683,10 +693,6 @@ func open_file(filename: String) -> void:
 	## Delegate all type-resolution and editor-creation to the singleton helper
 	## open_file_at_path(), which is also called by the minerva_open_file MCP tool.
 	## This keeps the dispatch logic in a single place (design §7.3).
-	if _is_graphics_file(filename):
-		# Keep the legacy is_graph/is_picture flags for the GRAPHICS branch.
-		SingletonObject.is_graph = true
-		SingletonObject.is_picture = true
 	if PluginEditorRegistry.is_spreadsheet_extension("." + filename.get_extension()):
 		await SingletonObject.request_spreadsheet_gui("open", {"path": filename})
 		return

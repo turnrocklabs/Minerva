@@ -199,6 +199,10 @@ var remove_icon: = _remove_icon:
 func _ready() -> void:
 	_title.text = _title_backing
 	_check_button.button_pressed = _enabled_backing
+	if type == Type.IMAGE and linked_html.is_empty() and linked_spreadsheet.is_empty() and linked_plugin_payload.is_empty():
+		_edit_button.remove_from_group("Experimental")
+		_edit_button.tooltip_text = "Open image"
+		_edit_button.visible = not _error
 
 	_title_backing = ""
 
@@ -654,9 +658,8 @@ func _on_edit_button_pressed() -> void:
 			var controls = get_controls_container() as NoteTextControls
 			editor.code_edit.text = controls.content
 		Type.IMAGE:
-			var editor: = editor_pane.add(Editor.Type.GRAPHICS, null, title, self, false)
-			var controls = get_controls_container() as NoteImageControls
-			editor.graphics_editor.create_new_image_layer(title, controls.image, true)
+			var controls := get_controls_container() as NoteImageControls
+			editor_pane.open_image(controls.image, title, self)
 
 
 ## Open the linked spreadsheet editor, or create one if it doesn't exist

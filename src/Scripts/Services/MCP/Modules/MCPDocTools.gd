@@ -181,6 +181,22 @@ func _journal_revert(args: Dictionary) -> Dictionary:
 const KIND_BUFFER := "buffer"           # path-keyed; DocumentRegistry buffer
 const KIND_TEXT_LOCAL := "text_local"   # editor-keyed; anonymous TEXT
 const KIND_PLUGIN_SCENE := "plugin_scene"  # editor-keyed; PLUGIN_SCENE (Slice 2)
+const PICTURE_EDITOR_TYPES: Array[Editor.Type] = [Editor.Type.GRAPHICS, Editor.Type.IMAGE_VIEWER]
+const PICTURE_DOCUMENT_ERROR := "Picture files cannot be edited as text."
+
+
+static func _is_picture_path(path: String) -> bool:
+	if ImageViewer.supports_path(path):
+		return true
+	var pane: EditorPane = SingletonObject.editor_pane
+	if pane == null:
+		return false
+	var absolute: String = ProjectSettings.globalize_path(path).simplify_path()
+	for editor: Editor in pane.get_open_editors():
+		if editor.type in PICTURE_EDITOR_TYPES and not editor.file.is_empty():
+			if ProjectSettings.globalize_path(editor.file).simplify_path() == absolute:
+				return true
+	return false
 
 
 ## Returns {ok, error?, kind, buffer?, editor?, path, editor_name}.
@@ -201,6 +217,8 @@ func _resolve_target(args: Dictionary, require_existing: bool) -> Dictionary:
 		if view_id.is_empty():
 			var identified := DocumentRegistry.get_instance().get_buffer_by_id(document_id)
 			if identified != null:
+				if _is_picture_path(identified.file_path):
+					return {"ok": false, "error": PICTURE_DOCUMENT_ERROR}
 				return {"ok": true, "kind": KIND_BUFFER, "buffer": identified,
 					"editor": null, "path": identified.file_path, "editor_name": ""}
 		var pane = SingletonObject.editor_pane
@@ -221,6 +239,8 @@ func _resolve_target(args: Dictionary, require_existing: bool) -> Dictionary:
 		return {"ok": false, "error": "either `path` or `editor_name` is required"}
 
 	if have_path:
+		if _is_picture_path(path):
+			return {"ok": false, "error": PICTURE_DOCUMENT_ERROR}
 		var registry := DocumentRegistry.get_instance()
 		if require_existing and not registry.has_buffer(path) and not DiskAccess.exists(path):
 			return {"ok": false, "error": "not_found: %s" % path}
@@ -244,6 +264,8 @@ func _resolve_target(args: Dictionary, require_existing: bool) -> Dictionary:
 	var ed_type: int = -1
 	if "type" in editor:
 		ed_type = int(editor.type)
+	if ed_type in PICTURE_EDITOR_TYPES:
+		return {"ok": false, "error": PICTURE_DOCUMENT_ERROR}
 
 	# PLUGIN_SCENE: if the broker has a DocumentBuffer attached to this panel
 	# (paired_dsl case), the buffer is canonical — route through it so that
@@ -278,6 +300,8 @@ func _resolve_target(args: Dictionary, require_existing: bool) -> Dictionary:
 	# the registry buffer so multiple panels stay in sync.
 	var ed_path: String = str(editor.file) if "file" in editor else ""
 	if not ed_path.is_empty():
+		if _is_picture_path(ed_path):
+			return {"ok": false, "error": PICTURE_DOCUMENT_ERROR}
 		var registry2 := DocumentRegistry.get_instance()
 		var r2 := registry2.get_or_create_buffer(ed_path)
 		if r2.ok:
@@ -724,6 +748,8 @@ func _doc_save(args: Dictionary) -> Dictionary:
 
 	# Pure path-keyed save (legacy contract): require an existing buffer.
 	if have_path and not have_name:
+		if _is_picture_path(path_arg):
+			return _err(PICTURE_DOCUMENT_ERROR)
 		var registry := DocumentRegistry.get_instance()
 		if not registry.has_buffer(path_arg):
 			return _err("no buffer for path: %s" % path_arg)
@@ -774,7 +800,7 @@ func _doc_save(args: Dictionary) -> Dictionary:
 		return _err("editor '%s' is anonymous; pass `path` to bind via Save-As" % editor_name)
 
 	# Light path: path-bound editor, no Save-As → flush its buffer.
-	if not ed_file.is_empty() and (not have_path or path_arg == ed_file):
+	if ed_type not in PICTURE_EDITOR_TYPES and not ed_file.is_empty() and (not have_path or path_arg == ed_file):
 		var registry2 := DocumentRegistry.get_instance()
 		if registry2.has_buffer(ed_file):
 			var r2 := registry2.get_or_create_buffer(ed_file)

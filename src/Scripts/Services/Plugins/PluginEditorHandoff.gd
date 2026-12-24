@@ -110,7 +110,8 @@ func open_file_at_path(path: String, action: String = "open") -> Dictionary:
 		return {"ok": false, "errors": ["editor_pane not available"]}
 
 	var ext: String = "." + abs_path.get_extension().to_lower()
-	var panel_info := registry.resolve_file(ext) if registry != null else {}
+	var native_image: bool = action != "import" and ImageViewer.supports_path(abs_path)
+	var panel_info := registry.resolve_file(ext) if registry != null and not native_image else {}
 	if panel_info.has("plugin_id"):
 		var owner := str(panel_info.plugin_id)
 		var readiness_error := _provider_error(owner)
@@ -175,9 +176,9 @@ func open_file_at_path(path: String, action: String = "open") -> Dictionary:
 	var p_id: String = ""
 	var p_name: String = ""
 
-	if lower.ends_with(".jpeg") or lower.ends_with(".jpg") or lower.ends_with(".png"):
-		result_editor = pane.add(Editor.Type.GRAPHICS, abs_path)
-		editor_kind = "GRAPHICS"
+	if native_image:
+		result_editor = pane.add(Editor.Type.IMAGE_VIEWER, abs_path)
+		editor_kind = "IMAGE"
 	# .minpcb routing removed at cutover 2026-07-07. Until the plugin's legacy
 	# .minpcb importer lands (fast-follow), .minpcb falls through to the plugin
 	# registry → TEXT fallback (its JSON is readable). The pcb plugin owns .pcbskel.

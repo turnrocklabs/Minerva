@@ -226,7 +226,7 @@ func _on_editor_button_pressed() -> void:
 	var active_tab: Editor
 	if ep.Tabs.get_tab_count() > 0:
 		active_tab = ep.Tabs.get_current_tab_control()
-		if active_tab.type == Editor.Type.GRAPHICS:
+		if active_tab.type in [Editor.Type.GRAPHICS, Editor.Type.IMAGE_VIEWER]:
 			active_tab = ep.add(Editor.Type.TEXT, null, "Tool Call", null)
 	else:
 		active_tab = ep.add(Editor.Type.TEXT, null, "Tool Call", null)

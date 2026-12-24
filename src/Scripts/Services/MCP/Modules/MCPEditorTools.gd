@@ -3,6 +3,7 @@ extends MCPToolModule
 ## MCP tool module for Editor and Graphics domain tools.
 ## Handles text/graphics editor creation, content management, and AI image generation.
 
+const VIEWER_EDIT_REQUIRED := "Use minerva_create_graphics_editor to open this image for editing."
 
 func get_tool_names() -> Array[String]:
 	return [
@@ -251,7 +252,7 @@ func register_tools() -> void:
 	, "editor")
 
 	server._register_tool("minerva_graphics_export_png",
-		"Flatten the graphics editor's layers and write the composite as a PNG file to disk. Use after minerva_graphics_generate_iterative when you need the bytes on disk (e.g. to feed another pipeline). file_path must be absolute; parent dir must exist.",
+		"Write an image viewer's source image or the active graphics image layer as PNG. The file_path must be absolute and the parent directory must exist.",
 		{
 			"type": "object",
 			"properties": {
@@ -423,32 +424,50 @@ func _create_graphics_editor(args: Dictionary) -> Dictionary:
 	var name_: String = args.get("name", "Graphics")
 	var file_path: String = args.get("file_path", "")
 
-	var editor_pane = SingletonObject.editor_pane
+	var editor_pane: EditorPane = SingletonObject.editor_pane
 	if not editor_pane:
 		return MCPToolUtils.error("Editor pane not available")
+
+	if not file_path.is_empty():
+		for candidate: Editor in editor_pane.get_open_editors():
+			if candidate.type == Editor.Type.IMAGE_VIEWER and candidate.file == file_path:
+				return _edit_viewer(editor_pane, candidate)
 
 	# Before creating, check if resource with same name exists
 	# If it does, return it with already_existed: true
 	if not name_.is_empty():
-		var existing_editor = MCPToolUtils.find_editor_by_name(name_)
-		if existing_editor:
-			return {"success": true, "already_existed": true, "editor_name": existing_editor.tab_title}
+		var existing_editor: Variant = MCPToolUtils.find_editor_by_name(name_)
+		if existing_editor is Editor:
+			var existing: Editor = existing_editor
+			if existing.type == Editor.Type.IMAGE_VIEWER:
+				if file_path.is_empty():
+					return _edit_viewer(editor_pane, existing)
+			else:
+				return {"success": true, "already_existed": true, "editor_name": existing.tab_title}
 
 	# Check if file exists when file_path is provided
 	if not file_path.is_empty() and not FileAccess.file_exists(file_path):
 		return MCPToolUtils.error("File not found: %s" % file_path)
 
 	# Create the graphics editor
-	var EditorGDScript = load("res://Scripts/UI/Controls/Editor.gd")
 	var file_arg: Variant = null
 	if not file_path.is_empty():
 		file_arg = file_path
-	var editor = editor_pane.add(EditorGDScript.Type.GRAPHICS, file_arg, name_, null)
+	var editor: Editor = editor_pane.add(Editor.Type.GRAPHICS, file_arg, name_, null)
+	if editor == null:
+		return MCPToolUtils.error("The image could not be opened for editing")
 
 	return {
 		"success": true,
 		"editor_name": editor.tab_title
 	}
+
+
+func _edit_viewer(pane: EditorPane, viewer: Editor) -> Dictionary:
+	var editor: Editor = pane.edit_viewed_image(viewer)
+	if editor == null:
+		return MCPToolUtils.error("The image could not be opened for editing")
+	return {"success": true, "editor_name": editor.tab_title}
 
 
 func _review_diff(args: Dictionary) -> Dictionary:
@@ -596,6 +615,8 @@ func _list_editors(_args: Dictionary) -> Dictionary:
 					editor_type = "text"
 				EditorGDScript.Type.GRAPHICS:
 					editor_type = "graphics"
+				EditorGDScript.Type.IMAGE_VIEWER:
+					editor_type = "image"
 		var editor_info: Dictionary = {
 			"name": tab_title,
 			"type": editor_type,
@@ -667,6 +688,8 @@ func _get_graphics_capabilities(args: Dictionary) -> Dictionary:
 		return MCPToolUtils.error("Editor not found: %s" % editor_name)
 
 	var EditorGDScript = load("res://Scripts/UI/Controls/Editor.gd")
+	if editor.type == EditorGDScript.Type.IMAGE_VIEWER:
+		return MCPToolUtils.error(VIEWER_EDIT_REQUIRED)
 	if editor.type != EditorGDScript.Type.GRAPHICS:
 		return MCPToolUtils.error("Not a graphics editor: %s" % editor_name)
 
@@ -687,6 +710,8 @@ func _generate_graphics(args: Dictionary) -> Dictionary:
 		return MCPToolUtils.error("Editor not found: %s" % editor_name)
 
 	var EditorGDScript = load("res://Scripts/UI/Controls/Editor.gd")
+	if editor.type == EditorGDScript.Type.IMAGE_VIEWER:
+		return MCPToolUtils.error(VIEWER_EDIT_REQUIRED)
 	if editor.type != EditorGDScript.Type.GRAPHICS:
 		return MCPToolUtils.error("Not a graphics editor: %s" % editor_name)
 
@@ -733,6 +758,8 @@ func _generate_graphics_iterative(args: Dictionary) -> Dictionary:
 		return MCPToolUtils.error("Editor not found: %s" % editor_name)
 
 	var EditorGDScript = load("res://Scripts/UI/Controls/Editor.gd")
+	if editor.type == EditorGDScript.Type.IMAGE_VIEWER:
+		return MCPToolUtils.error(VIEWER_EDIT_REQUIRED)
 	if editor.type != EditorGDScript.Type.GRAPHICS:
 		return MCPToolUtils.error("Not a graphics editor: %s" % editor_name)
 
@@ -881,36 +908,37 @@ func _export_graphics_png(args: Dictionary) -> Dictionary:
 	if not file_path.is_absolute_path():
 		return MCPToolUtils.error("file_path must be absolute: %s" % file_path)
 
-	var editor = MCPToolUtils.find_editor_by_name(editor_name)
-	if not editor:
+	var found: Variant = MCPToolUtils.find_editor_by_name(editor_name)
+	if not found is Editor:
 		return MCPToolUtils.error("Editor not found: %s" % editor_name)
-
-	var EditorGDScript = load("res://Scripts/UI/Controls/Editor.gd")
-	if editor.type != EditorGDScript.Type.GRAPHICS:
-		return MCPToolUtils.error("Not a graphics editor: %s" % editor_name)
-	if not editor.graphics_editor:
-		return MCPToolUtils.error("Graphics editor not initialized")
-
-	# Pick the layer to export. Prefer active_layer if it's an IMAGE; otherwise
-	# the first IMAGE layer in the editor's layers list. compose_final_image()
-	# is intentionally avoided here — it goes through a worker thread + cache +
-	# a popup-progress dialog that don't play well with headless MCP calls.
-	var ge = editor.graphics_editor
-	var picked = null
-	if ge.active_layer and ge.active_layer.type == LayerV2.Type.IMAGE:
-		picked = ge.active_layer
+	var editor: Editor = found
+	var image: Image
+	var layer_name: String
+	if editor.type == Editor.Type.IMAGE_VIEWER:
+		image = editor.image_viewer.image
+		layer_name = editor.tab_title
+	elif editor.type == Editor.Type.GRAPHICS:
+		var graphics: GraphicsEditorV2 = editor.graphics_editor
+		if graphics == null:
+			return MCPToolUtils.error("Graphics editor not initialized")
+		# The active image or first image layer works without the composite popup.
+		var picked: LayerV2 = graphics.active_layer
+		if not is_instance_valid(picked) or picked.type != LayerV2.Type.IMAGE:
+			picked = null
+			for layer: LayerV2 in graphics.layers:
+				if is_instance_valid(layer) and layer.type == LayerV2.Type.IMAGE:
+					picked = layer
+					break
+		if picked == null:
+			return MCPToolUtils.error("No IMAGE layer found in editor: %s" % editor_name)
+		layer_name = picked.name
+		image = picked.image
 	else:
-		for l in ge.layers:
-			if l is LayerV2 and l.type == LayerV2.Type.IMAGE:
-				picked = l
-				break
-	if not picked:
-		return MCPToolUtils.error("No IMAGE layer found in editor: %s" % editor_name)
-	var img: Image = picked.image
-	if img == null or img.is_empty():
-		return MCPToolUtils.error("Picked layer has no image data: %s" % picked.name)
+		return MCPToolUtils.error("Not a graphics editor: %s" % editor_name)
+	if image == null or image.is_empty():
+		return MCPToolUtils.error("No image data to export: %s" % layer_name)
 
-	var err: int = img.save_png(file_path)
+	var err: int = image.save_png(file_path)
 	if err != OK:
 		return MCPToolUtils.error("save_png failed: err=%d path=%s" % [err, file_path])
 	if not FileAccess.file_exists(file_path):
@@ -920,7 +948,7 @@ func _export_graphics_png(args: Dictionary) -> Dictionary:
 		"success": true,
 		"editor_name": editor_name,
 		"file_path": file_path,
-		"layer_name": picked.name,
+		"layer_name": layer_name,
 		"bytes": FileAccess.get_file_as_bytes(file_path).size(),
 	}
 

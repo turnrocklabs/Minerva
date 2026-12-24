@@ -201,6 +201,8 @@ func add(type: Editor.Type, file = null, name_ = null, associated_object = null,
 			continue
 		var editor: Editor = child
 		if (file and editor.file == file) or (associated_object != null and editor.associated_object == associated_object):
+			if type == Editor.Type.GRAPHICS and editor.type == Editor.Type.IMAGE_VIEWER:
+				return edit_viewed_image(editor)
 			tabs.current_tab = tabs.get_tab_idx_from_control(editor)
 			return editor
 	
@@ -268,6 +270,41 @@ func add(type: Editor.Type, file = null, name_ = null, associated_object = null,
 				editor_node.tab_title = tab_name
 
 	return editor_node
+
+
+func open_image(image: Image, title: String, associated_object: Object = null) -> Editor:
+	var editor: Editor = add(Editor.Type.IMAGE_VIEWER, null, title, associated_object)
+	if editor.type == Editor.Type.IMAGE_VIEWER:
+		editor.image_viewer.set_image(image)
+	return editor
+
+
+func edit_viewed_image(viewer: Editor) -> Editor:
+	if not is_instance_valid(viewer) or viewer.is_queued_for_deletion():
+		return null
+	if viewer.type != Editor.Type.IMAGE_VIEWER or not viewer.image_viewer.has_image():
+		return null
+	var tabs := viewer.get_parent() as TabContainer
+	if tabs == null:
+		return null
+	var title: String = viewer.tab_title
+	var index: int = tabs.get_tab_idx_from_control(viewer)
+	var image: Image = viewer.image_viewer.image.duplicate() as Image
+	var graphics: Editor = Editor.create(Editor.Type.GRAPHICS, viewer.file, title, null, false)
+	if is_instance_valid(viewer.associated_object):
+		graphics.associated_object = viewer.associated_object
+	graphics.has_project_graphics = true
+	adopt_editor(graphics, tabs)
+	graphics.graphics_editor.canvas_size = image.get_size()
+	graphics.graphics_editor.create_new_image_layer(title.get_basename(), image)
+
+	tabs.remove_child(viewer)
+	viewer.queue_free()
+	tabs.move_child(graphics, index)
+	tabs.set_tab_title(index, title)
+	tabs.set_tab_tooltip(index, graphics.file)
+	tabs.current_tab = index
+	return graphics
 
 
 ## Convenience function to add a plugin Godot-scene editor.
@@ -731,7 +768,8 @@ func update_current_text_tab(new_title: String, new_text: String) -> void:
 		if !active_tab_editor_node.file:
 			Tabs.set_tab_title(Tabs.get_current_tab(), editor_name_to_use(new_title))
 	# If the active tab is not a text editor, create a new text editor tab
-	elif active_tab_editor_node is Editor and active_tab_editor_node.type == Editor.Type.GRAPHICS and SingletonObject.experimental_enabled:
+	elif active_tab_editor_node is Editor and (active_tab_editor_node.type == Editor.Type.IMAGE_VIEWER
+			or (active_tab_editor_node.type == Editor.Type.GRAPHICS and SingletonObject.experimental_enabled)):
 		active_tab_editor_node = add(Editor.Type.TEXT, null, editor_name_to_use(new_title), null)
 		print("Active tab is not a text editor")
 		if !SingletonObject.experimental_enabled:

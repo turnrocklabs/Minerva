@@ -48,10 +48,6 @@ var _image_texture: ImageTexture
 					_mask_button.visible = image.has_meta("mask")
 			)
 
-func _ready() -> void:
-	%EditButton.visible = SingletonObject.experimental_enabled
-
-
 func _exit_tree() -> void:
 	# Release texture to prevent RID leaks
 	if %TextureRect and %TextureRect.texture:
@@ -100,13 +96,8 @@ func _on_save_file_dialog_file_selected(path: String):
 		)
 
 func _on_edit_button_pressed():
-	#var caption_title: String = image.get_meta("caption", "")
-	#if caption_title.length() > 15:
-		#caption_title = caption_title.substr(0, 15) + "..."
-	SingletonObject.is_masking = true
-	SingletonObject.is_picture = true
-	var editor: = SingletonObject.editor_container.editor_pane.add(Editor.Type.GRAPHICS, null, "Graphic Note", self)
-	editor.graphics_editor.create_new_image_layer("Layer", image.duplicate())
+	SingletonObject.main_ui.call("set_editor_pane_visible", true)
+	SingletonObject.editor_pane.open_image(image, "Chat image", self)
 	
 
 

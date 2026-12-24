@@ -24,8 +24,8 @@ var google_supported_audio_formats: = {
 }
 
 # this are the formats that we support in this app
-var supported_image_formats: PackedStringArray = ["png", "jpg", "jpeg", "bmp", "svg", "webp"] # "gif", "tiff"
 var supported_text_formats: PackedStringArray = ["txt", "rs", "toml", "md", "json", "xml", "log", "py", "cs", "minproj", "gd", "tscn", "godot", "go", "java"]
+var supported_image_formats: PackedStringArray = PackedStringArray(ImageViewer.OPEN_EXTENSIONS) + PackedStringArray(["svg"])
 var supported_video_formats: PackedStringArray = ["mp4", "mov", "avi", "mkv", "webm", "ogv"]
 var supported_audio_formats: PackedStringArray = ["mp3", "wav", "ogg"]
 
@@ -1892,7 +1892,7 @@ func _open_paired_dsl(abs_path: String, p_id: String, p_name: String, action: St
 ## duplicate tab.
 ##
 ## Resolution order (mirrors vboxEditor.open_file, design §7.3):
-##   1. Graphics extensions (.png, .jpg, .jpeg)
+##   1. Built-in image viewer extensions
 ##   2. Typed core editor (.minkb)
 ##   3. Installed plugin claim, or builtin spreadsheet fallback when unclaimed
 ##   4. TEXT fallback
@@ -1962,6 +1962,7 @@ func _editor_type_to_string(t: int) -> String:
 	match t:
 		Editor.Type.TEXT:            return "TEXT"
 		Editor.Type.GRAPHICS:        return "GRAPHICS"
+		Editor.Type.IMAGE_VIEWER:    return "IMAGE"
 		Editor.Type.VIDEO:           return "VIDEO"
 		Editor.Type.PACKAGE:         return "PACKAGE"
 		Editor.Type.LOGS:            return "LOGS"

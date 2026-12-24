@@ -112,6 +112,8 @@ func _document_owner(handoff: PluginEditorHandoff, action: String, args: Diction
 	var path: Variant = args.get("path")
 	if path is String and handoff.registry != null:
 		var file_path: String = path
+		if action != "import" and ImageViewer.supports_path(file_path):
+			return ""
 		return str(handoff.registry.resolve_file("." + file_path.get_extension()).get("plugin_id", ""))
 	return ""
 

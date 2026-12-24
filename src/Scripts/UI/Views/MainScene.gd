@@ -424,14 +424,18 @@ func _on_files_dropped(files: PackedStringArray) -> void:
 			SingletonObject.create_toast_notification("Drop target closed; remaining files skipped", ToastNotification.Type.WARNING, false)
 			return
 		var extension := file.get_extension().to_lower()
-		if not registry.resolve_file("." + extension).is_empty() or target == null:
-			await _open_dropped_files(PackedStringArray([file]))
-		else:
-			if target.type == Editor.Type.GRAPHICS and extension in SingletonObject.supported_image_formats:
-				var image := Image.load_from_file(file)
+		var image_path: bool = ImageViewer.supports_path(file)
+		var has_claim: bool = not registry.resolve_file("." + extension).is_empty()
+		if target != null and target.type == Editor.Type.GRAPHICS and (image_path or (extension == "svg" and not has_claim)):
+			var image := Image.load_from_file(file)
+			if image == null or image.is_empty():
+				target.graphics_editor.display_message("Cannot open image", "Minerva could not read %s." % file.get_file())
+			else:
 				target.graphics_editor.create_new_image_layer(file.get_file(), image)
-			elif extension not in SingletonObject.supported_image_formats and extension not in SingletonObject.supported_text_formats:
-				await _open_dropped_files(PackedStringArray([file]))
+		elif target == null or has_claim or (image_path and target.type == Editor.Type.IMAGE_VIEWER):
+			await _open_dropped_files(PackedStringArray([file]))
+		elif not image_path and extension != "svg" and extension not in SingletonObject.supported_text_formats:
+			await _open_dropped_files(PackedStringArray([file]))
 
 
 func _open_dropped_files(files: PackedStringArray) -> void:
@@ -444,9 +448,11 @@ func _open_dropped_files(files: PackedStringArray) -> void:
 			continue
 		var claim := registry.resolve_file("." + extension)
 		var result: Dictionary = {"ok": true}
-		if not claim.is_empty():
+		if ImageViewer.supports_path(file):
+			pane.add(Editor.Type.IMAGE_VIEWER, file, file.get_file())
+		elif not claim.is_empty():
 			result = await SingletonObject.open_file_when_ready(file)
-		elif extension in SingletonObject.supported_image_formats:
+		elif extension == "svg":
 			pane.add(Editor.Type.GRAPHICS, file, file.get_file())
 		elif extension in SingletonObject.supported_text_formats:
 			pane.add(Editor.Type.TEXT, file, file.get_file())
