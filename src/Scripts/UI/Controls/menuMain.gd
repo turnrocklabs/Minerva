@@ -1425,13 +1425,10 @@ func _on_view_about_to_popup():
 			chats_submenu.set_item_checked(1, false)
 
 func _on_file_about_to_popup():
-	#checks if current tabs exists and enables saving features if so
-	if SingletonObject.is_editor_file_open():
-		%File.set_item_disabled(2, false)
-		%File.set_item_disabled(3, false)
-	else: 
-		%File.set_item_disabled(2, true)
-		%File.set_item_disabled(3, true)
+	var editor := SingletonObject.editor_pane.Tabs.get_current_tab_control() as Editor
+	var can_save: bool = editor != null and editor.type in [Editor.Type.TEXT, Editor.Type.GRAPHICS, Editor.Type.IMAGE_VIEWER]
+	%File.set_item_disabled(2, not can_save)
+	%File.set_item_disabled(3, not can_save)
 
 func _on_project_about_to_popup() -> void:
 	#checks if current editor tabs, chat tabs or notes exists 

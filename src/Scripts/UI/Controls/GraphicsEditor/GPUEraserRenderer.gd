@@ -90,9 +90,12 @@ func _create_image_buffer(image: Image) -> RID:
 	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 	
 	var view = RDTextureView.new()
-	var data = image.get_data()
+	var pixels: Image = image
+	if image.get_format() != Image.FORMAT_RGBA8:
+		pixels = image.duplicate() as Image
+		pixels.convert(Image.FORMAT_RGBA8)
 	
-	return rd.texture_create(fmt, view, [data])
+	return rd.texture_create(fmt, view, [pixels.get_data()])
 
 
 func _create_params_buffer() -> RID:

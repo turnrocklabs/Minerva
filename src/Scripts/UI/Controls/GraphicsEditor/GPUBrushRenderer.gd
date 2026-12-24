@@ -110,9 +110,16 @@ func _create_image_buffer(image: Image) -> RID:
 	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 	
 	var view = RDTextureView.new()
-	var data = image.get_data()
 	
-	return rd.texture_create(fmt, view, [data])
+	return rd.texture_create(fmt, view, [_rgba8_data(image)])
+
+
+static func _rgba8_data(image: Image) -> PackedByteArray:
+	if image.get_format() == Image.FORMAT_RGBA8:
+		return image.get_data()
+	var pixels := image.duplicate() as Image
+	pixels.convert(Image.FORMAT_RGBA8)
+	return pixels.get_data()
 
 
 func _create_params_buffer() -> RID:
@@ -284,8 +291,7 @@ func update_layer_backup(image: Image) -> void:
 	if not rd or not layer_backup_rid.is_valid():
 		return
 	
-	var data = image.get_data()
-	rd.texture_update(layer_backup_rid, 0, data)
+	rd.texture_update(layer_backup_rid, 0, _rgba8_data(image))
 
 
 func cleanup() -> void:

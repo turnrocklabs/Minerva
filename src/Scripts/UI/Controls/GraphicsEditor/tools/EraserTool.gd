@@ -116,6 +116,11 @@ func _start_erase(event: InputEvent) -> void:
 	# Create erase command - captures "before" state
 	current_stroke_command = GraphicsEditorUndo.DrawStrokeCommand.new(editor.active_layer)
 	
+	var image: Image = editor.active_layer.image
+	if image.get_format() != Image.FORMAT_RGBA8:
+		var pixels := image.duplicate() as Image
+		pixels.convert(Image.FORMAT_RGBA8)
+		editor.active_layer.image = pixels
 	_erase_stamp(editor.active_layer.image, event.position, brush_size)
 	editor.queue_redraw()
 
