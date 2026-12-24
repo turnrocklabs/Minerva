@@ -155,20 +155,23 @@ func _check_live_layers(label: String, graphics: Node, expected: Array) -> void:
 		var layer: Control = layers[i]
 		var row: Dictionary = expected[i]
 		var layer_label: String = "%s layer %d" % [label, i + 1]
-		_check(layer.get_parent() == canvas and layer.name == row["name"], layer_label + " is in canvas order")
+		_check(layer.get_parent() == canvas, layer_label + " is attached to the canvas")
+		if row.has("name"):
+			_check(layer.name == row["name"], layer_label + " name")
 		if i > 0:
 			var previous: Node = layers[i - 1]
 			_check(previous.get_index() < layer.get_index(), layer_label + " draws after the preceding layer")
-		_check(layer.position.is_equal_approx(Vector2(row["position_x"], row["position_y"])), layer_label + " position")
-		_check(layer.size.is_equal_approx(Vector2(row["size_x"], row["size_y"])), layer_label + " size")
-		_check(is_equal_approx(layer.rotation, float(row["rotation"])), layer_label + " rotation")
+		var image: Image = layer.get("image")
+		var default_size: Vector2i = image.get_size() if image != null else Vector2i.ZERO
+		_check(layer.position.is_equal_approx(Vector2(row.get("position_x", 0), row.get("position_y", 0))), layer_label + " position")
+		_check(layer.size.is_equal_approx(Vector2(row.get("size_x", default_size.x), row.get("size_y", default_size.y))), layer_label + " size")
+		_check(is_equal_approx(layer.rotation, float(row.get("rotation", 0))), layer_label + " rotation")
 		if row.has("pivot_offset_x"):
 			_check(layer.pivot_offset.is_equal_approx(Vector2(row["pivot_offset_x"], row["pivot_offset_y"])), layer_label + " pivot")
-		_check(layer.is_visible_in_tree() == bool(row["visible"]), layer_label + " visibility")
+		_check(layer.is_visible_in_tree() == bool(row.get("visible", true)), layer_label + " visibility")
 		if row.has("type"):
 			_check(int(layer.get("type")) == int(row["type"]), layer_label + " type")
 		if row.has("layer_img"):
-			var image: Image = layer.get("image")
 			_check(image != null and _same_image(Marshalls.raw_to_base64(image.save_png_to_buffer()), row["layer_img"]), layer_label + " pixels")
 			var texture: TextureRect = layer.get("texture_rect")
 			_check(texture != null and texture.texture != null and texture.size.is_equal_approx(layer.size), layer_label + " rendered at its saved size")

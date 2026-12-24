@@ -325,15 +325,17 @@ static func create_connector_layer(name_: String) -> LayerV2:
 	return layer
 
 
-## Bind endpoints after both shapes exist, including when loading a project.
+## Bind whichever endpoint shapes are still present in the project.
 func connect_shape_layers(source_layer: LayerV2, target_layer: LayerV2) -> void:
-	connector_source_layer_id = source_layer.get_instance_id()
-	connector_target_layer_id = target_layer.get_instance_id()
-	_source_layer_ref = weakref(source_layer)
-	_target_layer_ref = weakref(target_layer)
-	source_layer.shape_moved.connect(_on_connected_shape_moved)
-	if target_layer != source_layer:
-		target_layer.shape_moved.connect(_on_connected_shape_moved)
+	if source_layer != null:
+		connector_source_layer_id = source_layer.get_instance_id()
+		_source_layer_ref = weakref(source_layer)
+		source_layer.shape_moved.connect(_on_connected_shape_moved)
+	if target_layer != null:
+		connector_target_layer_id = target_layer.get_instance_id()
+		_target_layer_ref = weakref(target_layer)
+		if target_layer != source_layer:
+			target_layer.shape_moved.connect(_on_connected_shape_moved)
 	queue_redraw()
 
 

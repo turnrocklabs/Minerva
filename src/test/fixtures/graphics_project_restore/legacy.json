@@ -11,22 +11,10 @@
       "associated_object": null,
       "content": [
         {
-          "layer_img": "iVBORw0KGgoAAAANSUhEUgAAADwAAAAqCAYAAADvczj0AAAAAXNSR0IArs4c6QAAAHZJREFUaIHt2bEJgDAQQFEjgnO4g/NZ2LuLg2QhK53hBBP591+dwH2uS8pynPeQyNh7gNYMpjOYzmC6KXqhzvsXc7y2XlvofLoNG0xnMJ3BdAbTGUxnMJ3BdAbTGUxnMJ3BdAbThX8eoi/9f5NuwwbTGUxnMN0DJTYHYPCuH+kAAAAASUVORK5CYII=",
-          "locked": false,
-          "name": "Image sample",
-          "outline_color_a": 1.0,
-          "outline_color_b": 0.0,
-          "outline_color_g": 0.270588248968124,
-          "outline_color_r": 1.0,
-          "outline_visible": false,
-          "pivot_offset_x": 30.0,
-          "pivot_offset_y": 21.0,
-          "position_x": 22.0,
-          "position_y": 34.0,
-          "rotation": 0.0,
-          "size_x": 60.0,
-          "size_y": 42.0,
-          "visible": true
+          "layer_img": "iVBORw0KGgoAAAANSUhEUgAAADwAAAAqCAYAAADvczj0AAAAAXNSR0IArs4c6QAAAHZJREFUaIHt2bEJgDAQQFEjgnO4g/NZ2LuLg2QhK53hBBP591+dwH2uS8pynPeQyNh7gNYMpjOYzmC6KXqhzvsXc7y2XlvofLoNG0xnMJ3BdAbTGUxnMJ3BdAbTGUxnMJ3BdAbThX8eoi/9f5NuwwbTGUxnMN0DJTYHYPCuH+kAAAAASUVORK5CYII="
+        },
+        {
+          "layer_img": "iVBORw0KGgoAAAANSUhEUgAAACYAAAAgCAYAAAB+ZAqzAAAARklEQVR4nO3OwQkAIAwEwWiR4s/a/AWb1A6EgwQUdv7HrRkAIEVRB32NHXHsbV6/a8RJBsJUhKkIUxGmIkxFmOrZMAD43QHkawQeAEgJ9wAAAABJRU5ErkJggg=="
         }
       ],
       "file": "",

@@ -909,20 +909,23 @@ func add_layer(layer: LayerV2, select: = true) -> LayerV2:
 	
 	return layer
 
-# when layer is deleted remove it from selected layers if it's there
+# Closing a tab detaches its subtree; Undo reattaches the same layers.
 func _on_layer_tree_exiting(layer: LayerV2) -> void:
-	selected_layers.erase(layer)
-	layers.erase(layer)
+	if layer.is_queued_for_deletion():
+		selected_layers.erase(layer)
+		layers.erase(layer)
 
 
 func _on_mask_layer_tree_exiting(layer: LayerV2) -> void:
-	selected_mask_layers.erase(layer)
-	layers.erase(layer)
+	if layer.is_queued_for_deletion():
+		selected_mask_layers.erase(layer)
+		layers.erase(layer)
 
 
 func _on_control_layer_tree_exiting(layer: LayerV2) -> void:
-	selected_control_layers.erase(layer)
-	layers.erase(layer)
+	if layer.is_queued_for_deletion():
+		selected_control_layers.erase(layer)
+		layers.erase(layer)
 
 
 func _on_layer_card_selected(layer: LayerV2, _layer_card: LayerCard):

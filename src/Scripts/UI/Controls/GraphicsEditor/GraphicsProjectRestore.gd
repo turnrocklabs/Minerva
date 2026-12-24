@@ -73,9 +73,8 @@ static func apply(graphics: GraphicsEditorV2, saved_content: Variant) -> void:
 		var target_name: String = str(record.get("connector_target_layer_name", ""))
 		var source: LayerV2 = by_name.get(source_name)
 		var target: LayerV2 = by_name.get(target_name)
-		if source != null and target != null:
-			layer.connect_shape_layers(source, target)
-		else:
+		layer.connect_shape_layers(source, target)
+		if source == null or target == null:
 			issues.append("A saved diagram connector could not find both layers.")
 
 	if not issues.is_empty():
@@ -146,7 +145,7 @@ static func _apply_geometry(layer: LayerV2, record: Dictionary, image: Image) ->
 		_number(record, "pivot_offset_y", layer.size.y / 2)
 	)
 	layer.visible = _flag(record, "visible", true)
-	layer.outline_visible = _flag(record, "outline_visible", true)
+	layer.outline_visible = _flag(record, "outline_visible", false)
 	layer.outline_color = _read_color(record, "outline_color", Color(1.0, 0.5, 0.0, 1.0))
 	if layer.speech_bubble != null:
 		layer.speech_bubble.size = layer.size
