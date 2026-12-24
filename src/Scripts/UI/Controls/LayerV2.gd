@@ -1175,7 +1175,7 @@ func _adjust_control_size() -> void:
 			# Only resize the image if the size has changed significantly
 			if abs(image.get_width() - size.x) > 1 or abs(image.get_height() - size.y) > 1:
 
-				var scaled_image := original_or_current_image().duplicate()
+				var scaled_image := original_or_current_image().duplicate() as Image
 
 				scaled_image.resize(int(size.x), int(size.y), Image.INTERPOLATE_LANCZOS)
 
