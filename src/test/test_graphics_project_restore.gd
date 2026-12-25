@@ -1,9 +1,8 @@
 extends Node
-## Exercises project Open and Save against the running built-in editor.
-## The legacy-list and dictionary fixtures are two independently approved cases.
-## Launch graphics_project_restore_e2e.tscn in an isolated profile with
-## MINERVA_TEST_PROFILE_ROOT set. For a package set MINERVA_GRAPHICS_FIXTURES
-## to the directory containing the checked-in fixture files.
+## Project Open and Save for the legacy-list and dictionary Graphics formats.
+## Launch graphics_project_restore_e2e.tscn with an isolated MINERVA_TEST_PROFILE_ROOT.
+## Use MINERVA_GRAPHICS_TEST_MODE=t3-missing for a profile without Graphics.
+## For a package, set MINERVA_GRAPHICS_FIXTURES to the fixture directory.
 
 const FIXTURES := "res://test/fixtures/graphics_project_restore"
 
@@ -42,10 +41,20 @@ func _run() -> void:
 		tree.quit(1)
 		return
 
-	await _round_trip("legacy", _read(_fixture_dir.path_join("legacy.json")), false)
-	var dictionary: Dictionary = _dictionary_fixture()
-	if not dictionary.is_empty():
-		await _round_trip("dictionary", dictionary, true)
+	var missing := OS.get_environment("MINERVA_GRAPHICS_TEST_MODE") == "t3-missing"
+	if not _check(SingletonObject.graphics_installed() == (not missing), "use the intended Graphics installation state"):
+		tree.quit(1)
+		return
+	var legacy := _read(_fixture_dir.path_join("legacy.json"))
+	var dictionary := _dictionary_fixture()
+	if missing:
+		await _preserve_without_graphics("legacy", legacy, 1)
+		if _failures == 0:
+			await _preserve_without_graphics("dictionary", dictionary, 0)
+	else:
+		await _round_trip("legacy", legacy, false)
+		if _failures == 0:
+			await _round_trip("dictionary", dictionary, true)
 	print("Graphics project restore: %s" % ("PASS" if _failures == 0 else "FAIL"))
 	tree.quit(0 if _failures == 0 else 1)
 
@@ -55,9 +64,9 @@ func _dictionary_fixture() -> Dictionary:
 	if project.is_empty():
 		_check(false, "read the dictionary fixture")
 		return {}
-	var source := Image.new()
-	if not _check(source.load_png_from_buffer(FileAccess.get_file_as_bytes(_fixture_dir.path_join("baseline-image.png"))) == OK, "read linked picture"):
-		return {}
+	var source := Image.create_empty(60, 42, false, Image.FORMAT_RGBA8)
+	source.fill(Color.DARK_SLATE_BLUE)
+	source.fill_rect(Rect2i(7, 5, 36, 27), Color.GOLD)
 
 	var linked_image: String = _output_dir.path_join("linked.png")
 	if not _check(source.save_png(linked_image) == OK, "write linked picture"):
@@ -84,10 +93,12 @@ func _round_trip(label: String, project: Dictionary, dictionary: bool) -> void:
 	var index: int = 0 if dictionary else 1
 	var saved_tab: Dictionary = project["Editors"][index]
 	var expected: Array = saved_tab["content"]["layers"] if dictionary else saved_tab["content"]
+	var linked_path: String = saved_tab["file"]
+	var linked_bytes := FileAccess.get_file_as_bytes(linked_path) if dictionary else PackedByteArray()
 	var path: String = _output_dir.path_join(label + ".minproj")
 	if not _check(_write(path, project), "%s fixture is written" % label):
 		return
-	var graphics: Node = await _open(label, path, project, index, expected)
+	var graphics: Node = await _open_graphics(label, path, project, index, expected)
 	if graphics == null:
 		return
 
@@ -97,7 +108,10 @@ func _round_trip(label: String, project: Dictionary, dictionary: bool) -> void:
 		graphics.call("reorder_layer", layers[1], 0)
 		expected.append(expected.pop_at(1))
 		_check_live_layers(label + " reordered", graphics, expected)
+		if _failures > 0:
+			return
 
+	var first_layers: Array = []
 	for cycle in range(1, 3):
 		var saved_path: String = _output_dir.path_join("%s-save-%d.minproj" % [label, cycle])
 		_menu.set("save_path", saved_path)
@@ -106,30 +120,64 @@ func _round_trip(label: String, project: Dictionary, dictionary: bool) -> void:
 		var saved_tabs: Array = after.get("Editors", [])
 		if not _check(saved_tabs.size() == project["Editors"].size(), "%s save %d keeps every tab" % [label, cycle]):
 			return
-		var stored_content: Dictionary = saved_tabs[index]["content"]
-		var stored_layers: Array = stored_content["layers"]
-		if dictionary or cycle > 1:
-			_check(stored_layers == expected, "%s save %d keeps every layer record" % [label, cycle])
-		else:
-			if not _check(stored_layers.size() == expected.size(), "legacy save migrates all layers"):
-				return
-			for i in expected.size():
-				var before: Dictionary = expected[i]
-				var migrated: Dictionary = stored_layers[i]
-				for key: String in before:
-					if key == "layer_img":
-						var before_image: String = before[key]
-						var after_image: String = str(migrated.get(key, ""))
-						_check(_same_image(before_image, after_image), "legacy save keeps decoded image bytes")
-					else:
-						_check(migrated.get(key) == before[key], "legacy save keeps " + key)
-			expected = stored_layers
-		graphics = await _open(label + " reopened", saved_path, project, index, expected)
+		var state: Dictionary = saved_tabs[index].get("plugin_state", {}).get("payload", {}).get("__panel_state", {})
+		var stored_layers: Array = state.get("layers", [])
+		if not _check(state.get("version") == 2 and stored_layers.size() == expected.size(),
+				"%s save %d writes every layer in Graphics project state" % [label, cycle]):
+			return
+		if cycle == 1:
+			first_layers = stored_layers
+		elif not _check(stored_layers == first_layers, label + " keeps every Graphics layer record on the second save"):
+			return
+		graphics = await _open_graphics("%s reopened %d" % [label, cycle], saved_path, project, index, expected)
 		if graphics == null:
 			return
+	if dictionary:
+		_check(not linked_bytes.is_empty() and FileAccess.get_file_as_bytes(linked_path) == linked_bytes,
+			"leave the linked picture unchanged")
 
 
-func _open(label: String, path: String, project: Dictionary, index: int, expected: Array) -> Node:
+func _preserve_without_graphics(label: String, project: Dictionary, index: int) -> void:
+	if not _check(not project.is_empty(), label + " fixture is readable"):
+		return
+	var original: Dictionary = project["Editors"][index]
+	if label == "legacy":
+		original.erase("file")
+	original["future_field"] = {"note": "preserve the original entry"}
+	var path := _output_dir.path_join(label + "-missing.minproj")
+	if not _check(_write(path, project), label + " missing Graphics fixture is written"):
+		return
+	var editor := await _open(label, path, project, index)
+	if editor == null:
+		return
+	var preview: TextureRect
+	if editor.plugin_scene_root != null:
+		for child: Node in editor.plugin_scene_root.get_children():
+			if child is TextureRect:
+				preview = child
+				break
+	if not _check(not editor.pending_plugin_entry.is_empty() and not editor.has_live_graphics_panel()
+		and preview != null and preview.is_visible_in_tree() and preview.texture != null
+		and preview.texture.get_image().get_used_rect().has_area(), label + " shows a usable read-only preview"):
+		return
+	var saved_path := _output_dir.path_join(label + "-missing-save.minproj")
+	_menu.set("save_path", saved_path)
+	await _menu.call("save_project")
+	var saved_tabs: Array = _read(saved_path).get("Editors", [])
+	_check(saved_tabs.size() > index and saved_tabs[index] == original, label + " saves the original Graphics entry")
+
+
+func _open_graphics(label: String, path: String, project: Dictionary, index: int, expected: Array) -> Node:
+	var editor := await _open(label, path, project, index)
+	if editor == null or not _check(editor.has_live_graphics_panel(), label + " opens the real Graphics panel"):
+		return null
+	_check(editor.file == project["Editors"][index]["file"], label + " retains the Graphics file link")
+	var graphics := editor.plugin_scene_root
+	_check_live_layers(label, graphics, expected)
+	return graphics if _failures == 0 else null
+
+
+func _open(label: String, path: String, project: Dictionary, index: int) -> Editor:
 	var status: int = await _menu.call("open_project_given_path", path)
 	if not _check(status == OK, label + " opens"):
 		return null
@@ -141,9 +189,9 @@ func _open(label: String, path: String, project: Dictionary, index: int, expecte
 		_check(_tabs.get_tab_title(i) == saved_tabs[i]["name"], "%s retains tab %d" % [label, i + 1])
 	_tabs.current_tab = index
 	await get_tree().process_frame
-	var graphics: Node = _tabs.get_tab_control(index).get("graphics_editor")
-	_check_live_layers(label, graphics, expected)
-	return graphics
+	var editor := _tabs.get_tab_control(index) as Editor
+	_check(editor != null, label + " opens the Graphics tab")
+	return editor
 
 
 func _check_live_layers(label: String, graphics: Node, expected: Array) -> void:
@@ -175,6 +223,10 @@ func _check_live_layers(label: String, graphics: Node, expected: Array) -> void:
 			_check(image != null and _same_image(Marshalls.raw_to_base64(image.save_png_to_buffer()), row["layer_img"]), layer_label + " pixels")
 			var texture: TextureRect = layer.get("texture_rect")
 			_check(texture != null and texture.texture != null and texture.size.is_equal_approx(layer.size), layer_label + " rendered at its saved size")
+		if row.has("base_img"):
+			var original: Image = layer.get("base_image")
+			_check(original != null and _same_image(Marshalls.raw_to_base64(original.save_png_to_buffer()), row["base_img"]),
+				layer_label + " original pixels")
 
 
 func _same_image(first: String, second: String) -> bool:

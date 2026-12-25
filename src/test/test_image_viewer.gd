@@ -1,6 +1,6 @@
 extends Node
-## One File > Open and host.editors.export round trip in the real MainScene.
-## Launch image_viewer_e2e.tscn with MINERVA_TEST_PROFILE_ROOT in an isolated profile.
+## File > Open, host.editors.export and Edit in Graphics in the real MainScene.
+## Launch image_viewer_e2e.tscn with MINERVA_TEST_PROFILE_ROOT and Graphics installed.
 
 const PLUGIN_ID := "image_viewer_test"
 const EXPORT_CAPABILITY := "host.editors.export"
@@ -14,7 +14,7 @@ func _run() -> void:
 	var tree: SceneTree = get_tree()
 	await tree.process_frame
 	var passed: bool = await _open_and_export()
-	print("Image viewer file open/export: %s" % ("PASS" if passed else "FAIL"))
+	print("Image viewer file open/export/edit: %s" % ("PASS" if passed else "FAIL"))
 	tree.quit(0 if passed else 1)
 
 
@@ -22,7 +22,7 @@ func _open_and_export() -> bool:
 	var profile: String = OS.get_environment("MINERVA_TEST_PROFILE_ROOT").simplify_path().trim_suffix("/")
 	if not _check(profile.is_absolute_path() and OS.get_user_data_dir().simplify_path().begins_with(profile + "/"), "use an isolated Minerva profile"):
 		return false
-	var source := Image.create(2107, 1173, false, Image.FORMAT_RGBA8)
+	var source := Image.create_empty(2107, 1173, false, Image.FORMAT_RGBA8)
 	source.fill(Color(0.12, 0.3, 0.57, 0.87))
 	source.fill_rect(Rect2i(41, 25, 536, 338), Color.ORANGE)
 	source.fill_rect(Rect2i(1291, 379, 790, 738), Color.MEDIUM_AQUAMARINE)
@@ -60,8 +60,31 @@ func _open_and_export() -> bool:
 	if not _check(output.load_png_from_buffer(Marshalls.base64_to_raw(content)) == OK, "decode the exported PNG"):
 		return false
 	output.convert(Image.FORMAT_RGBA8)
-	return _check(output.get_size() == source.get_size() and output.get_data() == source.get_data(),
-		"export the source dimensions and pixels")
+	if not _check(output.get_size() == source.get_size() and output.get_data() == source.get_data(),
+			"export the source dimensions and pixels"):
+		return false
+
+	var edit_button := selected.image_viewer.find_child("EditImage", true, false) as Button
+	if not _check(edit_button != null and edit_button.is_visible_in_tree() and not edit_button.disabled,
+			"offer Edit in Graphics on the viewer"):
+		return false
+	edit_button.pressed.emit()
+	var tabs: TabContainer = SingletonObject.editor_pane.Tabs
+	var deadline := Time.get_ticks_msec() + 20000
+	while Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		var graphics := tabs.get_current_tab_control() as Editor
+		if graphics == null or not graphics.has_live_graphics_panel():
+			continue
+		if not _check(graphics.file == path, "retain the source link in Graphics"):
+			return false
+		var picture := PluginScenePanelHost.export_image(graphics.plugin_scene_root)
+		if not _check(picture != null, "export the edited view from Graphics"):
+			return false
+		picture.convert(Image.FORMAT_RGBA8)
+		return _check(picture.get_size() == source.get_size() and picture.get_data() == source.get_data(),
+			"transfer the source dimensions and pixels to Graphics")
+	return _check(false, "open the real Graphics panel")
 
 
 func _check(condition: bool, message: String) -> bool:
