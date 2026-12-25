@@ -1656,11 +1656,11 @@ func save():
 			await prompt_close(true, true, SingletonObject.last_saved_path)
 		return
 	if associated_object is Note and associated_object.file:
-		var note_file: String = associated_object.file
-		if type == Type.GRAPHICS and not ImageViewer.can_write(note_file):
-			await prompt_close(true, true, note_file.get_base_dir())
+		var save_path: String = file if not file.is_empty() else associated_object.file
+		if type == Type.GRAPHICS and not ImageViewer.can_write(save_path):
+			await prompt_close(true, true, save_path.get_base_dir())
 		else:
-			save_file_to_disc(note_file)
+			save_file_to_disc(save_path)
 	elif SingletonObject.last_saved_path:
 		await prompt_close(true, false, SingletonObject.last_saved_path)
 	else:
@@ -1915,7 +1915,9 @@ func save_file_to_disc(path: String) -> bool:
 			_plugin_scene_modified = false
 
 	if associated_object is Note and type in [Type.TEXT, Type.GRAPHICS]:
-		await _update_note(associated_object, path)
+		var note: Note = associated_object
+		if note.file.is_empty() or note.matches_linked_content_path(path):
+			await _update_note(note, path)
 	if type == Type.GRAPHICS:
 		graphics_editor.saved = true
 

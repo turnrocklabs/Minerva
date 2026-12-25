@@ -1134,12 +1134,16 @@ func _serialize_controls_data() -> Dictionary:
 	return data
 
 
-func mark_linked_content_saved(path: String) -> void:
+func matches_linked_content_path(path: String) -> bool:
 	if file.is_empty():
-		return
+		return false
 	var linked := PathResolver.resolve_canonical(file)
 	var saved := PathResolver.resolve_canonical(path)
-	if linked.ok and saved.ok and linked.path == saved.path:
+	return linked.ok and saved.ok and linked.path == saved.path
+
+
+func mark_linked_content_saved(path: String) -> void:
+	if matches_linked_content_path(path):
 		file_content_changed = false
 
 
