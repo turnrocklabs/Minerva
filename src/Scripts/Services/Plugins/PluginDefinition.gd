@@ -279,6 +279,7 @@ const ALLOWED_HOST_CAPABILITIES := [
 	"host.editors.export",
 	"host.editors.open",
 	"host.notes.create_from_editor",
+	"host.notes.create_image",
 	"host.providers.chat",
 	"host.core.session",
 	"host.project.open",

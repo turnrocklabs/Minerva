@@ -1217,7 +1217,8 @@ func paired_web_source() -> Editor:
 ## host.editors.export bypass host.documents.get_state.
 func export_formats() -> PackedStringArray:
 	var formats := PackedStringArray()
-	if (type == Type.GRAPHICS and graphics_editor != null) or (type == Type.IMAGE_VIEWER and image_viewer.has_image()):
+	if (type == Type.GRAPHICS and graphics_editor != null) or (type == Type.IMAGE_VIEWER and image_viewer.has_image()) \
+			or PluginScenePanelHost.can_export_image(plugin_scene_root):
 		formats.append("png")
 	return formats
 
@@ -1243,6 +1244,10 @@ func export_to_format(format: String) -> Dictionary:
 				"detail": "graphics editor produced no composable image"}
 	elif type == Type.IMAGE_VIEWER and image_viewer.has_image():
 		image = image_viewer.image
+	elif type == Type.PLUGIN_SCENE:
+		image = PluginScenePanelHost.export_image(plugin_scene_root)
+		if image == null:
+			return {"success": false, "error_code": "format_not_supported"}
 	else:
 		return {"success": false, "error_code": "format_not_supported"}
 	return {"success": true, "bytes": image.save_png_to_buffer(), "mime": "image/png", "format": "png"}
@@ -1562,9 +1567,10 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 			return false
 		_plugin_save_prompt_busy = true
 		_file_saved = false
-	if type == Type.GRAPHICS and not file.is_empty() and not ImageViewer.can_write(file):
+	var plugin_image := PluginScenePanelHost.can_export_image(plugin_scene_root)
+	if (type == Type.GRAPHICS or plugin_image) and not file.is_empty() and not ImageViewer.can_write(file):
 		new_entry = true
-	if type == Type.PLUGIN_SCENE:
+	if type == Type.PLUGIN_SCENE and not plugin_image:
 		if not file.is_empty() and not PluginScenePanelHost.accepts_save_path(file, plugin_native_save_extensions):
 			new_entry = true
 	#var dialog_filters: = ($FileDialog as FileDialog).filters # we may need to temporarily alter file dialog filters
@@ -1573,23 +1579,23 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 	
 	match type:
 		Type.GRAPHICS, Type.IMAGE_VIEWER:
-			var image_dialog: FileDialog = $FileDialog
-			image_dialog.filters = PackedStringArray(ImageViewer.SAVE_FILTERS)
-			if new_entry and not file.is_empty() and not ImageViewer.can_write(file):
-				image_dialog.current_file = file.get_file().get_basename() + ".png"
+			_set_image_save_filters(new_entry)
 		Type.KANBAN:
 			$FileDialog.filters = PackedStringArray(["*.minkb ; Minerva Kanban"])
 		Type.WEBVIEW:
 			$FileDialog.filters = PackedStringArray(["*.html ; HTML Files"])
 		Type.PLUGIN_SCENE:
-			var filters := PackedStringArray()
-			for extension: String in plugin_native_save_extensions:
-				filters.append("*" + extension + " ; Plugin file")
-			$FileDialog.filters = filters
-			if not plugin_native_save_extensions.is_empty():
-				var name_base: String = file.get_file().get_basename() if not file.is_empty() else tab_title.get_basename()
-				var native_dialog: FileDialog = $FileDialog
-				native_dialog.current_file = name_base + plugin_native_save_extensions[0]
+			if plugin_image:
+				_set_image_save_filters(new_entry)
+			else:
+				var filters := PackedStringArray()
+				for extension: String in plugin_native_save_extensions:
+					filters.append("*" + extension + " ; Plugin file")
+				$FileDialog.filters = filters
+				if not plugin_native_save_extensions.is_empty():
+					var name_base: String = file.get_file().get_basename() if not file.is_empty() else tab_title.get_basename()
+					var native_dialog: FileDialog = $FileDialog
+					native_dialog.current_file = name_base + plugin_native_save_extensions[0]
 
 	if not prompt_save: return _finish_save_prompt(true)
 	if not show_save_file_dialog:
@@ -1611,7 +1617,7 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 				var destination_dialog: FileDialog = $FileDialog
 				destination_dialog.filters = PackedStringArray(["*" + untitled_extension + " ; Plugin file"])
 				line_edit.text = tab_title.trim_suffix(" (source)").trim_suffix(untitled_extension) + untitled_extension
-		elif type in [Type.GRAPHICS, Type.IMAGE_VIEWER]:
+		elif type in [Type.GRAPHICS, Type.IMAGE_VIEWER] or plugin_image:
 			line_edit.text = tab_title if ImageViewer.can_write(tab_title) else tab_title.get_basename() + ".png"
 		elif type != Type.PLUGIN_SCENE or plugin_native_save_extensions.is_empty():
 			line_edit.text = tab_title
@@ -1646,6 +1652,13 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 		return _finish_save_prompt(false)
 
 
+func _set_image_save_filters(new_entry: bool) -> void:
+	var image_dialog: FileDialog = $FileDialog
+	image_dialog.filters = PackedStringArray(ImageViewer.SAVE_FILTERS)
+	if new_entry and not file.is_empty() and not ImageViewer.can_write(file):
+		image_dialog.current_file = file.get_file().get_basename() + ".png"
+
+
 func _show_plugin_save_error(message: String) -> void:
 	push_error(message)
 	var dialog: AcceptDialog = $SaveFailure
@@ -1672,7 +1685,8 @@ func save():
 		return
 	if associated_object is Note and associated_object.file:
 		var save_path: String = file if not file.is_empty() else associated_object.file
-		if type == Type.GRAPHICS and not ImageViewer.can_write(save_path):
+		var image_editor := type == Type.GRAPHICS or PluginScenePanelHost.can_export_image(plugin_scene_root)
+		if image_editor and not ImageViewer.can_write(save_path):
 			await prompt_close(true, true, save_path.get_base_dir())
 		else:
 			save_file_to_disc(save_path)
@@ -1909,7 +1923,8 @@ func save_file_to_disc(path: String) -> bool:
 					_update_note(associated_object)
 
 		Type.PLUGIN_SCENE:
-			if not PluginScenePanelHost.accepts_save_path(path, plugin_native_save_extensions):
+			if not PluginScenePanelHost.can_export_image(plugin_scene_root) \
+					and not PluginScenePanelHost.accepts_save_path(path, plugin_native_save_extensions):
 				_show_plugin_save_error("Choose a native format with Save As; the source file is unchanged.")
 				return false
 			if plugin_save_mode == "none":
@@ -1929,11 +1944,17 @@ func save_file_to_disc(path: String) -> bool:
 				return false
 			_plugin_scene_modified = false
 			if tracks_plugin_file_state(path):
-				_remember_plugin_file_state(FileAccess.get_file_as_string(path), path)
+				if PluginScenePanelHost.can_export_image(plugin_scene_root):
+					_plugin_file_behind = false
+					_plugin_file_state = ""
+				else:
+					_remember_plugin_file_state(FileAccess.get_file_as_string(path), path)
 
-	if associated_object is Note and type in [Type.TEXT, Type.GRAPHICS]:
+	if associated_object is Note:
 		var note: Note = associated_object
-		if note.file.is_empty() or note.matches_linked_content_path(path):
+		if (note.file.is_empty() or note.matches_linked_content_path(path)) \
+				and (type in [Type.TEXT, Type.GRAPHICS] \
+					or (note.type == Note.Type.IMAGE and PluginScenePanelHost.can_export_image(plugin_scene_root))):
 			await _update_note(note, path)
 	if type == Type.GRAPHICS:
 		graphics_editor.saved = true
@@ -2636,6 +2657,16 @@ func _update_note(note: Note, saved_path: String = "") -> void:
 	elif type == Type.GRAPHICS:
 		var controls_container = note.get_controls_container() as NoteImageControls
 		controls_container.image = await graphics_editor.compose_final_image()
+
+	elif note.type == Note.Type.IMAGE and PluginScenePanelHost.can_export_image(plugin_scene_root):
+		var picture := PluginScenePanelHost.export_image(plugin_scene_root)
+		if picture == null:
+			SingletonObject.ErrorDisplay("Couldn't update note", "The plugin editor did not provide a picture.")
+			return
+		var controls := note.get_controls_container() as NoteImageControls
+		if controls == null:
+			return
+		controls.image = picture.duplicate() as Image
 
 	elif type == Type.IMAGE_VIEWER:
 		if image_viewer.has_image():

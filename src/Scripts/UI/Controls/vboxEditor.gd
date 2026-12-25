@@ -467,6 +467,7 @@ static func _deserialize_plugin_scene_editor(
 		_show_plugin_placeholder(editor, original_entry, "The '%s' panel could not load. After fixing the plugin, choose Retry." % plugin_id)
 		return
 
+	var has_restore_hook := snapshot is Dictionary and PluginScenePanelHost.can_restore_project_state(panel)
 	var file_behind: Variant = entry.get("file_behind")
 	var tracks_file := file_behind is bool and editor.tracks_plugin_file_state(editor.file) and snapshot is Dictionary
 	if tracks_file and (file_behind == true or FileAccess.open(editor.file, FileAccess.READ) == null):
@@ -476,14 +477,14 @@ static func _deserialize_plugin_scene_editor(
 		snapshot = saved_state.duplicate(true)
 		snapshot["file_path"] = editor.file
 
-	if retrying and not tracks_file and not editor.file.is_empty():
+	if retrying and not has_restore_hook and not tracks_file and not editor.file.is_empty():
 		editor.load_plugin_scene_file(editor.file)
 
 	if snapshot is Dictionary:
 		var saved_snapshot: Dictionary = snapshot
 		_restore_panel_state(editor, panel, saved_snapshot, sheet, original_entry)
 
-	if retrying and tracks_file and not editor.has_project_graphics:
+	if retrying and tracks_file and not has_restore_hook and not editor.has_project_graphics:
 		editor.load_plugin_scene_file(editor.file)
 
 	if retrying and not editor.plugin_restore_busy:
@@ -625,13 +626,21 @@ static func _restore_panel_state(
 		var current: Editor = _editor_from_ref(editor_ref)
 		if not is_instance_valid(current) or current.is_queued_for_deletion() or not is_instance_valid(panel) or current.plugin_scene_root != panel:
 			return
-		if sheet:
+		var refusal := ""
+		if PluginScenePanelHost.can_restore_project_state(panel):
+			if PluginScenePanelHost.restore_project_state(panel, snapshot):
+				current.has_project_graphics = true
+			else:
+				refusal = "The plugin refused the saved state."
+		elif sheet:
 			if not PluginScenePanelHost.invoke_restore_from_note(panel, snapshot):
-				# Child readiness can run before the editor finishes entering the tree.
-				current.plugin_restore_busy = true
-				_refuse_sheet_snapshot.call_deferred(editor_ref, panel, original_entry)
+				refusal = "Sheets refused the saved snapshot."
 		elif panel.has_method("_on_panel_load_request"):
 			panel._on_panel_load_request(snapshot)
+		if not refusal.is_empty():
+			# Child readiness can run before the editor finishes entering the tree.
+			current.plugin_restore_busy = true
+			_refuse_panel_snapshot.call_deferred(editor_ref, panel, original_entry, refusal)
 
 	if panel.is_node_ready():
 		apply.call()
@@ -639,13 +648,13 @@ static func _restore_panel_state(
 		panel.ready.connect(apply, CONNECT_ONE_SHOT)
 
 
-static func _refuse_sheet_snapshot(editor_ref: WeakRef, panel: Control, entry: Dictionary) -> void:
+static func _refuse_panel_snapshot(editor_ref: WeakRef, panel: Control, entry: Dictionary, reason: String) -> void:
 	var editor: Editor = _editor_from_ref(editor_ref)
 	if not is_instance_valid(editor) or editor.is_queued_for_deletion():
 		return
 	editor.plugin_restore_busy = false
 	if is_instance_valid(panel) and editor.plugin_scene_root == panel:
-		_show_plugin_placeholder(editor, entry, "Sheets refused the saved snapshot.")
+		_show_plugin_placeholder(editor, entry, reason)
 
 
 ## Return a PluginDefinition for the given plugin_id, or null.

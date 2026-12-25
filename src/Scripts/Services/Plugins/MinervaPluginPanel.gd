@@ -33,6 +33,16 @@ extends Control
 ##                                   _on_panel_save_request.  Called for both
 ##                                   host_owned file open and project-state
 ##                                   restore.
+##   _on_panel_restore_project_state(state: Dictionary) -> bool
+##                                   Optional synchronous project-only restore.
+##                                   False keeps the original state in a Retry tab.
+##   _on_panel_open_image(image: Image, title: String) -> bool
+##                                   Optional synchronous image handoff. False
+##                                   refuses the picture without changing the tab.
+##   _on_panel_export_image() -> Image
+##                                   Optional synchronous PNG export and image
+##                                   file-save source. Do not await; null refuses.
+##   These three hooks are intentionally absent on this base class.
 ##   _on_panel_undo_request()      — revert one step of the panel's own
 ##   _on_panel_redo_request()        history; return true when a step was
 ##                                   applied.  Declare BOTH or NEITHER: the
@@ -93,6 +103,18 @@ signal content_changed()
 ## returns an empty String. Creation uses ctx.document_action in _on_panel_loaded.
 func get_document_action() -> String:
 	return str(get_meta(DOCUMENT_ACTION_META, ""))
+
+
+## Start or end dictation using a field inside this panel.
+func start_push_to_talk(target: Control, button: Button) -> Error:
+	if not is_instance_valid(target) or not is_ancestor_of(target):
+		return ERR_INVALID_PARAMETER
+	if not is_instance_valid(SingletonObject.AtT):
+		return ERR_UNAVAILABLE
+	var ptt := AudioToTexts.PTTRequest.new()
+	ptt.target = target
+	ptt.mic_button = button
+	return SingletonObject.AtT.start_ptt(ptt) as Error
 
 
 # ---------------------------------------------------------------------------

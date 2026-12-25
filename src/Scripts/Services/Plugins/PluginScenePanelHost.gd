@@ -341,7 +341,14 @@ static func save_file(editor: Object, path: String, broker: Object) -> Dictionar
 	var panel := _get_panel_def(definition, str(editor.get("panel_name")))
 	if panel.get("render_mode") == "paired_dsl":
 		return {"ok": false, "error": "This view is no longer connected to its source file, so nothing was saved. Open the source file again and save it there."}
-	var payload: Variant = invoke_save(editor.plugin_scene_root, {})
+	var candidate: Variant = editor.get("plugin_scene_root")
+	var panel_root: Node = candidate if candidate is Node else null
+	if can_export_image(panel_root):
+		if not ImageViewer.can_write(path):
+			return {"ok": false, "error": "Choose a supported image format. The file is unchanged."}
+		var error := ImageViewer.write_image(export_image(panel_root), path)
+		return {"ok": error == OK, "error": "" if error == OK else error_string(error)}
+	var payload: Variant = invoke_save(panel_root, {})
 	if not payload is Dictionary:
 		return {"ok": false, "error": "Plugin panel must return a Dictionary save payload."}
 	var atomic := preload("res://Scripts/Services/Plugins/AtomicFile.gd")
@@ -364,6 +371,34 @@ static func native_save_extensions(definition: Dictionary) -> Array[String]:
 
 static func accepts_save_path(path: String, extensions: Array[String]) -> bool:
 	return extensions.is_empty() or ("." + path.get_extension().to_lower()) in extensions
+
+
+static func can_restore_project_state(panel_root: Node) -> bool:
+	return is_instance_valid(panel_root) and panel_root.has_method("_on_panel_restore_project_state")
+
+
+static func restore_project_state(panel_root: Node, state: Dictionary) -> bool:
+	var accepted: Variant = panel_root.call("_on_panel_restore_project_state", state.duplicate(true))
+	return accepted is bool and accepted
+
+
+static func open_image(panel_root: Node, image: Image, title: String) -> bool:
+	if not can_export_image(panel_root) or not panel_root.has_method("_on_panel_open_image"):
+		return false
+	var accepted: Variant = panel_root.call("_on_panel_open_image", image, title)
+	return accepted is bool and accepted
+
+
+static func can_export_image(panel_root: Node) -> bool:
+	return is_instance_valid(panel_root) and panel_root.has_method("_on_panel_export_image")
+
+
+static func export_image(panel_root: Node) -> Image:
+	if not can_export_image(panel_root):
+		return null
+	var result: Variant = panel_root.call("_on_panel_export_image")
+	var image: Image = result if result is Image else null
+	return image if image != null and not image.is_empty() else null
 
 
 ## Call `_on_panel_save_request()` on `panel_root` if the method exists.
@@ -639,6 +674,8 @@ static func invoke_redo(panel_root: Node) -> bool:
 static func invoke_unload(panel_root: Node) -> void:
 	if panel_root == null:
 		return
+	if is_instance_valid(SingletonObject.AtT):
+		SingletonObject.AtT.cancel_ptt_within(panel_root)
 	if not panel_root.has_method("_on_panel_unload"):
 		return
 	panel_root._on_panel_unload()

@@ -663,6 +663,7 @@ entries, and `PluginDependencyContract.parse`; it excludes nested `settings[]`,
 | `host.models.list_models` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.models.list_providers` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.notes.create_from_editor` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
+| `host.notes.create_image` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.notify` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.pdf.generate` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.permissions.grant_scope` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
@@ -757,10 +758,13 @@ entries, and `PluginDependencyContract.parse`; it excludes nested `settings[]`,
 | `_on_panel_create_note_request` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_inject_toggle_changed` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_load_request` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
+| `_on_panel_open_image` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
+| `_on_panel_export_image` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_loaded` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_redo_request` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_render_for_llm` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_restore_from_note` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
+| `_on_panel_restore_project_state` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_restore_live_state` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_save_request` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_self_check` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |

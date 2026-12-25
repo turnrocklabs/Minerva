@@ -376,6 +376,9 @@ func _dispatch_with_context(plugin_id: String, capability: String, args: Diction
 		"host.notes.create_from_editor":
 			named_result = await PluginEditorNotes.create_from_editor(plugin_id, args,
 				editor_note_context, context)
+		"host.notes.create_image":
+			named_result = await PluginEditorNotes.create_from_editor(plugin_id, args,
+				editor_note_context, context, true)
 		"host.providers.chat":
 			named_result = await _handle_host_providers_chat(plugin_id, args)
 		"host.core.session":

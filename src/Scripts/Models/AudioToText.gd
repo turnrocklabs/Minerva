@@ -644,6 +644,16 @@ func _StopConverting():
 	_stop_capture()
 
 
+func cancel_ptt_within(panel: Node) -> void:
+	if _active_ptt_req == null or not is_instance_valid(_active_ptt_req.target):
+		return
+	var target := _active_ptt_req.target
+	if target == panel or panel.is_ancestor_of(target):
+		_StopConverting()
+		_active_ptt_req = null
+		_field_for_filling = null
+
+
 func _stop_capture() -> void:
 	_cancel_voice_transcription()
 	stop_signal = true

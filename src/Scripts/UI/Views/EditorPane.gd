@@ -307,6 +307,40 @@ func edit_viewed_image(viewer: Editor) -> Editor:
 	return graphics
 
 
+## Open a picture in a native plugin panel without replaying the linked file as a document.
+func open_plugin_editor_with_image(arguments: Dictionary, image: Image, title: String,
+		viewer: Editor = null) -> Editor:
+	if image == null or image.is_empty():
+		SingletonObject.ErrorDisplay("Cannot open image", "There is no picture to open.")
+		return null
+	var replacing_viewer := viewer != null
+	var previous := Tabs.get_current_tab_control()
+	var create_args := arguments.duplicate()
+	create_args["tab_title"] = title
+	var result: Dictionary = await SingletonObject.create_plugin_editor_when_ready(create_args)
+	var target := Tabs.get_current_tab_control() as Editor
+	if not result.get("success", false) or target == null or target == previous \
+			or target.is_queued_for_deletion() or target.plugin_id != str(arguments.get("plugin_id", "")).strip_edges():
+		SingletonObject.ErrorDisplay("Cannot open image", "The plugin editor could not open.")
+		return null
+	if (replacing_viewer and (not is_instance_valid(viewer) or viewer.is_queued_for_deletion() \
+			or viewer.type != Editor.Type.IMAGE_VIEWER or viewer.get_parent() != Tabs)) \
+			or not PluginScenePanelHost.open_image(target.plugin_scene_root, image.duplicate() as Image, title):
+		target.queue_free()
+		SingletonObject.ErrorDisplay("Cannot open image", "The plugin editor could not accept the picture.")
+		return null
+	if replacing_viewer:
+		var index := Tabs.get_tab_idx_from_control(viewer)
+		target.file = viewer.file
+		target.associated_object = viewer.associated_object if is_instance_valid(viewer.associated_object) else null
+		Tabs.remove_child(viewer)
+		viewer.queue_free()
+		Tabs.move_child(target, mini(index, Tabs.get_tab_count() - 1))
+	Tabs.current_tab = Tabs.get_tab_idx_from_control(target)
+	Tabs.set_tab_tooltip(Tabs.current_tab, target.file)
+	return target
+
+
 ## Convenience function to add a plugin Godot-scene editor.
 ## Sets plugin_id and panel_name on the Editor BEFORE instantiation so that
 ## Editor.create_plugin_scene() can pass them to PluginScenePanelHost.

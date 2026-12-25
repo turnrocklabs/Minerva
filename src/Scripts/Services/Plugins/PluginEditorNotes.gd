@@ -2,11 +2,16 @@ class_name PluginEditorNotes
 extends RefCounted
 ## Generic snapshot-note operation. The host injects current editor/notes services.
 
+const IMAGE_NOTE_OWNER: StringName = &"minerva_plugin_image_note_owner"
+
 static func create_from_editor(plugin_id: String, args: Dictionary, service_context: Callable,
-		context: MCPExecutionContext) -> Dictionary:
+		context: MCPExecutionContext, image_only: bool = false) -> Dictionary:
+	var allowed := ["editor_name", "thread", "title"]
+	if image_only:
+		allowed.append("uuid")
 	for key: Variant in args:
-		if key not in ["editor_name", "thread", "title"] or not args[key] is String:
-			return PluginErrors.schema_validation_failed(plugin_id, "Expected string editor_name, thread and title arguments")
+		if key not in allowed or not args[key] is String:
+			return PluginErrors.schema_validation_failed(plugin_id, "Expected string arguments: " + ", ".join(allowed))
 	var locator: String = str(args.get("editor_name", "")).strip_edges()
 	if locator.is_empty():
 		return PluginErrors.schema_validation_failed(plugin_id, "editor_name is required")
@@ -42,8 +47,15 @@ static func create_from_editor(plugin_id: String, args: Dictionary, service_cont
 		thread = "Notes"
 	var title: String = str(args.get("title", ""))
 	var note: Note = null
+	var image_payload: Variant
 	if is_instance_valid(editor) and is_instance_valid(tabs) and editor.get_parent() == tabs and not context.is_stopped():
-		note = await editor._create_plugin_scene_note()
+		if image_only:
+			image_payload = await PluginScenePanelHost.invoke_create_note(editor.plugin_scene_root, {
+				"kind": "image", "plugin_id": plugin_id, "panel_name": editor.panel_name,
+				"tab_title": editor.tab_title,
+			})
+		else:
+			note = await editor._create_plugin_scene_note()
 	# Snapshot capture can suspend. Re-resolve ownership before publishing a note.
 	var latest: Dictionary = service_context.call() if service_context.is_valid() else {}
 	if is_instance_valid(tabs) and is_instance_valid(previous) and latest.get("tabs") == tabs and previous != editor and previous.get_parent() == tabs:
@@ -57,6 +69,8 @@ static func create_from_editor(plugin_id: String, args: Dictionary, service_cont
 		if is_instance_valid(note):
 			note.free()
 		return context.stopped_result() if context.is_stopped() else PluginErrors.backend_error(plugin_id, "Editor closed or changed during snapshot capture")
+	if image_only:
+		return _publish_image(plugin_id, notes, image_payload, str(args.get("uuid", "")), thread, title, editor.tab_title)
 	if note == null or note._error:
 		if is_instance_valid(note):
 			note.free()
@@ -66,3 +80,27 @@ static func create_from_editor(plugin_id: String, args: Dictionary, service_cont
 	notes.find_or_create_tab(thread).add_note(note)
 	return PluginErrors.success({"note_uuid": note.uuid, "note_title": note.title, "thread_name": thread,
 		"editor_name": editor.tab_title, "snapshot": true})
+
+
+static func _publish_image(plugin_id: String, notes: NotesContainer, payload: Variant,
+		uuid: String, thread: String, title: String, tab_title: String) -> Dictionary:
+	var data: Dictionary = payload if payload is Dictionary else {}
+	if data.get("kind") != "image":
+		return PluginErrors.backend_error(plugin_id, "Editor did not provide an image note")
+	var value: Variant = data.get("image")
+	var image: Image = value if value is Image else null
+	if image == null or image.is_empty():
+		return PluginErrors.backend_error(plugin_id, "Editor did not provide a picture")
+	var pixels := image.duplicate() as Image
+	var existing: Note = SingletonObject.get_registered_object(uuid) as Note if not uuid.is_empty() else null
+	if existing != null and notes.is_ancestor_of(existing) and not existing.is_queued_for_deletion() \
+			and existing.get_meta(IMAGE_NOTE_OWNER, "") == plugin_id and existing.type == Note.Type.IMAGE:
+		var controls := existing.get_controls_container() as NoteImageControls
+		if controls != null:
+			controls.image = pixels
+			return PluginErrors.success({"note_uuid": existing.uuid, "updated": true})
+	var note_title := title if not title.is_empty() else str(data.get("title", tab_title))
+	var note := Note.create_image_note(note_title, pixels)
+	note.set_meta(IMAGE_NOTE_OWNER, plugin_id)
+	notes.find_or_create_tab(thread).add_note(note)
+	return PluginErrors.success({"note_uuid": note.uuid, "updated": false})
