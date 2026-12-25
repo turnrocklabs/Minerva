@@ -233,12 +233,38 @@ static func instantiate_into(
 	# -----------------------------------------------------------------------
 	var reg_key: String = panel_key if not panel_key.is_empty() else panel_name
 	var broker: PluginScenePanelBroker = _get_broker()
+	var owning_editor: Object = editor
+	_connect_mounted_panel(root_ctrl, plugin_id, panel_name, str(def.data_directory), broker,
+		PackedStringArray(declared_channels), owning_editor, reg_key)
+	return root_ctrl
+
+
+## Reattach a tab kept by Undo without loading a new scene or document.
+static func reconnect_mounted_panel(panel: Control, manager: PluginManager, plugin_id: String,
+		panel_name: String, editor: Object, key: String) -> bool:
+	var broker := _get_broker()
+	var database: PluginDB = manager.get_db() if manager != null else null
+	var definition: PluginDefinition = database.get_by_id(plugin_id) if database != null else null
+	if broker == null or definition == null:
+		return false
+	var panel_definition := _get_panel_def(definition, panel_name)
+	if panel_definition.is_empty():
+		return false
+	var channels: Array = panel_definition.get("ipc_channels", [])
+	_connect_mounted_panel(panel, plugin_id, panel_name, definition.data_directory,
+		broker, PackedStringArray(channels), editor, key)
+	return broker.get_panel_for_editor(key) == panel
+
+
+static func _connect_mounted_panel(root_ctrl: Control, plugin_id: String, panel_name: String,
+		data_directory: String, broker: PluginScenePanelBroker, channels: PackedStringArray,
+		editor: Object, reg_key: String) -> void:
 	if broker != null:
 		broker.register_panel(
 			root_ctrl,
 			plugin_id,
 			reg_key,
-			PackedStringArray(declared_channels),
+			channels,
 			panel_name,
 			editor
 		)
@@ -254,7 +280,7 @@ static func instantiate_into(
 	# so plugin scene _ready() may not have run yet. Wait for ready in that
 	# case so scene scripts can safely use child-node refs initialised there.
 	# -----------------------------------------------------------------------
-	var ctx := _build_ctx(plugin_id, panel_name, str(def.data_directory), broker, editor, reg_key)
+	var ctx := _build_ctx(plugin_id, panel_name, data_directory, broker, editor, reg_key)
 	if root_ctrl.is_node_ready():
 		invoke_loaded(root_ctrl, ctx)
 	else:
@@ -262,9 +288,6 @@ static func instantiate_into(
 			if is_instance_valid(root_ctrl):
 				invoke_loaded(root_ctrl, ctx)
 		, CONNECT_ONE_SHOT)
-
-	return root_ctrl
-
 
 ## Initial document context is consumed once, including panels without a hook.
 static func invoke_loaded(panel_root: Node, context: Dictionary) -> void:
@@ -386,6 +409,13 @@ static func open_image(panel_root: Node, image: Image, title: String) -> bool:
 	if not can_export_image(panel_root) or not panel_root.has_method("_on_panel_open_image"):
 		return false
 	var accepted: Variant = panel_root.call("_on_panel_open_image", image, title)
+	return accepted is bool and accepted
+
+
+static func insert_image(panel_root: Node, image: Image, title: String) -> bool:
+	if not is_instance_valid(panel_root) or not panel_root.has_method("_on_panel_insert_image"):
+		return false
+	var accepted: Variant = panel_root.call("_on_panel_insert_image", image, title)
 	return accepted is bool and accepted
 
 

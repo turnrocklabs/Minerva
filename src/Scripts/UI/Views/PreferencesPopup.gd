@@ -140,6 +140,12 @@ func _ready():
 		%ExperimentalCheckButton.button_pressed = enable_exp
 
 	_load_verbose_logging_setting(%VerboseLoggingCheckButton)
+	about_to_popup.connect(_refresh_graphics_preference)
+	var manager: PluginManager = SingletonObject.plugin_manager
+	var database: PluginDB = manager.get_db() if manager != null else null
+	if database != null:
+		database.plugins_changed.connect(_refresh_graphics_preference)
+	_refresh_graphics_preference()
 
 	# Defer to next frame to avoid AudioServer race condition crash
 	call_deferred("populate_output_devices_button")
@@ -242,6 +248,12 @@ func _set_connection_options_visibility(on: bool):
 	_core_connection_advanced.visible = on
 	_core_connection_advanced_separator.visible = on
 
+func _refresh_graphics_preference() -> void:
+	var preference: CheckButton = %OpenImagesInGraphics
+	preference.visible = SingletonObject.graphics_installed()
+	preference.set_pressed_no_signal(SingletonObject.prefers_opening_images_in_graphics())
+
+
 func _on_btn_save_prefs_pressed():
 	if not await _confirm_voice_deactivation():
 		return
@@ -251,6 +263,9 @@ func _on_btn_save_prefs_pressed():
 
 
 func _save_confirmed_preferences() -> void:
+	if SingletonObject.graphics_installed():
+		var preference: CheckButton = %OpenImagesInGraphics
+		SingletonObject.save_to_config_file("Graphics", "open_images_in_graphics", preference.button_pressed)
 	config_file.set_value("USER", "first_name", _fields["first_name"].text)
 	config_file.set_value("USER", "last_name", _fields["last_name"].text)
 

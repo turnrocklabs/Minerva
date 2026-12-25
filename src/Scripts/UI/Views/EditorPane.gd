@@ -139,10 +139,13 @@ func restore_deleted_tab(tab_name: String):
 	if tab_name in SingletonObject.undo.deleted_tabs:
 		var data = SingletonObject.undo.deleted_tabs[tab_name]
 		var tab = data["tab"]
-		var control = data["control"]
+		var control: Control = data["control"]
 		data["timer"].stop()
 		# Add the control back to the TabContainer
 		self.Tabs.add_child(control)
+		var editor := control as Editor
+		if editor != null and editor.is_graphics_panel():
+			editor.reconnect_graphics_after_undo()
 		self.Tabs.current_tab = tab
 
 		# Remove the data from the deleted_tabs dictionary
@@ -201,8 +204,8 @@ func add(type: Editor.Type, file = null, name_ = null, associated_object = null,
 			continue
 		var editor: Editor = child
 		if (file and editor.file == file) or (associated_object != null and editor.associated_object == associated_object):
-			if type == Editor.Type.GRAPHICS and editor.type == Editor.Type.IMAGE_VIEWER:
-				return edit_viewed_image(editor)
+			if type == Editor.Type.IMAGE_VIEWER and editor.is_graphics_panel():
+				continue
 			tabs.current_tab = tabs.get_tab_idx_from_control(editor)
 			return editor
 	
@@ -279,65 +282,59 @@ func open_image(image: Image, title: String, associated_object: Object = null) -
 	return editor
 
 
-func edit_viewed_image(viewer: Editor) -> Editor:
-	if not is_instance_valid(viewer) or viewer.is_queued_for_deletion():
+func edit_viewed_image(viewer: Editor, still_open: Callable = Callable()) -> Editor:
+	if not SingletonObject.graphics_installed() or not is_instance_valid(viewer) or viewer.is_queued_for_deletion():
 		return null
 	if viewer.type != Editor.Type.IMAGE_VIEWER or not viewer.image_viewer.has_image():
 		return null
 	var tabs := viewer.get_parent() as TabContainer
-	if tabs == null:
+	if tabs != Tabs:
 		return null
-	var title: String = viewer.tab_title
-	var index: int = tabs.get_tab_idx_from_control(viewer)
-	var image: Image = viewer.image_viewer.image.duplicate() as Image
-	var graphics: Editor = Editor.create(Editor.Type.GRAPHICS, viewer.file, title, null, false)
-	if is_instance_valid(viewer.associated_object):
-		graphics.associated_object = viewer.associated_object
-	graphics.has_project_graphics = true
-	adopt_editor(graphics, tabs)
-	graphics.graphics_editor.canvas_size = image.get_size()
-	graphics.graphics_editor.create_new_image_layer(title.get_basename(), image)
-
+	var revision := viewer.attachment_revision
+	var image: Image = viewer.image_viewer.image
+	var started := await SingletonObject.ensure_graphics_running()
+	if not is_instance_valid(viewer) or viewer.is_queued_for_deletion() or not is_instance_valid(tabs) \
+			or tabs != Tabs or not tabs.is_inside_tree() or viewer.get_parent() != tabs \
+			or viewer.attachment_revision != revision or viewer.image_viewer.image != image \
+			or (still_open.is_valid() and not still_open.call()):
+		return null
+	if not started.get("ok", false):
+		SingletonObject.ErrorDisplay("Cannot open image", str(started.get("error", "Graphics could not start.")))
+		return null
+	var title := viewer.tab_title
+	var previous := tabs.get_current_tab_control()
+	var result := SingletonObject.create_plugin_editor({"plugin_id": "graphics",
+		"editor_item_id": "new_graphics", "tab_title": title})
+	var broker: PluginScenePanelBroker = SingletonObject.plugin_scene_panel_broker
+	var identity := DocumentIdentity.resolve({"view_id": result.get("view_id", "")},
+		get_open_editors(), broker, "graphics")
+	var target: Editor = identity.get("editor")
+	if not result.get("success", false) or target == null or target.get_parent() != tabs:
+		SingletonObject.ErrorDisplay("Cannot open image", str(result.get("error", "Graphics could not open.")))
+		return null
+	if not PluginScenePanelHost.open_image(target.plugin_scene_root, image, title.get_basename()):
+		tabs.remove_child(target)
+		target.queue_free()
+		if is_instance_valid(previous) and previous.get_parent() == tabs:
+			tabs.current_tab = tabs.get_tab_idx_from_control(previous)
+		SingletonObject.ErrorDisplay("Cannot open image", "Graphics could not accept the picture.")
+		return null
+	var index := tabs.get_tab_idx_from_control(viewer)
+	target.file = viewer.file
+	target.file_saved_in_disc = not target.file.is_empty()
+	target.associated_object = viewer.associated_object if is_instance_valid(viewer.associated_object) else null
+	if viewer._note_check_button.button_pressed:
+		viewer.toggle(false)
+		target.toggle(true)
 	tabs.remove_child(viewer)
 	viewer.queue_free()
-	tabs.move_child(graphics, index)
+	tabs.move_child(target, index)
 	tabs.set_tab_title(index, title)
-	tabs.set_tab_tooltip(index, graphics.file)
-	tabs.current_tab = index
-	return graphics
-
-
-## Open a picture in a native plugin panel without replaying the linked file as a document.
-func open_plugin_editor_with_image(arguments: Dictionary, image: Image, title: String,
-		viewer: Editor = null) -> Editor:
-	if image == null or image.is_empty():
-		SingletonObject.ErrorDisplay("Cannot open image", "There is no picture to open.")
-		return null
-	var replacing_viewer := viewer != null
-	var previous := Tabs.get_current_tab_control()
-	var create_args := arguments.duplicate()
-	create_args["tab_title"] = title
-	var result: Dictionary = await SingletonObject.create_plugin_editor_when_ready(create_args)
-	var target := Tabs.get_current_tab_control() as Editor
-	if not result.get("success", false) or target == null or target == previous \
-			or target.is_queued_for_deletion() or target.plugin_id != str(arguments.get("plugin_id", "")).strip_edges():
-		SingletonObject.ErrorDisplay("Cannot open image", "The plugin editor could not open.")
-		return null
-	if (replacing_viewer and (not is_instance_valid(viewer) or viewer.is_queued_for_deletion() \
-			or viewer.type != Editor.Type.IMAGE_VIEWER or viewer.get_parent() != Tabs)) \
-			or not PluginScenePanelHost.open_image(target.plugin_scene_root, image.duplicate() as Image, title):
-		target.queue_free()
-		SingletonObject.ErrorDisplay("Cannot open image", "The plugin editor could not accept the picture.")
-		return null
-	if replacing_viewer:
-		var index := Tabs.get_tab_idx_from_control(viewer)
-		target.file = viewer.file
-		target.associated_object = viewer.associated_object if is_instance_valid(viewer.associated_object) else null
-		Tabs.remove_child(viewer)
-		viewer.queue_free()
-		Tabs.move_child(target, mini(index, Tabs.get_tab_count() - 1))
-	Tabs.current_tab = Tabs.get_tab_idx_from_control(target)
-	Tabs.set_tab_tooltip(Tabs.current_tab, target.file)
+	tabs.set_tab_tooltip(index, target.file)
+	if previous != viewer and is_instance_valid(previous) and previous.get_parent() == tabs:
+		tabs.current_tab = tabs.get_tab_idx_from_control(previous)
+	else:
+		tabs.current_tab = index
 	return target
 
 
@@ -787,32 +784,17 @@ func _close_error():
 
 
 func update_current_text_tab(new_title: String, new_text: String) -> void:
-	# Get the currently active tab. Untyped: a non-Editor tab control (e.g. a
-	# SideBySideDiff review pane) must not crash the typed assignment here.
-	var active_tab_editor_node = Tabs.get_current_tab_control()
-	var code_edit_node: CodeEdit
-	
-	# If no active tab exists, create a new text editor tab
+	var active_editor := Tabs.get_current_tab_control() as Editor
 	if Tabs.get_tab_count() < 1:
-		active_tab_editor_node = add(Editor.Type.TEXT, null, editor_name_to_use(new_title), null)
-		print("No active tab, created a new one.")
-	# Ensure the active tab is a text editor
-	elif active_tab_editor_node is Editor and active_tab_editor_node.type == Editor.Type.TEXT:
-		# Update the tab title if no file is associated
-		if !active_tab_editor_node.file:
+		active_editor = add(Editor.Type.TEXT, null, editor_name_to_use(new_title), null)
+	elif active_editor != null and active_editor.type == Editor.Type.TEXT:
+		if active_editor.file.is_empty():
 			Tabs.set_tab_title(Tabs.get_current_tab(), editor_name_to_use(new_title))
-	# If the active tab is not a text editor, create a new text editor tab
-	elif active_tab_editor_node is Editor and (active_tab_editor_node.type == Editor.Type.IMAGE_VIEWER
-			or (active_tab_editor_node.type == Editor.Type.GRAPHICS and SingletonObject.experimental_enabled)):
-		active_tab_editor_node = add(Editor.Type.TEXT, null, editor_name_to_use(new_title), null)
-		print("Active tab is not a text editor")
-		if !SingletonObject.experimental_enabled:
-			printerr("Graphics editor is not enabled")
-	# Get the CodeEdit node
-	code_edit_node = active_tab_editor_node.code_edit
-	if code_edit_node:
-			# Set the new text
-			code_edit_node.text = new_text
+	elif active_editor != null and (active_editor.is_graphics_panel() or active_editor.type == Editor.Type.IMAGE_VIEWER
+			or (active_editor.type == Editor.Type.GRAPHICS and SingletonObject.experimental_enabled)):
+		active_editor = add(Editor.Type.TEXT, null, editor_name_to_use(new_title), null)
+	if active_editor != null and active_editor.code_edit != null:
+		active_editor.code_edit.text = new_text
 
 	update_tabs_icon()
 

@@ -1,14 +1,10 @@
 class_name MCPEditorTools
 extends MCPToolModule
-## MCP tool module for Editor and Graphics domain tools.
-## Handles text/graphics editor creation, content management, and AI image generation.
-
-const VIEWER_EDIT_REQUIRED := "Use minerva_create_graphics_editor to open this image for editing."
+## MCP tools for editor creation, navigation, and review.
 
 func get_tool_names() -> Array[String]:
 	return [
 		"minerva_create_text_editor",
-		"minerva_create_graphics_editor",
 		"minerva_editor_review_diff",
 		"minerva_editor_exit_review_diff",
 		"minerva_editor_next_change",
@@ -18,10 +14,6 @@ func get_tool_names() -> Array[String]:
 		"minerva_close_editor",
 		"minerva_list_editors",
 		"minerva_rename_editor",
-		"minerva_graphics_get_capabilities",
-		"minerva_graphics_generate",
-		"minerva_graphics_generate_iterative",
-		"minerva_graphics_export_png",
 	]
 
 
@@ -42,24 +34,6 @@ func register_tools() -> void:
 				"file_path": {
 					"type": "string",
 					"description": "Optional file path to associate with the editor"
-				}
-			},
-			"required": ["name"]
-		}
-	, "editor")
-
-	server._register_tool("minerva_create_graphics_editor",
-		"Create a new graphics editor tab for image editing. Next steps: use minerva_graphics_generate or minerva_graphics_generate_iterative to create images.",
-		{
-			"type": "object",
-			"properties": {
-				"name": {
-					"type": "string",
-					"description": "Name for the editor tab"
-				},
-				"file_path": {
-					"type": "string",
-					"description": "Optional file path to load an image from"
 				}
 			},
 			"required": ["name"]
@@ -108,164 +82,6 @@ func register_tools() -> void:
 				}
 			},
 			"required": ["editor_name", "new_name"]
-		}
-	, "editor")
-
-	# Graphics editor AI tools
-	server._register_tool("minerva_graphics_get_capabilities",
-		"Get available AI models, actions, and parameters for a graphics editor. Call this before generating images to discover what's available.",
-		{
-			"type": "object",
-			"properties": {
-				"editor_name": {
-					"type": "string",
-					"description": "Name of the graphics editor tab"
-				}
-			},
-			"required": ["editor_name"]
-		}
-	, "editor")
-
-	server._register_tool("minerva_graphics_generate",
-		"Generate or edit an image using AI (fire-and-forget, returns immediately). NOTE: If you need to SEE the result or ITERATE based on quality, use minerva_graphics_generate_iterative instead - it blocks until the image is visible. This tool is only for when you don't need to evaluate the output. Requires editor_name from minerva_list_editors.",
-		{
-			"type": "object",
-			"properties": {
-				"editor_name": {
-					"type": "string",
-					"description": "Name of the graphics editor tab"
-				},
-				"model": {
-					"type": "string",
-					"description": "Model ID from capabilities (e.g., 'z_turbo', 'qwen', 'qwen_2511_flex')"
-				},
-				"action": {
-					"type": "string",
-					"description": "Action ID: 'create', 'edit', 'mask_edit', 'compose_2', or 'compose_3'"
-				},
-				"prompt": {
-					"type": "string",
-					"description": "Positive prompt describing what to generate"
-				},
-				"negative_prompt": {
-					"type": "string",
-					"description": "Optional: what to avoid in generation"
-				},
-				"width": {
-					"type": "integer",
-					"description": "Image width (64-2048, divisible by 64). Default: 1024"
-				},
-				"height": {
-					"type": "integer",
-					"description": "Image height (64-2048, divisible by 64). Default: 1024"
-				},
-				"steps": {
-					"type": "integer",
-					"description": "Generation steps (more = higher quality). Default varies by model."
-				},
-				"source_layer": {
-					"type": "string",
-					"description": "Layer name for 'edit' and 'mask_edit' actions"
-				},
-				"mask_layer": {
-					"type": "string",
-					"description": "Mask layer name for 'mask_edit' action"
-				},
-				"image1_layer": {
-					"type": "string",
-					"description": "First image layer name for 'edit' (qwen_2511_flex) or 'compose_2'/'compose_3' actions"
-				},
-				"image2_layer": {
-					"type": "string",
-					"description": "Second image layer name for 'compose_2' or 'compose_3' actions"
-				},
-				"image3_layer": {
-					"type": "string",
-					"description": "Third image layer name for 'compose_3' action"
-				}
-			},
-			"required": ["editor_name", "model", "action", "prompt"]
-		}
-	, "editor")
-
-	server._register_tool("minerva_graphics_generate_iterative",
-		"Generate an image with iterative refinement. This tool BLOCKS until the image is fully generated and visible, then returns. After it returns, the new image is visible and you can evaluate it immediately. Use for iterative refinement where you need to see each result before deciding to continue.",
-		{
-			"type": "object",
-			"properties": {
-				"editor_name": {
-					"type": "string",
-					"description": "Name of the graphics editor tab"
-				},
-				"model": {
-					"type": "string",
-					"description": "Model ID from capabilities (e.g., 'z_turbo', 'qwen', 'qwen_2511_flex')"
-				},
-				"action": {
-					"type": "string",
-					"description": "Action ID: 'create', 'edit', 'mask_edit', 'compose_2', or 'compose_3'"
-				},
-				"prompt": {
-					"type": "string",
-					"description": "Positive prompt describing what to generate"
-				},
-				"negative_prompt": {
-					"type": "string",
-					"description": "Optional: what to avoid in generation"
-				},
-				"width": {
-					"type": "integer",
-					"description": "Image width (64-2048, divisible by 64). Default: 1024"
-				},
-				"height": {
-					"type": "integer",
-					"description": "Image height (64-2048, divisible by 64). Default: 1024"
-				},
-				"steps": {
-					"type": "integer",
-					"description": "Generation steps (more = higher quality). Default varies by model."
-				},
-				"criteria": {
-					"type": "string",
-					"description": "Success criteria to evaluate against (e.g., 'full front view of star-fighter')"
-				},
-				"source_layer": {
-					"type": "string",
-					"description": "Layer name for 'edit' and 'mask_edit' actions"
-				},
-				"image1_layer": {
-					"type": "string",
-					"description": "First image layer name for 'edit' (qwen_2511_flex) or 'compose_2'/'compose_3' actions"
-				},
-				"image2_layer": {
-					"type": "string",
-					"description": "Second image layer name for 'compose_2' or 'compose_3' actions"
-				},
-				"image3_layer": {
-					"type": "string",
-					"description": "Third image layer name for 'compose_3' action"
-				}
-			},
-			"required": ["editor_name", "model", "action", "prompt", "criteria"]
-			# Note: iteration is tracked SERVER-SIDE. Do not pass iteration parameter.
-		}
-	, "editor")
-
-	server._register_tool("minerva_graphics_export_png",
-		"Write an image viewer's source image or the active graphics image layer as PNG. The file_path must be absolute and the parent directory must exist.",
-		{
-			"type": "object",
-			"properties": {
-				"editor_name": {
-					"type": "string",
-					"description": "Name of the graphics editor tab"
-				},
-				"file_path": {
-					"type": "string",
-					"description": "Absolute output path ending in .png. Parent directory must exist; existing file is overwritten."
-				}
-			},
-			"required": ["editor_name", "file_path"]
 		}
 	, "editor")
 
@@ -342,8 +158,6 @@ func handle(tool_name: String, arguments: Dictionary) -> Dictionary:
 	match tool_name:
 		"minerva_create_text_editor":
 			return await _create_text_editor(arguments)
-		"minerva_create_graphics_editor":
-			return _create_graphics_editor(arguments)
 		"minerva_editor_review_diff":
 			return _review_diff(arguments)
 		"minerva_editor_exit_review_diff":
@@ -362,14 +176,6 @@ func handle(tool_name: String, arguments: Dictionary) -> Dictionary:
 			return _list_editors(arguments)
 		"minerva_rename_editor":
 			return _rename_editor(arguments)
-		"minerva_graphics_get_capabilities":
-			return _get_graphics_capabilities(arguments)
-		"minerva_graphics_generate":
-			return _generate_graphics(arguments)
-		"minerva_graphics_generate_iterative":
-			return await _generate_graphics_iterative(arguments)
-		"minerva_graphics_export_png":
-			return _export_graphics_png(arguments)
 	return MCPToolUtils.error("Tool '%s' not implemented in MCPEditorTools" % tool_name)
 
 
@@ -418,56 +224,6 @@ func _create_text_editor(args: Dictionary, context: MCPExecutionContext = null) 
 		"success": true,
 		"editor_name": editor.tab_title
 	}
-
-
-func _create_graphics_editor(args: Dictionary) -> Dictionary:
-	var name_: String = args.get("name", "Graphics")
-	var file_path: String = args.get("file_path", "")
-
-	var editor_pane: EditorPane = SingletonObject.editor_pane
-	if not editor_pane:
-		return MCPToolUtils.error("Editor pane not available")
-
-	if not file_path.is_empty():
-		for candidate: Editor in editor_pane.get_open_editors():
-			if candidate.type == Editor.Type.IMAGE_VIEWER and candidate.file == file_path:
-				return _edit_viewer(editor_pane, candidate)
-
-	# Before creating, check if resource with same name exists
-	# If it does, return it with already_existed: true
-	if not name_.is_empty():
-		var existing_editor: Variant = MCPToolUtils.find_editor_by_name(name_)
-		if existing_editor is Editor:
-			var existing: Editor = existing_editor
-			if existing.type == Editor.Type.IMAGE_VIEWER:
-				if file_path.is_empty():
-					return _edit_viewer(editor_pane, existing)
-			else:
-				return {"success": true, "already_existed": true, "editor_name": existing.tab_title}
-
-	# Check if file exists when file_path is provided
-	if not file_path.is_empty() and not FileAccess.file_exists(file_path):
-		return MCPToolUtils.error("File not found: %s" % file_path)
-
-	# Create the graphics editor
-	var file_arg: Variant = null
-	if not file_path.is_empty():
-		file_arg = file_path
-	var editor: Editor = editor_pane.add(Editor.Type.GRAPHICS, file_arg, name_, null)
-	if editor == null:
-		return MCPToolUtils.error("The image could not be opened for editing")
-
-	return {
-		"success": true,
-		"editor_name": editor.tab_title
-	}
-
-
-func _edit_viewer(pane: EditorPane, viewer: Editor) -> Dictionary:
-	var editor: Editor = pane.edit_viewed_image(viewer)
-	if editor == null:
-		return MCPToolUtils.error("The image could not be opened for editing")
-	return {"success": true, "editor_name": editor.tab_title}
 
 
 func _review_diff(args: Dictionary) -> Dictionary:
@@ -676,280 +432,5 @@ func _rename_editor(args: Dictionary) -> Dictionary:
 
 	return MCPToolUtils.error("Editor not found: %s" % editor_name)
 
-
-func _get_graphics_capabilities(args: Dictionary) -> Dictionary:
-	var editor_name: String = args.get("editor_name", "")
-
-	if editor_name.is_empty():
-		return MCPToolUtils.error("editor_name is required")
-
-	var editor = MCPToolUtils.find_editor_by_name(editor_name)
-	if not editor:
-		return MCPToolUtils.error("Editor not found: %s" % editor_name)
-
-	var EditorGDScript = load("res://Scripts/UI/Controls/Editor.gd")
-	if editor.type == EditorGDScript.Type.IMAGE_VIEWER:
-		return MCPToolUtils.error(VIEWER_EDIT_REQUIRED)
-	if editor.type != EditorGDScript.Type.GRAPHICS:
-		return MCPToolUtils.error("Not a graphics editor: %s" % editor_name)
-
-	if not editor.graphics_editor:
-		return MCPToolUtils.error("Graphics editor not initialized")
-
-	return editor.graphics_editor.get_ai_capabilities()
-
-
-func _generate_graphics(args: Dictionary) -> Dictionary:
-	var editor_name: String = args.get("editor_name", "")
-
-	if editor_name.is_empty():
-		return MCPToolUtils.error("editor_name is required")
-
-	var editor = MCPToolUtils.find_editor_by_name(editor_name)
-	if not editor:
-		return MCPToolUtils.error("Editor not found: %s" % editor_name)
-
-	var EditorGDScript = load("res://Scripts/UI/Controls/Editor.gd")
-	if editor.type == EditorGDScript.Type.IMAGE_VIEWER:
-		return MCPToolUtils.error(VIEWER_EDIT_REQUIRED)
-	if editor.type != EditorGDScript.Type.GRAPHICS:
-		return MCPToolUtils.error("Not a graphics editor: %s" % editor_name)
-
-	if not editor.graphics_editor:
-		return MCPToolUtils.error("Graphics editor not initialized")
-
-	var result = editor.graphics_editor.execute_ai_action(args)
-
-	# Add warning that image won't be visible to LLM (non-iterative is fire-and-forget)
-	if result.get("success", false):
-		result["warning"] = "IMPORTANT: This is the non-iterative tool. The generated image will NOT be visible to you (the LLM). You cannot evaluate or describe this image. If you need to see and evaluate the result, use minerva_graphics_generate_iterative instead."
-		result["image_visible"] = false
-
-	return result
-
-
-func _generate_graphics_iterative(args: Dictionary) -> Dictionary:
-	var editor_name: String = args.get("editor_name", "")
-	var max_iterations: int = SingletonObject.max_image_iterations
-	var criteria: String = args.get("criteria", "")
-
-	# SESSION-WIDE iteration tracking (prevents bypass via creating new editors)
-	var reset_threshold := 5 * 60 * 1000  # Reset after 5 minutes of inactivity
-	var iteration: int = server.consume_session_iterative_attempt(reset_threshold)
-
-	print("[MCPEditorTools] Iterative generation: %d/%d (session-wide)" % [iteration, max_iterations])
-
-	# Check iteration limit (session-enforced)
-	if iteration > max_iterations:
-		# Reset for next session
-		server.reset_session_iterative_attempts()
-		return {
-			"error": "Maximum iterations (%d) reached for this session. Creating new editors will NOT bypass this limit. You must accept the current result or ask the user to increase the limit in settings." % max_iterations,
-			"success": false,
-			"iteration": iteration,
-			"max_iterations": max_iterations
-		}
-
-	if editor_name.is_empty():
-		return MCPToolUtils.error("editor_name is required")
-
-	var editor = MCPToolUtils.find_editor_by_name(editor_name)
-	if not editor:
-		return MCPToolUtils.error("Editor not found: %s" % editor_name)
-
-	var EditorGDScript = load("res://Scripts/UI/Controls/Editor.gd")
-	if editor.type == EditorGDScript.Type.IMAGE_VIEWER:
-		return MCPToolUtils.error(VIEWER_EDIT_REQUIRED)
-	if editor.type != EditorGDScript.Type.GRAPHICS:
-		return MCPToolUtils.error("Not a graphics editor: %s" % editor_name)
-
-	if not editor.graphics_editor:
-		return MCPToolUtils.error("Graphics editor not initialized")
-
-	# Start generation
-	var result = editor.graphics_editor.execute_ai_action(args)
-	print("[MCPEditorTools] execute_ai_action result: %s" % str(result))
-	if not result.get("success"):
-		print("[MCPEditorTools] Generation failed: %s" % result.get("error", "unknown"))
-		return result
-
-	var request_id: String = result.get("request_id", "")
-	print("[MCPEditorTools] Waiting for image generation to complete (blocking): %s" % request_id)
-
-	# === BLOCKING: Wait for image generation to complete ===
-	var image_state := {"completed": false, "received_id": ""}
-	var image_handler := func(_fname: String, rid: String, _buffer: PackedByteArray):
-		if rid == request_id:
-			image_state.completed = true
-			image_state.received_id = rid
-			print("[MCPEditorTools] Image generation signal received for: %s" % rid)
-
-	MediaGen.pass_image_to_editor.connect(image_handler)
-
-	# Wait for image with timeout (4 minutes for slow generation backends)
-	var image_timeout := 240.0
-	var image_elapsed := 0.0
-	while not image_state.completed and image_elapsed < image_timeout:
-		await Engine.get_main_loop().create_timer(0.2).timeout
-		image_elapsed += 0.2
-
-	# Disconnect the handler
-	if MediaGen.pass_image_to_editor.is_connected(image_handler):
-		MediaGen.pass_image_to_editor.disconnect(image_handler)
-
-	if not image_state.completed:
-		push_error("[MCPEditorTools] Timeout waiting for image generation")
-		return MCPToolUtils.error("Image generation timed out after %.0f seconds" % image_timeout)
-
-	print("[MCPEditorTools] Image generated after %.1f seconds, now preparing for display..." % image_elapsed)
-
-	# Wait for graphics editor to process the image buffer
-	await Engine.get_main_loop().create_timer(0.5).timeout
-
-	# === BLOCKING: Wait for note to be ready ===
-	if not editor or not is_instance_valid(editor):
-		return MCPToolUtils.error("Editor no longer valid")
-
-	# Capture the user's pre-call toggle state so we can restore it on every
-	# return path below. Without this, the trailing `editor.toggle(true)` at
-	# the end of this function leaks "inject into next chat" state into
-	# subsequent unrelated turns when the user had it OFF (RCA: persistent UI
-	# toggle was being reused as a transient visibility hook).
-	var prior_inject_state: bool = editor._note_check_button.button_pressed if editor._note_check_button != null else false
-
-	# Toggle OFF first to clean up any existing state
-	print("[MCPEditorTools] Toggling OFF to clean up existing state...")
-	editor.toggle(false)
-
-	# Wait for proxy to be fully cleaned up (event-driven, not arbitrary timeout)
-	var cleanup_start := Time.get_ticks_msec()
-	while editor._proxy_note != null:
-		await Engine.get_main_loop().process_frame
-		if Time.get_ticks_msec() - cleanup_start > 5000:  # 5s safety timeout
-			push_warning("[MCPEditorTools] Proxy cleanup taking too long, proceeding anyway")
-			break
-
-	print("[MCPEditorTools] Cleanup complete, setting up signal handler...")
-
-	# === BLOCKING: Wait for note to be ready (using same pattern as image wait) ===
-	# Connect handler BEFORE toggle to ensure we don't miss the signal
-	var note_state := {"received": false, "note": null}
-	var note_handler := func(note: Note):
-		print("[MCPEditorTools] note_ready_for_chat handler fired! note=%s" % note)
-		note_state["received"] = true
-		note_state["note"] = note
-
-	editor.note_ready_for_chat.connect(note_handler, CONNECT_ONE_SHOT)
-
-	# Toggle ON - this triggers _on_check_button_toggled which creates the proxy and note
-	editor.toggle(true)
-	print("[MCPEditorTools] Toggled ON, waiting for note_ready_for_chat signal...")
-
-	# Poll until note is ready or timeout (same pattern that works for image generation)
-	var note_timeout := 120.0
-	var note_elapsed := 0.0
-	while not note_state["received"] and note_elapsed < note_timeout:
-		await Engine.get_main_loop().create_timer(0.2).timeout
-		note_elapsed += 0.2
-		if int(note_elapsed) % 5 == 0 and note_elapsed > 0.3:
-			print("[MCPEditorTools] Still waiting for note... %.1fs elapsed, state=%s" % [note_elapsed, note_state])
-
-	# Clean up handler if we timed out
-	if not note_state["received"]:
-		if editor.note_ready_for_chat.is_connected(note_handler):
-			editor.note_ready_for_chat.disconnect(note_handler)
-		editor.toggle(prior_inject_state)
-		push_error("[MCPEditorTools] Timeout waiting for note_ready_for_chat after %.0f seconds" % note_timeout)
-		return MCPToolUtils.error("Note composition timed out after %.0f seconds" % note_timeout)
-
-	var received_note = note_state["note"]
-	print("[MCPEditorTools] Note ready! Received: %s" % received_note)
-
-	if received_note == null:
-		editor.toggle(prior_inject_state)
-		push_error("[MCPEditorTools] note_ready_for_chat returned null")
-		return MCPToolUtils.error("Note composition failed - received null note")
-
-	print("[MCPEditorTools] Note ready after %.1f seconds. Total time: %.1f seconds" % [note_elapsed, image_elapsed + note_elapsed])
-
-	# Restore the user's pre-call inject toggle state. The toggle ON above was
-	# used as a one-shot visibility mechanism to feed the generated image into
-	# the current LLM evaluation turn (via the proxy_note + note_ready_for_chat
-	# plumbing). Leaving it ON would leak the image into every subsequent chat
-	# turn, which is not what the tool advertises ("blocking until visible",
-	# not "permanent injection"). Callers that DO want persistent injection
-	# should explicitly toggle the editor's checkbox in the UI.
-	editor.toggle(prior_inject_state)
-
-	# === SUCCESS: Image is now visible to the LLM ===
-	var response_msg: String
-	if iteration < max_iterations:
-		response_msg = "Image generation complete (iteration %d/%d). The image is now visible. Evaluate it against the criteria: '%s'. If it meets the criteria, inform the user. If not, call this tool again with an adjusted prompt (iteration is tracked automatically)." % [iteration, max_iterations, criteria]
-	else:
-		response_msg = "Image generation complete (FINAL iteration %d/%d). The image is now visible. This was the LAST allowed iteration for this session. Creating new editors or using other tools will NOT give you more attempts. Evaluate it against the criteria: '%s' and inform the user of the final result." % [iteration, max_iterations, criteria]
-
-	return {
-		"success": true,
-		"message": response_msg,
-		"iteration": iteration,
-		"max_iterations": max_iterations,
-		"image_visible": true
-	}
-
-
-func _export_graphics_png(args: Dictionary) -> Dictionary:
-	var editor_name: String = args.get("editor_name", "")
-	var file_path: String = args.get("file_path", "")
-
-	if editor_name.is_empty():
-		return MCPToolUtils.error("editor_name is required")
-	if file_path.is_empty():
-		return MCPToolUtils.error("file_path is required")
-	if not file_path.is_absolute_path():
-		return MCPToolUtils.error("file_path must be absolute: %s" % file_path)
-
-	var found: Variant = MCPToolUtils.find_editor_by_name(editor_name)
-	if not found is Editor:
-		return MCPToolUtils.error("Editor not found: %s" % editor_name)
-	var editor: Editor = found
-	var image: Image
-	var layer_name: String
-	if editor.type == Editor.Type.IMAGE_VIEWER:
-		image = editor.image_viewer.image
-		layer_name = editor.tab_title
-	elif editor.type == Editor.Type.GRAPHICS:
-		var graphics: GraphicsEditorV2 = editor.graphics_editor
-		if graphics == null:
-			return MCPToolUtils.error("Graphics editor not initialized")
-		# The active image or first image layer works without the composite popup.
-		var picked: LayerV2 = graphics.active_layer
-		if not is_instance_valid(picked) or picked.type != LayerV2.Type.IMAGE:
-			picked = null
-			for layer: LayerV2 in graphics.layers:
-				if is_instance_valid(layer) and layer.type == LayerV2.Type.IMAGE:
-					picked = layer
-					break
-		if picked == null:
-			return MCPToolUtils.error("No IMAGE layer found in editor: %s" % editor_name)
-		layer_name = picked.name
-		image = picked.image
-	else:
-		return MCPToolUtils.error("Not a graphics editor: %s" % editor_name)
-	if image == null or image.is_empty():
-		return MCPToolUtils.error("No image data to export: %s" % layer_name)
-
-	var err: int = image.save_png(file_path)
-	if err != OK:
-		return MCPToolUtils.error("save_png failed: err=%d path=%s" % [err, file_path])
-	if not FileAccess.file_exists(file_path):
-		return MCPToolUtils.error("save_png reported OK but file missing: %s" % file_path)
-
-	return {
-		"success": true,
-		"editor_name": editor_name,
-		"file_path": file_path,
-		"layer_name": layer_name,
-		"bytes": FileAccess.get_file_as_bytes(file_path).size(),
-	}
 
 #endregion

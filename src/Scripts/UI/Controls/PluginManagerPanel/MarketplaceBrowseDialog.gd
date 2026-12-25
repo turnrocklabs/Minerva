@@ -22,6 +22,7 @@ const DISMISSED_META := &"marketplace_progress_dismissed"
 ## the canonical registry.
 var plugin_manager: Node = null
 var registry_url := ""
+var initial_plugin_id := ""
 
 var _client: Node = null
 var _plugins: Array = []
@@ -70,12 +71,15 @@ func _refresh() -> void:
 
 	_plugins = result.registry.get("plugins", [])
 	var target := MarketplaceClient.resolve_platform_target()
-	for entry in _plugins:
+	for entry: Dictionary in _plugins:
 		_list.add_item("%s — v%s" % [entry.get("name", entry.get("id", "?")), entry.get("version", "?")])
+		var idx := _list.item_count - 1
 		if MarketplaceClient.download_target(entry.get("downloads", {})).is_empty():
-			var idx := _list.item_count - 1
 			_list.set_item_disabled(idx, true)
 			_list.set_item_tooltip(idx, "No build published for %s" % target)
+		elif not initial_plugin_id.is_empty() and entry.get("id") == initial_plugin_id:
+			_list.select(idx)
+			_on_selection_changed(idx)
 	_status.text = "No plugins available in the registry" if _plugins.is_empty() \
 		else "%d plugin(s) — your platform: %s" % [_plugins.size(), target]
 

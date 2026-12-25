@@ -6,6 +6,13 @@ signal save_as_dialog_exited()
 
 var save_path: String
 var last_save_path: String
+var _opening_project := false
+
+
+func _project_open_in_progress() -> bool:
+	if _opening_project:
+		SingletonObject.create_toast_notification("Wait for the project to finish opening.", ToastNotification.Type.WARNING)
+	return _opening_project
 
 func _clear_notes_container(container: NotesContainer) -> void:
 	if not container:
@@ -22,6 +29,8 @@ func update_last_save_path(new_path: String) -> void:
 # _new_project empties all the tabs and lists currently stored as notes or chats.
 # it also blanks out the save file variable to force a save_as
 func _new_project():
+	if _project_open_in_progress():
+		return
 	# Clear all service histories
 	SingletonObject.ChatList.clear()
 	SingletonObject.chat_groups.clear()
@@ -68,6 +77,8 @@ func open_project(path: = ""):
 
 # This function can be awaited, which will resolve when the dialog is exited on 'file_selected' or 'canceled'
 func save_project_as(file=""):
+	if _project_open_in_progress():
+		return
 	if file == "":
 		if SingletonObject.last_saved_path != "":
 			%fdgSaveAs.current_path = SingletonObject.last_saved_path
@@ -82,14 +93,21 @@ func save_project_as(file=""):
 		save_project()
 
 func package_project():
+	if _project_open_in_progress():
+		return
 	var item_list: ItemList = %ExitConfirmationDialog.get_node("v/ItemList")
 	for item_idx in item_list.get_selected_items():
 		var editor = item_list.get_item_metadata(item_idx)
 		await editor.prompt_close(true)
 		editor.queue_free()
 
+	if _project_open_in_progress():
+		return
+	var data := await serialize_project()
+	if _project_open_in_progress():
+		return
 	var ppw: PackageProjectWindow = %PackageProjectWindow
-	ppw.data = await serialize_project()
+	ppw.data = data
 	ppw.popup_centered()
 
 func unpackage_project():
@@ -98,8 +116,15 @@ func unpackage_project():
 
 func save_unsaved_editors() -> void:
 	var item_list: ItemList = %ExitConfirmationDialog.get_node("v/ItemList")
+	var editors: Array[Editor] = []
 	for item_idx in item_list.get_selected_items():
-		var editor: Editor = item_list.get_item_metadata(item_idx)
+		var selected: Variant = item_list.get_item_metadata(item_idx)
+		if selected is Editor and is_instance_valid(selected):
+			editors.append(selected)
+	item_list.clear()
+	for editor: Editor in editors:
+		if not is_instance_valid(editor) or editor.is_queued_for_deletion() or not editor.is_inside_tree():
+			continue
 		if editor.file:
 			await editor.prompt_close(true, false, SingletonObject.last_saved_path)
 		else:
@@ -108,16 +133,42 @@ func save_unsaved_editors() -> void:
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
 func save_project():
-	save_unsaved_editors()
+	if _project_open_in_progress():
+		return
+	await save_unsaved_editors()
+	if _project_open_in_progress():
+		return
 
 	if save_path == null or save_path == "":
 		await save_project_as()
 		return
 	
-	var proj_data: = await serialize_project()
+	var destination := save_path
+	var saved_panels: Array[Dictionary] = []
+	var proj_data := await serialize_project(saved_panels)
+	if _project_open_in_progress() or destination != save_path:
+		return
 
-	var save_file = FileAccess.open(save_path, FileAccess.WRITE)
-	save_file.store_line(JSON.stringify(proj_data, "\t"))
+	var file := FileAccess.open(destination, FileAccess.WRITE)
+	if file == null:
+		SingletonObject.ErrorDisplay("Could not save project", "Minerva could not open the project file for writing.")
+		return
+	var stored := file.store_line(JSON.stringify(proj_data, "\t"))
+	var wrote := file.get_error() == OK
+	file.flush()
+	var flushed := file.get_error() == OK
+	file.close()
+	if not stored or not wrote or not flushed:
+		SingletonObject.ErrorDisplay("Could not save project", "Minerva could not write the project file.")
+		return
+	for saved: Dictionary in saved_panels:
+		var editor_ref: WeakRef = saved.editor
+		var panel_ref: WeakRef = saved.panel
+		var editor: Editor = editor_ref.get_ref()
+		if is_instance_valid(editor) and not editor.is_queued_for_deletion() and editor.is_inside_tree() \
+				and editor.plugin_scene_root == panel_ref.get_ref() and editor.plugin_content_revision == saved.revision \
+				and editor.pending_plugin_entry.is_empty():
+			editor.mark_plugin_scene_saved()
 	
 	SingletonObject.save_recent_project(save_path)
 	SingletonObject.current_project_path = save_path
@@ -162,7 +213,7 @@ func save_editor_panes(skip_selecting_items: bool = false) -> bool:
 #region Serialize/Deserialize Project
 
 ## Serialize project with multiple service types
-func serialize_project() -> Dictionary:
+func serialize_project(saved_panels: Array[Dictionary] = []) -> Dictionary:
 	var notes: = SingletonObject.notes_container.serialize()
 	var agent_notes: Array[Dictionary] = []
 	if SingletonObject.agent_notes_container:
@@ -180,7 +231,7 @@ func serialize_project() -> Dictionary:
 		var serialized_notes = notes_thread.Serialize()
 		notes_histories.append(serialized_notes)
 
-	var editors = await SingletonObject.editor_container.serialize()
+	var editors = await SingletonObject.editor_container.serialize(saved_panels)
 
 	# Get current tab indices with fallbacks
 	var active_chat_index = 0
@@ -401,6 +452,8 @@ func _initialize_notes_pane():
 #endregion Serialize/Deserialize Project
 
 func close_project():
+	if _project_open_in_progress():
+		return
 	save_project()
 	_new_project()
 
@@ -430,6 +483,8 @@ func _ready():
 #region FDG Dialog
 
 func _on_fdg_save_as_file_selected(path):
+	if _project_open_in_progress():
+		return
 	self.save_path = path
 	self.save_project()
 
@@ -445,21 +500,25 @@ func _on_fdg_open_file_tree_entered():
 func _on_open_recent_project_selected(project_name: String):
 	var project_path = SingletonObject.get_project_path(project_name)
 	var status = await open_project_given_path(project_path)
-	if status != OK:
+	if status != OK and status != ERR_BUSY:
 		SingletonObject.ErrorDisplay("Project file not found", "The project was not found at the saved path.\nMaybe it was moved or deleted")
 
 func open_project_given_path(project_path: String) -> int:
+	if _project_open_in_progress():
+		return ERR_BUSY
 	var proj_file = FileAccess.open(project_path, FileAccess.READ)
 	
 	if proj_file == null:
 		push_error("Couldn't open the project file at %s. Error code: %s" % [project_path, FileAccess.get_open_error()])
 		return ERR_FILE_NOT_FOUND
 	
-	var json = JSON.parse_string(proj_file.get_as_text())
+	var json: Variant = JSON.parse_string(proj_file.get_as_text())
 	
-	if json == null:
+	if not json is Dictionary:
 		push_error("Couldn't parse the project file at %s" % project_path)
 		return ERR_FILE_CORRUPT
+	var project_data: Dictionary = json
+	_opening_project = true
 	
 	# Clear existing content
 	for i in SingletonObject.notes_container.get_tab_count():
@@ -475,7 +534,8 @@ func open_project_given_path(project_path: String) -> int:
 	# SingletonObject.clear_registered_objects()
 
 	# Deserialize with error handling
-	var deserialize_result = await deserialize_project(json)
+	var deserialize_result := await deserialize_project(project_data)
+	_opening_project = false
 	if deserialize_result != OK:
 		push_error("Error during project deserialization")
 		return deserialize_result
@@ -493,9 +553,13 @@ func _notification(what):
 			get_tree().quit()
 
 func _on_exit_confirmation_dialog_canceled():
+	var item_list: ItemList = %ExitConfirmationDialog.get_node("v/ItemList")
+	item_list.clear()
 	%ExitConfirmationDialog.hide()
 
 func _on_exit_confirmation_dialog_confirmed():
+	if _project_open_in_progress():
+		return
 	await self.save_project()
 	get_tree().quit()
 

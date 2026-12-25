@@ -139,6 +139,8 @@ func open_file_at_path(path: String, action: String = "open") -> Dictionary:
 				break
 	for editor: Editor in existing_editors:
 		if editor.file == abs_path:
+			if native_image and editor.is_graphics_panel():
+				continue # An explicit image open still targets the viewer.
 			if editor.type == Editor.Type.PLUGIN_SCENE and (editor.plugin_scene_root == null
 					or not editor.plugin_scene_root.get_meta("_minerva_plugin_panel_load_ok", false)):
 				return _failure("provider_scene_unavailable: use Retry in the existing tab before reopening '%s'" % abs_path)
@@ -298,6 +300,18 @@ func create_plugin_editor(args: Dictionary) -> Dictionary:
 		return _failure(readiness_error)
 	if "create" not in claim.get("file_actions", ["open", "create"]):
 		return _failure("Plugin '%s' does not support 'create'" % plugin_id)
+	var picture: Image = null
+	var picture_path: String = ""
+	if args.has("file_path"):
+		var requested: Variant = args["file_path"]
+		picture_path = requested if requested is String else ""
+		if not picture_path.is_absolute_path() or not FileAccess.file_exists(picture_path):
+			return _failure("file_path must name an existing absolute local image file.")
+		if panel_kind != "godot_scene" or render_mode == "paired_dsl":
+			return _failure("This editor item does not accept a source image.")
+		picture = Image.load_from_file(picture_path)
+		if picture == null or picture.is_empty():
+			return _failure("Could not read the source image.")
 	if panel_kind == "html":
 		var extension: String = claim.get("source_extension", "")
 		var file_claim := registry.resolve_file(extension)
@@ -357,14 +371,24 @@ func create_plugin_editor(args: Dictionary) -> Dictionary:
 		})
 
 	# Non-paired_dsl (single-render) anonymous panel: same as before.
+	var previous: Control = editor_pane.Tabs.get_current_tab_control()
 	var editor: Editor = editor_pane.add_plugin_scene_editor(plugin_id, panel_name, null, tab_title, "create", true)
 	if editor == null:
 		return _failure("editor_creation_failed")
-
+	if picture != null:
+		if not PluginScenePanelHost.open_image(editor.plugin_scene_root, picture, picture_path.get_file()):
+			editor.get_parent().remove_child(editor)
+			editor.queue_free()
+			if is_instance_valid(previous) and previous.get_parent() == editor_pane.Tabs:
+				editor_pane.Tabs.current_tab = editor_pane.Tabs.get_tab_idx_from_control(previous)
+			return _failure("This editor could not accept the source image.")
+		editor.file = picture_path
+		editor.file_saved_in_disc = true
+		editor_pane.Tabs.set_tab_tooltip(editor_pane.Tabs.get_tab_idx_from_control(editor), picture_path)
 	return _created({
 		"editor_name": str(editor.tab_title),
 		"plugin_id": plugin_id,
 		"panel_name": panel_name,
 		"panel_kind": panel_kind,
 		"render_mode": render_mode,
-	})
+	}.merged(DocumentIdentity.describe(editor, scene_broker)))

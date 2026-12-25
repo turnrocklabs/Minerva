@@ -27,6 +27,16 @@ static func supports_path(path: String) -> bool:
 
 func _ready() -> void:
 	_refresh_image()
+	visibility_changed.connect(_refresh_edit_offer)
+	var manager: PluginManager = SingletonObject.plugin_manager
+	var database: PluginDB = manager.get_db() if manager != null else null
+	if database != null:
+		database.plugins_changed.connect(_refresh_edit_offer)
+	_refresh_edit_offer()
+
+
+func _refresh_edit_offer() -> void:
+	_edit_button.visible = SingletonObject.graphics_installed()
 
 
 func open_file(path: String) -> void:
@@ -165,4 +175,5 @@ func _on_image_input(event: InputEvent) -> void:
 
 
 func _request_edit() -> void:
-	edit_requested.emit()
+	if SingletonObject.graphics_installed() and has_image():
+		edit_requested.emit()

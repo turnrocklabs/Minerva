@@ -40,7 +40,11 @@ func show_message(title_: String, message: String) -> void:
 
 func _on_about_to_popup():
 	save_path = "D:/package.minpackage"
-	var file_paths_array = data["Editors"].map(func(f_data: Dictionary): return f_data["file"])
+	var file_paths_array: Array[String] = []
+	for entry: Dictionary in data["Editors"]:
+		var path: String = str(entry.get("file", ""))
+		if not path.is_empty():
+			file_paths_array.append(path)
 
 	var common_parents = ProjectPackage.generate_path_groups(file_paths_array)
 	

@@ -62,7 +62,7 @@ func register_tools() -> void:
 
 	server._register_tool(
 		"minerva_create_plugin_editor",
-		"Create a new ANONYMOUS (unsaved, no file path) editor backed by a plugin's editor_item — the MCP equivalent of File → New → <plugin item> in the UI. The buffer lives only in memory until the user (or a later minerva_doc_save with `path`) Save-As's it. Use the returned `editor_name` to drive content via minerva_doc_read / minerva_doc_write / minerva_doc_save (the unified-key API). "
+		"Create a new editor from a plugin's editor item. The new document is unsaved unless a supported image source is supplied as file_path. Use Graphics (plugin_id graphics, editor_item_id new_graphics) for editable pictures. Use the returned editor_name or view_id to address the new tab. "
 		+ "For paired_dsl panels (e.g. cad), TWO tabs are spawned (render + text source) sharing one DocumentBuffer; minerva_doc_* calls on EITHER editor_name resolve to the shared buffer, and the render panel re-evaluates automatically as the buffer changes. "
 		+ "Returns {editor_name, plugin_id, panel_name, panel_kind, render_mode, [text_editor_name, buffer_path] (paired_dsl only)}. "
 		+ "Possible errors: plugin_not_found:<id>, editor_item_not_found:<id>, "
@@ -81,6 +81,10 @@ func register_tools() -> void:
 				"tab_title": {
 					"type": "string",
 					"description": "Optional tab title for the new editor. Defaults to the editor_items entry's `name`. The returned editor_name reflects the title actually used.",
+				},
+				"file_path": {
+					"type": "string",
+					"description": "Optional absolute path of a local image for a native panel that accepts pictures.",
 				},
 			},
 			"required": ["plugin_id", "editor_item_id"],

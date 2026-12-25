@@ -186,14 +186,14 @@ const PICTURE_DOCUMENT_ERROR := "Picture files cannot be edited as text."
 
 
 static func _is_picture_path(path: String) -> bool:
-	if ImageViewer.supports_path(path):
+	if ImageViewer.supports_path(path) or path.get_extension().to_lower() == "mgraphic":
 		return true
 	var pane: EditorPane = SingletonObject.editor_pane
 	if pane == null:
 		return false
 	var absolute: String = ProjectSettings.globalize_path(path).simplify_path()
 	for editor: Editor in pane.get_open_editors():
-		if editor.type in PICTURE_EDITOR_TYPES and not editor.file.is_empty():
+		if (editor.type in PICTURE_EDITOR_TYPES or editor.is_graphics_panel()) and not editor.file.is_empty():
 			if ProjectSettings.globalize_path(editor.file).simplify_path() == absolute:
 				return true
 	return false
@@ -264,7 +264,8 @@ func _resolve_target(args: Dictionary, require_existing: bool) -> Dictionary:
 	var ed_type: int = -1
 	if "type" in editor:
 		ed_type = int(editor.type)
-	if ed_type in PICTURE_EDITOR_TYPES:
+	var picture_editor: Editor = editor if editor is Editor else null
+	if ed_type in PICTURE_EDITOR_TYPES or (picture_editor != null and picture_editor.is_graphics_panel()):
 		return {"ok": false, "error": PICTURE_DOCUMENT_ERROR}
 
 	# PLUGIN_SCENE: if the broker has a DocumentBuffer attached to this panel

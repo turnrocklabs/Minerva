@@ -2001,6 +2001,12 @@ func create_prompt(append_item: ChatHistoryItem = null, refresh_detached: = true
 	if history and not working_memory.is_empty():
 		SingletonObject.clear_consumed_proxies(history.HistoryId)
 
+	if history and not refresh_detached:
+		var report := _turn_report(history, turn_token)
+		if report != null:
+			working_memory.append_array(report.graphics_pictures)
+			report.graphics_pictures.clear()
+
 	# If we don't have a new item but we have active notes, we still need new item to add the notes in there
 	if not append_item and working_memory:
 		append_item = ChatHistoryItem.new(ChatHistoryItem.PartType.TEXT, ChatHistoryItem.ChatRole.USER)

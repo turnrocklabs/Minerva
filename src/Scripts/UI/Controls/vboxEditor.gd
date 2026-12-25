@@ -2,6 +2,7 @@ class_name EditorContainer
 extends VBoxContainer
 
 const SpreadsheetSession := preload("res://Scripts/Services/Plugins/SpreadsheetSession.gd")
+const GraphicsProjectEntry := preload("res://Scripts/Services/Plugins/GraphicsProjectEntry.gd")
 
 @export var editor_pane: EditorPane
 @export var editor_scene: PackedScene
@@ -37,7 +38,7 @@ func _update_undo_redo_visibility() -> void:
 		button.visible = show_buttons
 
 
-func serialize() -> Array:
+func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 	var editors_serialized: Array[Dictionary] = []
 	var tab_idx := 0
 	for editor in editor_pane.get_open_editors():
@@ -168,7 +169,8 @@ func serialize() -> Array:
 		if editor.type == Editor.Type.PLUGIN_SCENE:
 			var plugin_entry: Dictionary = await _serialize_plugin_scene_editor(
 				editor,
-				editor_pane.Tabs.get_tab_title(tab_idx)
+				editor_pane.Tabs.get_tab_title(tab_idx),
+				saved_panels
 			)
 			if editor.plugin_id == "sheets" and editor.has_meta("legacy_spreadsheet_reference"):
 				plugin_entry["legacy_spreadsheet_reference"] = editor.get_meta("legacy_spreadsheet_reference")
@@ -193,6 +195,10 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 	var editor_instances: Array[Editor] = []
 	var original_entries: Array = editors_array
 	editors_array = SpreadsheetSession.convert_entries(editors_array)
+	for index: int in range(editors_array.size()):
+		var entry: Dictionary = editors_array[index]
+		editors_array[index] = GraphicsProjectEntry.for_restore(entry)
+	var graphics_install := {"offered": false}
 
 	# Pre-pass: any plugin referenced by a PLUGIN_SCENE tab must be RUNNING
 	# before its tab deserializes, so the deserialize_channel dispatch finds
@@ -219,7 +225,7 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 			editor_inst = Editor.create_plugin_scene(
 				editor_ser.get("plugin_id", ""),
 				editor_ser.get("panel_name", ""),
-				file,
+				file if file is String else null,
 				null,
 				associated_object,
 				"",
@@ -241,6 +247,9 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 				if not legacy_reference.is_empty():
 					editor_inst.set_meta("legacy_spreadsheet_reference", legacy_reference)
 		editor_inst.tab_title = str(editor_ser.get("name", "Unavailable tab"))
+		if editor_inst.is_graphics_panel():
+			editor_inst.pending_plugin_entry = original_entry.duplicate(true)
+			editor_inst.has_project_graphics = true # Embedded layers always outrank the linked file.
 		
 		await SingletonObject.editor_container.get_tree().process_frame
 
@@ -258,18 +267,14 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 				var task_store = AutocoderTaskStoreClass.deserialize(content)
 				editor_inst.kanban_board.set_task_store(task_store)
 
-		elif editor_inst.type == Editor.Type.GRAPHICS and editor_ser.has("content"):
-			editor_inst.has_project_graphics = true
-			editor_inst.ready.connect(
-				_restore_graphics_editor.bind(editor_inst, original_entry),
-				CONNECT_ONE_SHOT
-			)
-
 		elif editor_inst.type == Editor.Type.IMAGE_VIEWER and editor_inst.file.is_empty():
 			_restore_embedded_image(editor_inst, original_entry)
 
 		elif editor_inst.type == Editor.Type.PLUGIN_SCENE:
-			await _deserialize_plugin_scene_editor(editor_inst, editor_ser, original_entry)
+			if editor_inst.is_graphics_panel():
+				_restore_graphics_panel(editor_inst, editor_ser, graphics_install)
+			else:
+				await _deserialize_plugin_scene_editor(editor_inst, editor_ser, original_entry)
 
 		editor_instances.append(editor_inst)
 	
@@ -301,6 +306,111 @@ static func _restore_graphics_editor(editor: Editor, entry: Dictionary) -> void:
 	editor.show_project_placeholder(entry, "The saved graphics data could not be read.")
 
 
+static func _restore_graphics_panel(editor: Editor, entry: Dictionary, install: Dictionary) -> void:
+	var original := editor.pending_plugin_entry
+	if not SingletonObject.graphics_installed():
+		_show_graphics_placeholder(editor, install, "Install Graphics to open these layers.")
+		return
+	var manager: PluginManager = SingletonObject.plugin_manager
+	if not manager.get_plugin_status("graphics").get("ready", false):
+		_show_graphics_placeholder(editor, install, "Graphics could not start. Choose Retry to try again.")
+		return
+	var legacy_file: bool = original.get("type") == Editor.Type.GRAPHICS and original.get("content") == null
+	var saved: Variant = SpreadsheetSession.payload(entry).get("__panel_state")
+	if not legacy_file and (not saved is Dictionary or SpreadsheetSession.state(entry).get("version") != 1):
+		_show_graphics_placeholder(editor, install, "The saved Graphics data is missing or uses an unsupported format.")
+		return
+	var snapshot: Dictionary = saved if saved is Dictionary else {}
+	editor.retire_plugin_surface()
+	editor.mount_plugin_scene(manager)
+	var panel := editor.plugin_scene_root
+	if not is_instance_valid(panel) or not panel.get_meta("_minerva_plugin_panel_load_ok", false):
+		_show_graphics_placeholder(editor, install, "The Graphics panel could not open. Choose Retry after checking the plugin.")
+		return
+	editor.plugin_restore_busy = true
+	var editor_ref: WeakRef = weakref(editor)
+	var apply := func() -> void:
+		var current := _editor_from_ref(editor_ref)
+		if not is_instance_valid(current) or current.is_queued_for_deletion() or current.plugin_scene_root != panel:
+			return
+		var accepted := false
+		var picture_preview := {}
+		if legacy_file:
+			var image := GraphicsProjectEntry.linked_picture(original.get("file"))
+			picture_preview = GraphicsProjectEntry.linked_preview(image)
+			accepted = PluginScenePanelHost.open_image(panel, image, current.tab_title)
+		else:
+			accepted = PluginScenePanelHost.restore_project_state(panel, snapshot)
+		if accepted:
+			current.pending_plugin_entry = {}
+			current.plugin_restore_busy = false
+			current.file_saved_in_disc = FileAccess.file_exists(current.file) if not legacy_file else true
+			current.mark_plugin_scene_saved()
+			if current.is_node_ready():
+				current.refresh_plugin_surface_actions()
+		else:
+			_refuse_graphics_panel.call_deferred(editor_ref, panel, install, picture_preview)
+	if panel.is_node_ready():
+		apply.call()
+	else:
+		panel.ready.connect(apply, CONNECT_ONE_SHOT)
+
+
+static func _refuse_graphics_panel(editor_ref: WeakRef, panel: Control, install: Dictionary, preview: Dictionary) -> void:
+	var editor := _editor_from_ref(editor_ref)
+	if is_instance_valid(editor) and not editor.is_queued_for_deletion() and editor.plugin_scene_root == panel:
+		_show_graphics_placeholder(editor, install, "Graphics could not read the saved layers. Choose Retry after checking the plugin.", preview)
+
+
+static func _show_graphics_placeholder(editor: Editor, install: Dictionary, reason: String, preview: Dictionary = {}) -> void:
+	var original := editor.pending_plugin_entry
+	if preview.is_empty():
+		preview = GraphicsProjectEntry.preview(original)
+	var detail: String = preview["message"]
+	if not detail.is_empty():
+		reason += "\n" + detail
+	if not SingletonObject.graphics_installed() and install.offered and not editor.has_meta("graphics_install_offer"):
+		reason += "\nYou can install it from File → New → Graphics Editor, then choose Retry."
+	editor.plugin_restore_busy = false
+	editor.show_project_placeholder(original, reason, _retry_graphics_entry.bind(weakref(editor), install))
+	var root := editor.plugin_scene_root as VBoxContainer
+	var image: Image = preview["image"]
+	if image != null and not image.is_empty():
+		var picture := TextureRect.new()
+		picture.texture = ImageTexture.create_from_image(image)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.add_child(picture)
+		root.move_child(picture, 1)
+	if not SingletonObject.graphics_installed() and (not install.offered or editor.has_meta("graphics_install_offer")):
+		install.offered = true
+		editor.set_meta("graphics_install_offer", true)
+		var button := Button.new()
+		button.text = "Install Graphics"
+		button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		button.pressed.connect(SingletonObject.offer_graphics_install)
+		root.add_child(button)
+		root.move_child(button, root.get_child_count() - 2)
+
+
+static func _retry_graphics_entry(editor_ref: WeakRef, install: Dictionary) -> void:
+	var editor := _editor_from_ref(editor_ref)
+	if not is_instance_valid(editor) or editor.is_queued_for_deletion() or not editor.is_inside_tree() \
+			or editor.plugin_restore_busy or editor.pending_plugin_entry.is_empty():
+		return
+	editor.plugin_restore_busy = true
+	await SingletonObject.ensure_graphics_running()
+	editor = _editor_from_ref(editor_ref)
+	if not is_instance_valid(editor):
+		return
+	editor.plugin_restore_busy = false
+	if editor.is_queued_for_deletion() or not editor.is_inside_tree():
+		return
+	_restore_graphics_panel(editor, GraphicsProjectEntry.for_restore(editor.pending_plugin_entry), install)
+
+
 ## Serialise a PLUGIN_SCENE editor into a project-file manifest entry (design §8.1).
 ##
 ## Dispatches the plugin's declared project_file.serialize_channel as an MCP tool call
@@ -311,7 +421,7 @@ static func _restore_graphics_editor(editor: Editor, entry: Dictionary) -> void:
 ##   - Plugin not running / connection unavailable → entry with plugin_unavailable:true.
 ##
 ## tab_title is the display name of the tab (taken from Tabs.get_tab_title).
-func _serialize_plugin_scene_editor(editor: Editor, tab_title: String) -> Dictionary:
+func _serialize_plugin_scene_editor(editor: Editor, tab_title: String, saved_panels: Array[Dictionary]) -> Dictionary:
 	var plugin_id: String = editor.plugin_id
 	var panel_name: String = editor.panel_name
 	var raw_editor_id = SingletonObject.registered_object_get_uuid(editor.associated_object)
@@ -335,11 +445,8 @@ func _serialize_plugin_scene_editor(editor: Editor, tab_title: String) -> Dictio
 			if editor.tracks_plugin_file_state(editor.file):
 				tab_state["__panel_state"] = panel_state.duplicate(true)
 				file_state["file_behind"] = editor.is_plugin_file_behind(panel_state)
-			# The tab's content is now in the project (owner ruling, bug
-			# 01a04bf0f16f): that IS a save for a plugin tab, so it stops
-			# reading as unsaved. The tab's own file is NOT written here —
-			# File → Save does that — so the file may lag the project.
-			editor.mark_plugin_scene_saved()
+			saved_panels.append({"editor": weakref(editor), "panel": weakref(panel_root),
+				"revision": editor.plugin_content_revision})
 
 	if def == null or def.project_file_serialize_channel.is_empty():
 		# No project_file hook declared for this plugin — skip MCP dispatch.
@@ -578,6 +685,9 @@ static func _ensure_plugins_running_for_entries(entries: Array) -> void:
 			plugins_needed[pid] = true
 
 	for pid: String in plugins_needed:
+		if pid == "graphics":
+			await SingletonObject.ensure_graphics_running()
+			continue
 		var def: PluginDefinition = db.get_by_id(pid)
 		if def == null:
 			push_warning(
@@ -721,7 +831,11 @@ func open_file(filename: String) -> void:
 	if PluginEditorRegistry.is_spreadsheet_extension("." + filename.get_extension()):
 		await SingletonObject.request_spreadsheet_gui("open", {"path": filename})
 		return
-	var opened: Dictionary = await SingletonObject.open_file_when_ready(filename)
+	var opened: Dictionary
+	if ImageViewer.supports_path(filename):
+		opened = await SingletonObject.open_image_interactively(filename)
+	else:
+		opened = await SingletonObject.open_file_when_ready(filename)
 	if not opened.get("ok", false):
 		SingletonObject.create_toast_notification(", ".join(PackedStringArray(opened.get("errors", []))), ToastNotification.Type.WARNING)
 

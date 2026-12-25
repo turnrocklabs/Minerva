@@ -45,6 +45,7 @@ const SERVER_NAME: String = "minerva"
 ## Session-wide tracking of iterative generation attempts (prevents bypass via new editors)
 var _session_iterative_attempts: int = 0
 var _session_attempts_reset_time: int = 0
+var session_iterative_epoch: int = 0
 
 ## Automatic tool management
 var tool_search_index: ToolSearchIndex = ToolSearchIndex.new()
@@ -244,15 +245,21 @@ func get_tool_count() -> int:
 func consume_session_iterative_attempt(reset_threshold_ms: int) -> int:
 	var current_time := Time.get_ticks_msec()
 	if current_time - _session_attempts_reset_time > reset_threshold_ms:
-		_session_iterative_attempts = 0
+		reset_session_iterative_attempts()
 	_session_iterative_attempts += 1
 	_session_attempts_reset_time = current_time
 	return _session_iterative_attempts
 
 
 func reset_session_iterative_attempts() -> void:
+	session_iterative_epoch += 1
 	_session_iterative_attempts = 0
 	_session_attempts_reset_time = Time.get_ticks_msec()
+
+
+func return_unused_iterative_attempt(epoch: int) -> void:
+	if epoch == session_iterative_epoch:
+		_session_iterative_attempts = maxi(0, _session_iterative_attempts - 1)
 
 
 ## Unregister all minerva tools

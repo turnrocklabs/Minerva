@@ -4,6 +4,7 @@ extends MenuBar
 
 const NudgeMCPClientScript := preload("res://Scripts/Services/MCP/Servers/NudgeMCPClient.gd")
 const MCPServerRunnerScript := preload("res://Scripts/Services/MCP/MCPServerRunner.gd")
+const PROJECT_EXPORT_AREA_ID := 1001
 
 var _server_runner = null
 
@@ -121,6 +122,7 @@ func _ready():
 	
 	%Project.add_child(package_submenu)
 	%Project.add_submenu_item("Package Project", package_submenu.name, 0)
+	project.add_item("Export Area", PROJECT_EXPORT_AREA_ID)
 	# Add the shortcut for the new project button
 	var new_project_shortcut = Shortcut.new()
 	var new_project_input_event = InputEventAction.new()
@@ -1338,7 +1340,12 @@ func _nudge_delete_current_tab() -> void:
 		)
 
 
-func _on_project_index_pressed(index):
+func _on_project_index_pressed(index: int) -> void:
+	if project.get_item_id(index) == PROJECT_EXPORT_AREA_ID:
+		var editor := SingletonObject.editor_pane.Tabs.get_current_tab_control() as Editor
+		if editor != null:
+			editor._on_export_area_button_pressed()
+		return
 	match index:
 		0:
 			# Create a new blank project
@@ -1426,7 +1433,9 @@ func _on_view_about_to_popup():
 
 func _on_file_about_to_popup():
 	var editor := SingletonObject.editor_pane.Tabs.get_current_tab_control() as Editor
-	var can_save: bool = editor != null and editor.type in [Editor.Type.TEXT, Editor.Type.GRAPHICS, Editor.Type.IMAGE_VIEWER]
+	var can_save := editor != null and editor.pending_plugin_entry.is_empty() \
+		and (editor.type in [Editor.Type.TEXT, Editor.Type.GRAPHICS, Editor.Type.IMAGE_VIEWER] \
+			or (editor.is_graphics_panel() and PluginScenePanelHost.can_export_image(editor.plugin_scene_root)))
 	%File.set_item_disabled(2, not can_save)
 	%File.set_item_disabled(3, not can_save)
 
@@ -1440,10 +1449,7 @@ func _on_project_about_to_popup() -> void:
 		%Project.set_item_disabled(2, true)
 		%Project.set_item_disabled(3, true)
 		
-	if SingletonObject.is_graphics_editor_open():
-		%Project.set_item_disabled(4, false)
-	else:
-		%Project.set_item_disabled(4, true)
+	project.set_item_disabled(project.get_item_index(PROJECT_EXPORT_AREA_ID), not SingletonObject.is_graphics_editor_open())
 
 #this function gets call when the mouse ers over the MenuBar
 #it has a timer so it doesn't execute all the time

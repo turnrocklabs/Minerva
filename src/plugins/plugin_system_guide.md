@@ -759,6 +759,7 @@ entries, and `PluginDependencyContract.parse`; it excludes nested `settings[]`,
 | `_on_panel_inject_toggle_changed` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_load_request` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_open_image` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
+| `_on_panel_insert_image` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_export_image` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_loaded` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |
 | `_on_panel_redo_request` | panel_hook | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#71-panel-lifecycle-hooks-full-list) |

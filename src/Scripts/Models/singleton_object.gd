@@ -1002,6 +1002,8 @@ func _register_plugin_editor_items(id: String) -> void:
 		if id == "sheets" and item_id == "new_minsheet":
 			_ensure_spreadsheet_recovery_item()
 			continue # The host recovery entry remains available when Sheets stops.
+		if id == "graphics" and item_id == "new_graphics":
+			continue # File > New provides this even when Graphics is missing.
 		var plugin_id_copy := id
 		var panel_name_copy := panel_name
 		var item_name_copy := item_name
@@ -1682,9 +1684,7 @@ func _init_creatable_items() -> void:
 	creatable_item_registry.register_item(
 		CreatableItemRegistry.CreatableItem.create(
 			"graphics", "Graphics Editor",
-			func():
-				is_graph = true
-				ep.add(Editor.Type.GRAPHICS),
+			request_graphics_gui,
 			null, 20
 		)
 	)
@@ -1935,11 +1935,117 @@ func _plugin_readiness() -> PluginReadiness:
 	return PluginReadiness.new(manager, registry)
 
 
+func graphics_installed() -> bool:
+	var manager: PluginManager = plugin_manager
+	var database: PluginDB = manager.get_db() if is_instance_valid(manager) else null
+	return database != null and database.get_by_id("graphics") != null
+
+
+func prefers_opening_images_in_graphics() -> bool:
+	return graphics_installed() and config_file.get_value("Graphics", "open_images_in_graphics", false) == true
+
+
+func open_image_interactively(path: String, unclaimed_svg: bool = false, still_open: Callable = Callable()) -> Dictionary:
+	var pane: EditorPane = editor_pane
+	if not is_instance_valid(pane) or (still_open.is_valid() and not still_open.call()):
+		return {"ok": false, "errors": ["The destination closed before the picture could open."]}
+	if prefers_opening_images_in_graphics() or (unclaimed_svg and graphics_installed()):
+		var viewer: Editor = null
+		for editor: Editor in pane.get_open_editors():
+			if editor.file != path:
+				continue
+			if editor.has_live_graphics_panel():
+				pane.focus_editor(editor)
+				return {"ok": true}
+			if editor.type == Editor.Type.IMAGE_VIEWER and editor.image_viewer.has_image():
+				viewer = editor
+		if viewer != null:
+			pane.focus_editor(viewer)
+			await pane.edit_viewed_image(viewer, still_open)
+			return {"ok": true}
+		var started := await ensure_graphics_running()
+		if not is_instance_valid(pane) or editor_pane != pane or not pane.is_inside_tree() \
+				or (still_open.is_valid() and not still_open.call()):
+			return {"ok": false, "errors": ["The destination closed before the picture could open."]}
+		if started.get("ok", false):
+			for editor: Editor in pane.get_open_editors():
+				if editor.file == path and editor.has_live_graphics_panel():
+					pane.focus_editor(editor)
+					return {"ok": true}
+			var created := create_plugin_editor({"plugin_id": "graphics", "editor_item_id": "new_graphics",
+				"tab_title": path.get_file(), "file_path": path})
+			if created.get("success", false):
+				return {"ok": true}
+	if unclaimed_svg:
+		if not is_instance_valid(pane) or editor_pane != pane or not pane.is_inside_tree():
+			return {"ok": false, "errors": ["The editor pane closed before the picture could open."]}
+		pane.add(Editor.Type.IMAGE_VIEWER, path)
+		return {"ok": true}
+	return await open_file_when_ready(path)
+
+
+var _graphics_start: MCPExecutionContext.Completion
+
+
+func ensure_graphics_running() -> Dictionary:
+	if not graphics_installed():
+		return {"ok": false, "error": "Install Graphics to use the Graphics editor."}
+	var manager: PluginManager = plugin_manager
+	if manager.get_plugin_status("graphics").get("ready", false):
+		return {"ok": true}
+	if _graphics_start != null:
+		var joined := _graphics_start
+		await joined.finished
+		return joined.result
+	var pending := MCPExecutionContext.Completion.new()
+	_graphics_start = pending
+	var status := manager.get_plugin_status("graphics")
+	var result := {"ok": true}
+	if status.get("state") not in [PluginDefinition.State.STARTING, PluginDefinition.State.RUNNING]:
+		result = await manager.start_plugin("graphics")
+	if result.get("ok", false):
+		result = await _plugin_readiness().wait_for_provider("graphics")
+	_graphics_start = null
+	pending.finish(result)
+	return result
+
+
+var _graphics_marketplace: Window
+
+func offer_graphics_install() -> void:
+	if is_instance_valid(_graphics_marketplace) and not _graphics_marketplace.is_queued_for_deletion():
+		_graphics_marketplace.grab_focus()
+		return
+	var scene: PackedScene = load("res://Scenes/MarketplaceBrowseDialog.tscn")
+	var dialog: MarketplaceBrowseDialog = scene.instantiate()
+	dialog.plugin_manager = plugin_manager
+	dialog.initial_plugin_id = "graphics"
+	_graphics_marketplace = dialog
+	get_tree().root.add_child(dialog)
+	dialog.popup_centered(Vector2i(820, 600))
+
+
+func request_graphics_gui() -> void:
+	if not graphics_installed():
+		offer_graphics_install()
+		return
+	var result := await create_plugin_editor_when_ready({"plugin_id": "graphics",
+		"editor_item_id": "new_graphics", "tab_title": "Graphics"})
+	if not result.get("success", false):
+		_notify_plugin_refusal(str(result.get("error", "Graphics could not open.")))
+
+
 func open_file_when_ready(path: String, action: String = "open", context: MCPExecutionContext = null) -> Dictionary:
 	return await _plugin_readiness().handoff_when_ready(_editor_handoff(), action, {"path": path}, context)
 
 
 func create_plugin_editor_when_ready(arguments: Dictionary, context: MCPExecutionContext = null) -> Dictionary:
+	if str(arguments.get("plugin_id", "")).strip_edges() == "graphics":
+		if context != null and context.is_stopped():
+			return context.stopped_result()
+		var started := await ensure_graphics_running()
+		if not started.get("ok", false):
+			return MCPToolUtils.error(str(started.get("error", "Graphics could not start.")))
 	var result := await _plugin_readiness().handoff_when_ready(_editor_handoff(), "create", arguments, context)
 	return _plugin_editor_result(result)
 
@@ -2653,10 +2759,8 @@ func is_editor_file_open() -> bool:
 	return false
 
 func is_graphics_editor_open() -> bool:
-	var editor: Editor = editor_container.editor_pane.Tabs.get_current_tab_control()
-	if editor is Editor and editor.type == Editor.Type.GRAPHICS:
-		return true
-	return false
+	var editor := editor_container.editor_pane.Tabs.get_current_tab_control() as Editor
+	return editor != null and editor.can_export_graphics_area()
 
 
 func is_notes_open() -> bool:# checks if a notes list exists

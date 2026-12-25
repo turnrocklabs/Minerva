@@ -140,6 +140,7 @@ const LEGACY_SPREADSHEET_TYPE: int = 6
 
 # Only an unavailable project tab keeps the original saved entry.
 var pending_plugin_entry: Dictionary = {}
+var plugin_content_revision := 0
 var plugin_restore_busy: bool = false
 
 enum Type {
@@ -570,6 +571,36 @@ func toggle(on: bool) -> void:
 	_note_check_button.button_pressed = on
 
 
+func is_graphics_panel() -> bool:
+	return type == Type.PLUGIN_SCENE and plugin_id == "graphics" and panel_name == "canvas"
+
+
+func has_live_graphics_panel() -> bool:
+	return is_graphics_panel() and is_inside_tree() and not is_queued_for_deletion() \
+		and pending_plugin_entry.is_empty() and is_instance_valid(plugin_scene_root) \
+		and plugin_scene_root.is_inside_tree() and plugin_scene_root.get_meta("_minerva_plugin_panel_load_ok", false) == true
+
+
+func reconnect_graphics_after_undo() -> void:
+	if not has_live_graphics_panel():
+		return
+	var manager: PluginManager = _get_plugin_manager_safe()
+	var panel := plugin_scene_root
+	if not PluginScenePanelHost.reconnect_mounted_panel(panel, manager, plugin_id, panel_name, self, plugin_panel_key):
+		return
+	var container: Control = panel.get_parent()
+	manager.register_live_panel(plugin_id, panel_name, panel.scene_file_path, container, panel, self, plugin_panel_key)
+	refresh_plugin_surface_actions()
+	if _note_check_button.button_pressed:
+		_note_check_button.set_pressed_no_signal(false)
+		toggle(true)
+
+
+func can_export_graphics_area() -> bool:
+	return (type == Type.GRAPHICS and is_instance_valid(graphics_editor)) \
+		or (has_live_graphics_panel() and plugin_scene_root.has_method("activate_export_region_tool"))
+
+
 func update_code_hightlighter(lang: String) -> CodeHighlighter:
 	var lang_keywords = SingletonObject.syntax_manager.get_syntax_for_language(lang)
 	var code_highlighter: = CodeHighlighter.new()
@@ -820,7 +851,7 @@ func show_project_placeholder(entry: Dictionary, reason: String, retry_callback:
 	get_node("VBoxContainer").add_child(placeholder)
 	remount_plugin_surface(placeholder)
 	pending_plugin_entry = entry.duplicate(true)
-	if not pending_plugin_entry.has("file"):
+	if not is_graphics_panel() and not pending_plugin_entry.has("file"):
 		pending_plugin_entry["file"] = ""
 
 
@@ -2315,6 +2346,7 @@ func is_plugin_file_behind(panel_state: Dictionary) -> bool:
 
 
 func mark_plugin_scene_changed() -> void:
+	plugin_content_revision += 1
 	_plugin_scene_modified = true
 	_plugin_file_behind = true
 	SingletonObject.UpdateUnsavedTabIcon.emit()
@@ -2454,6 +2486,8 @@ func _on_mic_button_pressed() -> void:
 
 ## Returns whether or not this editor instance can be turned into a [class Note] objects
 func _supports_note():
+	if is_graphics_panel() and not pending_plugin_entry.is_empty():
+		return false
 	return type in [Type.TEXT, Type.GRAPHICS, Type.PLUGIN_SCENE] or (type == Type.IMAGE_VIEWER and image_viewer.has_image())
 
 ## Creates a Note from this Editor.[br]
@@ -2818,9 +2852,12 @@ func _on_graphics_editor_changed() -> void:
 
 
 func _on_export_area_button_pressed() -> void:
-	var current_tab = SingletonObject.editor_pane.Tabs.get_current_tab_control()
-
-	if current_tab is Editor and current_tab.type == Editor.Type.GRAPHICS:
+	var current_tab := SingletonObject.editor_pane.Tabs.get_current_tab_control() as Editor
+	if current_tab == null or not current_tab.can_export_graphics_area():
+		return
+	if current_tab.is_graphics_panel():
+		current_tab.plugin_scene_root.call("activate_export_region_tool")
+	else:
 		current_tab.graphics_editor.activate_export_region_tool()
 
 

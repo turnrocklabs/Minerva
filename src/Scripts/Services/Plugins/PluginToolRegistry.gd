@@ -502,6 +502,21 @@ func _handle_tool_outcome_with_context(tool_name: String, args: Dictionary,
 	# (DCR 019f6c3d0e3d contract §2 — this also removes the backend-stopped
 	# failure mode for these tools).
 	if _get_tool_executor(plugin_id, tool_name) == "panel":
+		if plugin_id == "graphics" and tool_name in ["minerva_graphics_generate", "minerva_graphics_generate_iterative"] \
+				and plugin_manager != null and not plugin_manager.get_plugin_status(plugin_id).get("ready", false):
+			var original := _prepare_panel_call(plugin_id, tool_name, args)
+			if not original.get("ok", false):
+				var error_result: Dictionary = original.error_result
+				return ToolCallOutcome.from_error(error_result)
+			var started := await SingletonObject.ensure_graphics_running()
+			if context.is_stopped():
+				return ToolCallOutcome.from_error(context.stopped_result())
+			if not started.get("ok", false):
+				return ToolCallOutcome.failure(str(started.get("error", "Graphics could not start.")), "graphics_start_failed")
+			var current := _prepare_panel_call(plugin_id, tool_name, args)
+			if not current.get("ok", false) or not is_instance_valid(original.panel) or current.panel != original.panel:
+				return ToolCallOutcome.failure("The Graphics tab changed during startup.", "graphics_tab_changed")
+			registered_entry = _find_registered_entry(plugin_id, tool_name)
 		return await _handle_panel_tool_outcome(plugin_id, tool_name, args, context,
 			registered_entry)
 
@@ -752,6 +767,24 @@ func _prepare_panel_call(plugin_id: String, tool_name: String,
 	if editor_name.is_empty():
 		return {"ok": false, "error_result":
 			PluginErrors.editor_name_required(plugin_id, tool_name)}
+	var graphics_editors: Array[Editor] = []
+	if plugin_id == "graphics" and SingletonObject.editor_pane != null:
+		graphics_editors = SingletonObject.editor_pane.get_open_editors()
+		var exact: Array[Editor] = []
+		for editor: Editor in graphics_editors:
+			if editor.is_graphics_panel() and editor.plugin_panel_key == editor_name:
+				exact = [editor]
+				break
+			if editor.tab_title == editor_name:
+				exact.append(editor)
+		if exact.size() > 1:
+			return {"ok": false, "error_result": {"success": false, "error_code": "ambiguous_document_view",
+				"error": "Several editor tabs share this title. Use view_id from minerva_list_editors."}}
+		if not exact.is_empty():
+			if not exact[0].has_live_graphics_panel():
+				return {"ok": false, "error_result": {"success": false, "error_code": "graphics_tab_unavailable",
+					"error": "Open a live Graphics tab. Choose Retry if the saved tab is unavailable."}}
+			editor_name = exact[0].plugin_panel_key
 	var broker = _resolve_scene_panel_broker()
 	var resolved := PanelServices.resolve(editor_name, broker, [], true)
 	if not resolved.ok or resolved.panel == null:
@@ -764,8 +797,17 @@ func _prepare_panel_call(plugin_id: String, tool_name: String,
 	if owner_id != plugin_id:
 		return {"ok": false, "error_result":
 			PluginErrors.panel_not_owned(plugin_id, editor_name, owner_id)}
-	return {"ok": true, "args": args, "editor_name": editor_name,
+	var prepared := {"ok": true, "args": args, "editor_name": editor_name,
 		"broker": broker, "broker_bound": broker_bound, "panel": panel}
+	if plugin_id != "graphics":
+		return prepared
+	for editor: Editor in graphics_editors:
+		if editor.has_live_graphics_panel() and editor.plugin_scene_root == panel:
+			prepared["graphics_editor"] = editor
+			prepared["editor_name"] = editor.plugin_panel_key
+			return prepared
+	return {"ok": false, "error_result": {"success": false, "error_code": "graphics_tab_unavailable",
+		"error": "Open a live Graphics tab. Choose Retry if the saved tab is unavailable."}}
 
 
 func _panel_call_is_current(plugin_id: String, tool_name: String,
@@ -777,6 +819,10 @@ func _panel_call_is_current(plugin_id: String, tool_name: String,
 	if panel == null or not is_instance_valid(panel) \
 			or _resolve_scene_panel_broker() != prepared.broker:
 		return false
+	if plugin_id == "graphics":
+		var editor: Editor = prepared.get("graphics_editor")
+		if not is_instance_valid(editor) or not editor.has_live_graphics_panel() or editor.plugin_scene_root != panel:
+			return false
 	var broker = prepared.broker
 	if prepared.broker_bound:
 		if broker == null or not broker.has_method("get_panel_for_editor"):
@@ -847,8 +893,18 @@ func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dict
 	if not input_check.get("ok", false):
 		return ToolCallOutcome.from_error(ToolSchemaRuntime.input_failure(input_schema,
 			input_check, "Plugin tool arguments do not match its native MCP schema"))
-	var application: Dictionary = await _dispatch_prepared_panel_tool(plugin_id,
-		tool_name, prepared.args, prepared.panel, prepared.editor_name, context)
+	var iterative: bool = plugin_id == "graphics" and tool_name == "minerva_graphics_generate_iterative"
+	var dispatch_args: Dictionary = prepared.args
+	if iterative:
+		dispatch_args = dispatch_args.duplicate()
+	var dispatch := _dispatch_prepared_panel_tool.bind(plugin_id,
+		tool_name, dispatch_args, prepared.panel, prepared.editor_name, context)
+	var application: Dictionary
+	if iterative:
+		var still_current := _panel_call_is_current.bind(plugin_id, tool_name, registered_entry, prepared)
+		application = await _dispatch_graphics_iteration(dispatch_args, context, dispatch, still_current)
+	else:
+		application = await dispatch.call()
 	if context.is_stopped():
 		return ToolCallOutcome.from_error(context.stopped_result())
 	if not _panel_call_is_current(
@@ -879,6 +935,69 @@ func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dict
 			str(output_check.get("error", {}).get("code", "invalid_result")))
 	outcome.validated_structured_content = adapted.value
 	return outcome
+
+
+## Keep the limit and the next-chat attachment local to the Graphics tool.
+func _dispatch_graphics_iteration(args: Dictionary, context: ExecutionContext,
+		dispatch: Callable, still_current: Callable) -> Dictionary:
+	var manager: MCPManager = SingletonObject.mcp_manager
+	if manager == null or manager.minerva_server == null:
+		return {"success": false, "error": "Graphics iteration tracking is unavailable."}
+	var server: MinervaMCPServer = manager.minerva_server
+	var limit: int = SingletonObject.max_image_iterations
+	var admission := {"iteration": 0, "epoch": 0}
+	# The panel validates the action and inputs before asking to start a paid job.
+	args["_graphics_iteration_admission"] = func() -> Dictionary:
+		if context.is_stopped():
+			return context.stopped_result()
+		var attempt := server.consume_session_iterative_attempt(5 * 60 * 1000)
+		if attempt > limit:
+			server.reset_session_iterative_attempts()
+			return {"success": false, "iteration": attempt, "max_iterations": limit,
+				"error": "Maximum iterations (%d) reached for this session. Creating new editors will NOT bypass this limit. You must accept the current result or ask the user to increase the limit in settings." % limit}
+		admission.iteration = attempt
+		admission.epoch = server.session_iterative_epoch
+		return {}
+
+	var chats := SingletonObject.Chats
+	var history: ServiceHistory = null
+	if context.origin == "internal" and not context.caller_chat_id.is_empty() and is_instance_valid(chats):
+		history = chats.find_chat_by_id(context.caller_chat_id)
+	var turn_token := history.request_turn_token if history != null else -1
+	var result: Dictionary = await dispatch.call()
+	var image_value: Variant = result.get("_graphics_picture")
+	var picture: Image = image_value if image_value is Image else null
+	result.erase("_graphics_picture")
+	var iteration: int = admission.iteration
+	if iteration == 0:
+		return result
+	if result.get("error_code") in ["busy", "plugin_not_running"]:
+		var epoch: int = admission.epoch
+		server.return_unused_iterative_attempt(epoch)
+		return result
+	result["iteration"] = iteration
+	result["max_iterations"] = limit
+	result["image_visible"] = false
+	if not result.get("success", false) or context.is_stopped() or not still_current.call():
+		return result
+	result["message"] = "Image generation complete (iteration %d/%d). The picture is in the Graphics tab." % [iteration, limit]
+	if picture == null or picture.is_empty() or history == null or history.provider == null \
+			or not is_instance_valid(chats) or chats.find_chat_by_id(context.caller_chat_id) != history \
+			or SingletonObject.is_cancelled(context.caller_chat_id):
+		return result
+	var turn := chats._turn_report(history, turn_token)
+	if turn == null or turn.tool_loop_tracker != context.loop_tracker:
+		return result
+	var note := Note.create_image_note("Graphics iteration", picture, "", "", false)
+	var wrapped: Variant = history.provider.wrap_memory(note)
+	note.free()
+	var wrapped_fields: Dictionary = wrapped if wrapped is Dictionary else {}
+	if wrapped is Image or not wrapped_fields.is_empty():
+		turn.graphics_pictures.append(wrapped)
+		result["image_visible"] = true
+		var guidance := "This is the final iteration." if iteration == limit else "Refine the prompt if needed."
+		result["message"] += " Evaluate the attached picture against: %s. %s" % [args.get("criteria", ""), guidance]
+	return result
 
 
 func _dispatch_prepared_panel_tool(plugin_id: String, tool_name: String, args: Dictionary,

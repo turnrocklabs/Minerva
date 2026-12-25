@@ -414,31 +414,33 @@ func _on_files_dropped(files: PackedStringArray) -> void:
 	var registry: PluginEditorRegistry = SingletonObject.plugin_editor_registry
 	# Every file in one drop has the same destination, even as tabs are added.
 	var destination: TabContainer = pane.Tabs
-	var target: Editor = destination.get_current_tab_control() if destination.get_tab_count() > 0 else null
+	var target := destination.get_current_tab_control() as Editor
 	var had_target := target != null
+	var still_open := func() -> bool:
+		return is_instance_valid(pane) and SingletonObject.editor_pane == pane \
+			and is_instance_valid(destination) and pane.Tabs == destination and destination.is_inside_tree() \
+			and (not had_target or (is_instance_valid(target) and target.is_inside_tree() and target.get_parent() == destination))
 	for file: String in files:
 		# Readiness can suspend the previous file while the user closes/replaces its destination.
-		if (not is_instance_valid(pane) or SingletonObject.editor_pane != pane
-				or not is_instance_valid(destination) or pane.Tabs != destination or not destination.is_inside_tree()
-				or (had_target and (not is_instance_valid(target) or not target.is_inside_tree() or target.get_parent() != destination))):
+		if not still_open.call():
 			SingletonObject.create_toast_notification("Drop target closed; remaining files skipped", ToastNotification.Type.WARNING, false)
 			return
 		var extension := file.get_extension().to_lower()
 		var image_path: bool = ImageViewer.supports_path(file)
-		var has_claim: bool = not registry.resolve_file("." + extension).is_empty()
-		if target != null and target.type == Editor.Type.GRAPHICS and (image_path or (extension == "svg" and not has_claim)):
+		var has_claim := registry != null and not registry.resolve_file("." + extension).is_empty()
+		if target != null and target.has_live_graphics_panel() \
+				and (image_path or (extension == "svg" and not has_claim)):
 			var image := Image.load_from_file(file)
-			if image == null or image.is_empty():
-				target.graphics_editor.display_message("Cannot open image", "Minerva could not read %s." % file.get_file())
-			else:
-				target.graphics_editor.create_new_image_layer(file.get_file(), image)
-		elif target == null or has_claim or (image_path and target.type == Editor.Type.IMAGE_VIEWER):
-			await _open_dropped_files(PackedStringArray([file]))
+			if image == null or image.is_empty() or not PluginScenePanelHost.insert_image(target.plugin_scene_root, image, file.get_file()):
+				SingletonObject.create_toast_notification("Could not add the picture to Graphics.", ToastNotification.Type.WARNING)
+		elif target == null or has_claim or (image_path and (target.type == Editor.Type.IMAGE_VIEWER \
+				or SingletonObject.prefers_opening_images_in_graphics())):
+			await _open_dropped_files(PackedStringArray([file]), still_open)
 		elif not image_path and extension != "svg" and extension not in SingletonObject.supported_text_formats:
-			await _open_dropped_files(PackedStringArray([file]))
+			await _open_dropped_files(PackedStringArray([file]), still_open)
 
 
-func _open_dropped_files(files: PackedStringArray) -> void:
+func _open_dropped_files(files: PackedStringArray, still_open: Callable = Callable()) -> void:
 	var pane: EditorPane = SingletonObject.editor_pane
 	var registry: PluginEditorRegistry = SingletonObject.plugin_editor_registry
 	for file: String in files:
@@ -446,14 +448,14 @@ func _open_dropped_files(files: PackedStringArray) -> void:
 		if PluginEditorRegistry.is_spreadsheet_extension("." + extension):
 			await SingletonObject.request_spreadsheet_gui("open", {"path": file})
 			continue
-		var claim := registry.resolve_file("." + extension)
+		var claim := registry.resolve_file("." + extension) if registry != null else {}
 		var result: Dictionary = {"ok": true}
 		if ImageViewer.supports_path(file):
-			pane.add(Editor.Type.IMAGE_VIEWER, file, file.get_file())
+			result = await SingletonObject.open_image_interactively(file, false, still_open)
 		elif not claim.is_empty():
 			result = await SingletonObject.open_file_when_ready(file)
 		elif extension == "svg":
-			pane.add(Editor.Type.GRAPHICS, file, file.get_file())
+			result = await SingletonObject.open_image_interactively(file, true, still_open)
 		elif extension in SingletonObject.supported_text_formats:
 			pane.add(Editor.Type.TEXT, file, file.get_file())
 		else:

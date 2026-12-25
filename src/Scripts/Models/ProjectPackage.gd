@@ -108,8 +108,8 @@ func save_package(
 		var editor_file: Dictionary
 
 		for j in range(data["Editors"].size()):
-			var e_data = data["Editors"][j]
-			if e_data["file"] == fa.get_path():
+			var e_data: Dictionary = data["Editors"][j]
+			if e_data.get("file", "") == fa.get_path():
 				editor_file = e_data
 		
 		if not editor_file:
@@ -219,8 +219,12 @@ func unpack(files_destination: String, project_destination: String) -> int:
 	var editors: Array = project_data[editor_files_key]
 
 	for i in range(editors.size()):
-		var pkg_path: = str(editors[i]["file"])
-		var buffer: = reader.read_file("%s/%s" % [pkg_base_dir, pkg_path])
+		var editor: Dictionary = editors[i]
+		var pkg_path := str(editor.get("file", ""))
+		var bundled_path := "%s/%s" % [pkg_base_dir, pkg_path]
+		if pkg_path.is_empty() or not reader.file_exists(bundled_path):
+			continue
+		var buffer := reader.read_file(bundled_path)
 
 		var write_path: = "%s/%s" % [files_destination, pkg_path]
 
