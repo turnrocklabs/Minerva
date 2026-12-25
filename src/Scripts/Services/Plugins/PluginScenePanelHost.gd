@@ -335,6 +335,12 @@ static func save_file(editor: Object, path: String, broker: Object) -> Dictionar
 	var buffer := DocumentIdentity.buffer_for(editor, broker)
 	if buffer != null:
 		return DocumentRegistry.get_instance().save_buffer_as(buffer, path)
+	var manager: PluginManager = _get_plugin_manager()
+	var database: PluginDB = manager.get_db() if manager != null else null
+	var definition: PluginDefinition = database.get_by_id(str(editor.get("plugin_id"))) if database != null else null
+	var panel := _get_panel_def(definition, str(editor.get("panel_name")))
+	if panel.get("render_mode") == "paired_dsl":
+		return {"ok": false, "error": "This view is no longer connected to its source file, so nothing was saved. Open the source file again and save it there."}
 	var payload: Variant = invoke_save(editor.plugin_scene_root, {})
 	if not payload is Dictionary:
 		return {"ok": false, "error": "Plugin panel must return a Dictionary save payload."}
