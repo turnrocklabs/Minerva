@@ -12,8 +12,8 @@ extends RefCounted
 ##   2. Locate the typed panel dict from PluginDefinition.ui_panels (typed entries).
 ##   3. Validate panel kind == "godot_scene" and required fields present.
 ##   4. _resolve_plugin_relative_path: canonicalise + escape check.
-##   5. Validate each declared script with ResourceLoader (CACHE_MODE_IGNORE_DEEP).
-##   6. Load .tscn with ResourceLoader (CACHE_MODE_IGNORE_DEEP).
+##   5. Preflight and validate each declared script (CACHE_MODE_REUSE).
+##   6. Load a fresh .tscn while reusing its dependencies (CACHE_MODE_IGNORE).
 ##   7. _audit_packed_scene: walk internal resource table, reject unlisted scripts.
 ##   8. Instantiate; root must be a Control.
 ##   9. add_child + layout anchors.
@@ -179,15 +179,15 @@ static func instantiate_into(
 				"Restart Minerva if this plugin was updated while the app was running.") % abs_path))
 
 	# -----------------------------------------------------------------------
-	# Step 6: Load the scene after stale-source preflight. IGNORE_DEEP applies
-	# to ResourceLoader dependencies but does not clear GDScript's path cache.
+	# Step 6: Load the scene after stale-source preflight. Preserve the script
+	# objects that may still be running in the plugin's other tabs.
 	# -----------------------------------------------------------------------
 	if not FileAccess.file_exists(entry_scene_abs):
 		return _mount_placeholder(vbox,
 			"[PluginScenePanelHost] entry_scene not found: '%s'" % entry_scene_abs)
 
 	var packed: PackedScene = ResourceLoader.load(
-		entry_scene_abs, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
+		entry_scene_abs, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
 	if packed == null:
 		return _mount_placeholder(vbox,
 			"[PluginScenePanelHost] Failed to load PackedScene: '%s'" % entry_scene_abs)
@@ -313,12 +313,12 @@ static func _record_script_generation(path: String) -> void:
 
 
 ## Load one declared script and reject the non-null GDScript objects Godot
-## returns after a compile failure. IGNORE_DEEP refreshes ResourceLoader
-## dependencies, but does not bypass GDScript's own path cache.
+## returns after a compile failure. Preflight has already checked the source.
+## Reusing its compiled script preserves other panels' suspended calls.
 ## Kept public for focused loader regression tests.
 static func _load_valid_script(path: String) -> Script:
 	var resource: Resource = ResourceLoader.load(
-		path, "GDScript", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
+		path, "GDScript", ResourceLoader.CACHE_MODE_REUSE)
 	if resource == null or not resource is Script:
 		return null
 	var script := resource as Script
