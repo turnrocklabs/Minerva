@@ -1,19 +1,27 @@
 class_name ProjectMenu
 extends Control
 
-# Whether the user selected the file or closed the dialog this signal is emitted
-signal save_as_dialog_exited()
+# Closing after Save depends on the write result, which can arrive after the dialog closes.
+signal save_as_dialog_exited(saved: bool)
 
 var save_path: String
 var last_save_path: String
 var _opening_project := false
 var _quitting := false
+var _saving_before_quit := false
+var _exit_during_save_dialog: ConfirmationDialog
 
 
 func _project_open_in_progress() -> bool:
 	if _opening_project:
 		SingletonObject.create_toast_notification("Wait for the project to finish opening.", ToastNotification.Type.WARNING)
 	return _opening_project
+
+func _project_change_blocked() -> bool:
+	if _saving_before_quit:
+		SingletonObject.create_toast_notification("Wait for the project to finish saving.", ToastNotification.Type.WARNING)
+		return true
+	return _project_open_in_progress()
 
 func _clear_notes_container(container: NotesContainer) -> void:
 	if not container:
@@ -30,7 +38,7 @@ func update_last_save_path(new_path: String) -> void:
 # _new_project empties all the tabs and lists currently stored as notes or chats.
 # it also blanks out the save file variable to force a save_as
 func _new_project():
-	if _project_open_in_progress():
+	if _project_change_blocked():
 		return
 	# Clear all service histories
 	SingletonObject.ChatList.clear()
@@ -70,28 +78,24 @@ func _new_project():
 
 func open_project(path: = ""):
 	if path.is_empty():
+		if _project_change_blocked():
+			return
 		%fdgOpenProject.title = "Open a Project File"
 		%fdgOpenProject.popup_centered(Vector2i(800, 600))
 		return
 	
 	open_project_given_path(path)
 
-# This function can be awaited, which will resolve when the dialog is exited on 'file_selected' or 'canceled'
-func save_project_as(file=""):
+func save_project_as(file: String = "") -> bool:
 	if _project_open_in_progress():
-		return
+		return false
 	if file == "":
 		if SingletonObject.last_saved_path != "":
 			%fdgSaveAs.current_path = SingletonObject.last_saved_path
 		%fdgSaveAs.popup_centered(Vector2i(800, 600))
-
-		(%fdgSaveAs as FileDialog).file_selected.connect(func(_p): save_as_dialog_exited.emit())
-		(%fdgSaveAs as FileDialog).canceled.connect(func(): save_as_dialog_exited.emit())
-		
-		await save_as_dialog_exited
-	else:
-		save_path=file
-		save_project()
+		return (await save_as_dialog_exited) == true
+	save_path = file
+	return await save_project()
 
 func package_project():
 	if _project_open_in_progress():
@@ -133,36 +137,31 @@ func save_unsaved_editors() -> void:
 	
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
-func save_project():
+func save_project() -> bool:
 	if _project_open_in_progress():
-		return
+		return false
 	await save_unsaved_editors()
 	if _project_open_in_progress():
-		return
+		return false
 
 	if save_path == null or save_path == "":
-		await save_project_as()
-		return
+		return await save_project_as()
 	
 	var destination := save_path
 	var saved_panels: Array[Dictionary] = []
 	var proj_data := await serialize_project(saved_panels)
 	# Quitting frees closed tabs, which can cut serialization short and leave tabs out.
 	if _quitting or _project_open_in_progress() or destination != save_path:
-		return
+		return false
 
 	var file := FileAccess.open(destination, FileAccess.WRITE)
 	if file == null:
 		SingletonObject.ErrorDisplay("Could not save project", "Minerva could not open the project file for writing.")
-		return
-	var stored := file.store_line(JSON.stringify(proj_data, "\t"))
-	var wrote := file.get_error() == OK
-	file.flush()
-	var flushed := file.get_error() == OK
-	file.close()
-	if not stored or not wrote or not flushed:
+		return false
+	var project_bytes := (JSON.stringify(proj_data, "\t") + "\n").to_utf8_buffer()
+	if not DiskAccess.store_verified(file, project_bytes):
 		SingletonObject.ErrorDisplay("Could not save project", "Minerva could not write the project file.")
-		return
+		return false
 	for saved: Dictionary in saved_panels:
 		var editor_ref: WeakRef = saved.editor
 		var panel_ref: WeakRef = saved.panel
@@ -183,6 +182,7 @@ func save_project():
 	SingletonObject.save_state(true)
 	SingletonObject.updated_save_state.emit(save_path.get_file(), true)
 	SingletonObject.UpdateUnsavedTabIcon.emit()
+	return true
 
 func save_editor_panes(skip_selecting_items: bool = false) -> bool:
 	var unsaved_editors = SingletonObject.editor_container.editor_pane.unsaved_editors()
@@ -454,16 +454,25 @@ func _initialize_notes_pane():
 #endregion Serialize/Deserialize Project
 
 func close_project():
-	if _project_open_in_progress():
+	if _project_change_blocked():
 		return
 	save_project()
 	_new_project()
 
 # Called when the node enters the scene tree for the first time.
-func _ready():
+func _ready() -> void:
 	get_tree().set_auto_accept_quit(false)
 	(%ExitConfirmationDialog as ConfirmationDialog).add_button("Exit", true, "exit")
+	# Keep this prompt independent of the editor selection used by the active save.
+	_exit_during_save_dialog = ConfirmationDialog.new()
+	_exit_during_save_dialog.title = "Save in progress"
+	_exit_during_save_dialog.dialog_text = "The project is still saving. Exit without waiting?"
+	_exit_during_save_dialog.ok_button_text = "Exit"
+	_exit_during_save_dialog.exclusive = false
+	_exit_during_save_dialog.confirmed.connect(_quit)
+	add_child(_exit_during_save_dialog)
 	
+	(%fdgSaveAs as FileDialog).canceled.connect(func() -> void: save_as_dialog_exited.emit(false))
 	var hbox_save_as: HBoxContainer = %fdgSaveAs.get_vbox().get_child(0)
 	hbox_save_as.set("theme_override_constants/separation", 14)
 	
@@ -484,11 +493,11 @@ func _ready():
 
 #region FDG Dialog
 
-func _on_fdg_save_as_file_selected(path):
-	if _project_open_in_progress():
-		return
-	self.save_path = path
-	self.save_project()
+func _on_fdg_save_as_file_selected(path: String) -> void:
+	var saved := false
+	if not path.is_empty():
+		saved = await save_project_as(path)
+	save_as_dialog_exited.emit(saved)
 
 func _on_fdg_open_project_file_selected(path):
 	open_project_given_path(path)
@@ -506,7 +515,7 @@ func _on_open_recent_project_selected(project_name: String):
 		SingletonObject.ErrorDisplay("Project file not found", "The project was not found at the saved path.\nMaybe it was moved or deleted")
 
 func open_project_given_path(project_path: String) -> int:
-	if _project_open_in_progress():
+	if _project_change_blocked():
 		return ERR_BUSY
 	var proj_file = FileAccess.open(project_path, FileAccess.READ)
 	
@@ -551,7 +560,10 @@ func open_project_given_path(project_path: String) -> int:
 
 func _notification(what):
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _quitting:
-		if await save_editor_panes():
+		if _saving_before_quit:
+			_exit_during_save_dialog.popup_centered()
+			_exit_during_save_dialog.get_cancel_button().grab_focus()
+		elif await save_editor_panes():
 			_quit()
 
 
@@ -571,11 +583,13 @@ func _on_exit_confirmation_dialog_canceled():
 	item_list.clear()
 	%ExitConfirmationDialog.hide()
 
-func _on_exit_confirmation_dialog_confirmed():
-	if _project_open_in_progress():
-		return
-	await self.save_project()
-	_quit()
+func _on_exit_confirmation_dialog_confirmed() -> void:
+	_saving_before_quit = true
+	var saved := await save_project()
+	_saving_before_quit = false
+	_exit_during_save_dialog.hide()
+	if saved:
+		_quit()
 
 func _on_exit_confirmation_dialog_custom_action(action: StringName):
 	if action == "exit":
