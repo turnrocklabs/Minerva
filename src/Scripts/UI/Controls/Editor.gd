@@ -27,14 +27,11 @@ extends Control
 # Lazy scene refs. Defer each load until the static is read so that
 # class-load time doesn't trigger compilation of every script referenced from
 # these .tscn files — which fails in script-only headless mode where the
-# project's autoloads (SingletonObject, MediaGen, etc.) are not available. Do
+# project's autoloads (SingletonObject, etc.) are not available. Do
 # not retain scenes statically: Editor.tscn owns this script.
 
 static var editor_scene: PackedScene:
 	get: return load("res://Scenes/Editor.tscn")
-
-static var graphics_editor_scene: PackedScene:
-	get: return load("res://Scenes/GraphicsEditorV2.tscn")
 
 static var image_viewer_scene: PackedScene:
 	get: return load("res://Scenes/ImageViewer.tscn")
@@ -75,7 +72,6 @@ var video_player: VideoPlayer:
 		get_node("%VBoxContainer").add_child(value)
 
 var code_edit: EditorCodeEdit
-var graphics_editor: GraphicsEditorV2
 var image_viewer: ImageViewer
 ## The caller supplies graphics layers instead of loading the linked file.
 var has_project_graphics: bool = false
@@ -117,7 +113,6 @@ var plugin_chrome_suppress: Array[String] = []
 @onready var code_syntax_button: IconsButton = $VBoxContainer/ButtonsHBoxContainer/CodeSyntaxButton
 @onready var find_button: IconsButton = %FindButton
 @onready var reload_button: IconsButton = %reloadButton
-@onready var export_area_button: IconsButton = %ExportAreaButton
 
 #this are control noes for the Ctrl+F UI
 @onready var find_string_container: HBoxContainer = %FindStringContainer
@@ -146,7 +141,7 @@ var plugin_restore_busy: bool = false
 enum Type {
 	UNAVAILABLE = -1,
 	TEXT = 0,
-	GRAPHICS = 1,
+	GRAPHICS = 1,  ## Reserved for built-in Graphics entries in older projects.
 	VIDEO = 2,
 	PACKAGE = 3,
 	LOGS = 4,
@@ -381,7 +376,7 @@ func mount_plugin_scene(manager: PluginManager) -> void:
 
 
 
-static func create(type_: Type, file_ = null, name_ = null, associated_object_ = null, initial_setup: = true) -> Editor:
+static func create(type_: Type, file_ = null, name_ = null, associated_object_ = null, _initial_setup: = true) -> Editor:
 	var editor = editor_scene.instantiate()
 	editor.type = type_
 	editor.associated_object = associated_object_
@@ -431,20 +426,6 @@ static func create(type_: Type, file_ = null, name_ = null, associated_object_ =
 				new_code_edit.syntax_highlighter = code_highlighter
 			
 			editor.code_edit = new_code_edit
-		Editor.Type.GRAPHICS:
-			var new_graphics_editor: GraphicsEditorV2 = graphics_editor_scene.instantiate()
-			new_graphics_editor.size_flags_vertical = SizeFlags.SIZE_EXPAND_FILL
-			
-			if initial_setup:
-				new_graphics_editor.ready.connect(new_graphics_editor.setup)
-			new_graphics_editor.graphics_editor_changed.connect(editor._on_graphics_editor_changed)
-			# new_graphics_editor.masking_color = Color(0.25098, 0.227451, 0.243137, 0.6)
-			#new_graphics_editor.changed.connect(editor._on_editor_changed)
-			vbox_container.add_child(new_graphics_editor)
-			editor.graphics_editor = new_graphics_editor
-			## TODO: Implement changed signal for graphics 
-			
-		# editor.get_node("%GraphicsEditor").changed.connect(editor._on_editor_changed)
 		Editor.Type.IMAGE_VIEWER:
 			var viewer: ImageViewer = image_viewer_scene.instantiate()
 			vbox_container.add_child(viewer)
@@ -597,8 +578,7 @@ func reconnect_graphics_after_undo() -> void:
 
 
 func can_export_graphics_area() -> bool:
-	return (type == Type.GRAPHICS and is_instance_valid(graphics_editor)) \
-		or (has_live_graphics_panel() and plugin_scene_root.has_method("activate_export_region_tool"))
+	return has_live_graphics_panel() and plugin_scene_root.has_method("activate_export_region_tool")
 
 
 func update_code_hightlighter(lang: String) -> CodeHighlighter:
@@ -658,9 +638,6 @@ func _ready():
 	if file:
 		match type:
 			Type.TEXT: _load_text_file(file)
-			Type.GRAPHICS:
-				if not has_project_graphics:
-					_load_graphics_file(file)
 			Type.IMAGE_VIEWER: image_viewer.open_file(file)
 			Type.VIDEO: video_player.video_path = file
 			Type.KANBAN: _load_kanban_file(file)
@@ -669,7 +646,7 @@ func _ready():
 				if not has_project_graphics:
 					load_plugin_scene_file(file)
 
-	_note_check_button.disabled = type not in [Type.TEXT, Type.GRAPHICS, Type.IMAGE_VIEWER,
+	_note_check_button.disabled = type not in [Type.TEXT, Type.IMAGE_VIEWER,
 		Type.KANBAN, Type.LOGS, Type.VIDEO_EDITOR, Type.ACTIVITY_LOG, Type.WEBVIEW, Type.PLUGIN_SCENE]
 	
 	#set the text formats that are supported we add a "*" to the start of every ext
@@ -699,7 +676,6 @@ func _ready():
 		autowrap_button.show()
 		%PreviewButton.show()
 		%PreviewButton.pressed.connect(_preview_text)
-		export_area_button.hide()
 		toggle_autowrap()
 		_init_annotation_host()
 	elif self.type == Type.LOGS:
@@ -741,7 +717,6 @@ func _ready():
 		find_button.hide()
 		%btnApplyDiff.hide()
 		reload_button.hide()
-		export_area_button.hide()
 		$VBoxContainer/Control.hide()
 		$VBoxContainer/FillerControl3.hide()
 		if type == Type.IMAGE_VIEWER:
@@ -749,7 +724,7 @@ func _ready():
 	elif self.type == Type.PLUGIN_SCENE:
 		# Cycle 1 R2: PLUGIN_SCENE tabs participate in the editor-tab chrome
 		# contract. Hide controls that don't apply to plugin scenes (mic, find,
-		# autowrap, code-syntax, apply-diff, reload, export-region) but KEEP
+		# autowrap, code-syntax, apply-diff, reload) but KEEP
 		# the right-three actions (Save All / Save / Turn-into-Note) and the
 		# inject toggle visible by default. Plugin manifest's chrome.suppress
 		# field selectively hides any of those four; save_mode == "none"
@@ -762,7 +737,6 @@ func _ready():
 		find_button.hide()
 		%btnApplyDiff.hide()
 		reload_button.hide()
-		export_area_button.hide()
 		_apply_plugin_chrome_visibility()
 		_apply_plugin_chrome_actions()
 		call_deferred("_try_mount_plugin_annotation_dock")
@@ -773,7 +747,6 @@ func _ready():
 		find_button.hide()
 		%btnApplyDiff.hide()
 		reload_button.hide()
-		export_area_button.show()
 		
 		mic_button.queue_free()
 		autowrap_button.queue_free()
@@ -783,10 +756,7 @@ func _ready():
 		jump_to_line_panel.queue_free()
 		%btnApplyDiff.queue_free()
 		reload_button.queue_free()
-		
-		if export_area_button:
-			SingletonObject.editor_pane.Tabs.tab_changed.connect(_on_tab_connect)
-	
+
 	if type == Type.TEXT:
 		text_is_smaller.pressed.connect(_on_close_warrning.bind(text_is_smaller))
 		text_is_incoplete.pressed.connect(_on_close_warrning.bind(text_is_incoplete))
@@ -1248,7 +1218,7 @@ func paired_web_source() -> Editor:
 ## host.editors.export bypass host.documents.get_state.
 func export_formats() -> PackedStringArray:
 	var formats := PackedStringArray()
-	if (type == Type.GRAPHICS and graphics_editor != null) or (type == Type.IMAGE_VIEWER and image_viewer.has_image()) \
+	if (type == Type.IMAGE_VIEWER and image_viewer.has_image()) \
 			or PluginScenePanelHost.can_export_image(plugin_scene_root):
 		formats.append("png")
 	return formats
@@ -1261,19 +1231,11 @@ func export_formats() -> PackedStringArray:
 ## host.editors.export wraps this with audit + base64 encoding. Subclasses
 ## (or this base for known kinds) populate the bytes; the broker does NOT
 ## care which editor implementation produced them.
-##
-## NOTE: this is awaited because GraphicsEditorV2.compose_final_image() is
-## async (it can wait on multiple frames for layer compositing).
 func export_to_format(format: String) -> Dictionary:
 	if format != "png":
 		return {"success": false, "error_code": "format_not_supported"}
 	var image: Image
-	if type == Type.GRAPHICS and graphics_editor != null:
-		image = await graphics_editor.compose_final_image()
-		if image == null or image.is_empty():
-			return {"success": false, "error_code": "format_not_supported",
-				"detail": "graphics editor produced no composable image"}
-	elif type == Type.IMAGE_VIEWER and image_viewer.has_image():
+	if type == Type.IMAGE_VIEWER and image_viewer.has_image():
 		image = image_viewer.image
 	elif type == Type.PLUGIN_SCENE:
 		image = PluginScenePanelHost.export_image(plugin_scene_root)
@@ -1393,17 +1355,6 @@ func _set_code_edit_text_from_buffer(new_text: String) -> void:
 ## text into code_edit if it differs.
 func _on_buffer_text_changed(new_text: String, _new_version: int) -> void:
 	_set_code_edit_text_from_buffer(new_text)
-
-
-func _load_graphics_file(filename: String) -> void:
-	var image := Image.load_from_file(filename)
-	if image == null or image.is_empty():
-		graphics_editor.display_message("Cannot open image", "Minerva could not read %s." % filename)
-		return
-	graphics_editor.create_new_image_layer(filename.get_file().get_basename(), image)
-	#_file_saved = true
-	#SingletonObject.UpdateUnsavedTabIcon.emit()
-	# %SaveButton.disabled = false
 
 
 func _load_kanban_file(filename: String) -> void:
@@ -1592,14 +1543,14 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 			return false
 		return await source.prompt_close(show_save_file_dialog, new_entry, open_in_this_path)
 	var untitled_extension := source_extension() if type == Type.TEXT and file.is_empty() and _document_buffer != null else ""
-	var guarded_save := type in [Type.PLUGIN_SCENE, Type.GRAPHICS, Type.IMAGE_VIEWER] or not untitled_extension.is_empty()
+	var guarded_save := type in [Type.PLUGIN_SCENE, Type.IMAGE_VIEWER] or not untitled_extension.is_empty()
 	if guarded_save:
 		if _plugin_save_prompt_busy:
 			return false
 		_plugin_save_prompt_busy = true
 		_file_saved = false
 	var plugin_image := PluginScenePanelHost.can_export_image(plugin_scene_root)
-	if (type == Type.GRAPHICS or plugin_image) and not file.is_empty() and not ImageViewer.can_write(file):
+	if plugin_image and not file.is_empty() and not ImageViewer.can_write(file):
 		new_entry = true
 	if type == Type.PLUGIN_SCENE and not plugin_image:
 		if not file.is_empty() and not PluginScenePanelHost.accepts_save_path(file, plugin_native_save_extensions):
@@ -1609,7 +1560,7 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 		$FileDialog.current_path = open_in_this_path
 	
 	match type:
-		Type.GRAPHICS, Type.IMAGE_VIEWER:
+		Type.IMAGE_VIEWER:
 			_set_image_save_filters(new_entry)
 		Type.KANBAN:
 			$FileDialog.filters = PackedStringArray(["*.minkb ; Minerva Kanban"])
@@ -1648,7 +1599,7 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 				var destination_dialog: FileDialog = $FileDialog
 				destination_dialog.filters = PackedStringArray(["*" + untitled_extension + " ; Plugin file"])
 				line_edit.text = tab_title.trim_suffix(" (source)").trim_suffix(untitled_extension) + untitled_extension
-		elif type in [Type.GRAPHICS, Type.IMAGE_VIEWER] or plugin_image:
+		elif type == Type.IMAGE_VIEWER or plugin_image:
 			line_edit.text = tab_title if ImageViewer.can_write(tab_title) else tab_title.get_basename() + ".png"
 		elif type != Type.PLUGIN_SCENE or plugin_native_save_extensions.is_empty():
 			line_edit.text = tab_title
@@ -1716,7 +1667,7 @@ func save():
 		return
 	if associated_object is Note and associated_object.file:
 		var save_path: String = file if not file.is_empty() else associated_object.file
-		var image_editor := type == Type.GRAPHICS or PluginScenePanelHost.can_export_image(plugin_scene_root)
+		var image_editor := PluginScenePanelHost.can_export_image(plugin_scene_root)
 		if image_editor and not ImageViewer.can_write(save_path):
 			await prompt_close(true, true, save_path.get_base_dir())
 		else:
@@ -1764,19 +1715,6 @@ func get_saved_state() -> int:
 			if not (file or is_instance_valid(associated_object)) and code_edit.text == code_edit.saved_content:
 				state |= FILE_SAVED | ASSOCIATED_OBJECT_SAVED
 
-		Type.GRAPHICS:
-			# if there's no graphics editor, even tho that's the type, just return all saved states
-			if not graphics_editor: state |= FILE_SAVED | ASSOCIATED_OBJECT_SAVED
-
-			if file and graphics_editor.saved:
-				state |= FILE_SAVED
-
-			elif associated_object and graphics_editor.saved:
-				if associated_object is Note:
-					state |= ASSOCIATED_OBJECT_SAVED
-
-				else:
-					state |= ASSOCIATED_OBJECT_SAVED
 		Type.LOGS:
 			if logs_viewer and logs_viewer.is_saved():
 				state |= FILE_SAVED | ASSOCIATED_OBJECT_SAVED
@@ -1891,17 +1829,6 @@ func save_file_to_disc(path: String) -> bool:
 			code_edit.saved_content = code_edit.text
 			_save_annotations_sidecar(path)
 
-		Type.GRAPHICS:
-			if not ImageViewer.can_write(path):
-				return await prompt_close(true, true, path.get_base_dir())
-			var image: Image = await graphics_editor.compose_final_image()
-			var image_save_error: Error = ImageViewer.write_image(image, path)
-			if image_save_error != OK:
-				graphics_editor.saved = false
-				SingletonObject.ErrorDisplay("Couldn't save image", error_string(image_save_error))
-				SingletonObject.UpdateUnsavedTabIcon.emit()
-				return false
-
 		Type.IMAGE_VIEWER:
 			if path == file:
 				_file_saved = true
@@ -1984,11 +1911,9 @@ func save_file_to_disc(path: String) -> bool:
 	if associated_object is Note:
 		var note: Note = associated_object
 		if (note.file.is_empty() or note.matches_linked_content_path(path)) \
-				and (type in [Type.TEXT, Type.GRAPHICS] \
+				and (type == Type.TEXT \
 					or (note.type == Note.Type.IMAGE and PluginScenePanelHost.can_export_image(plugin_scene_root))):
 			await _update_note(note, path)
-	if type == Type.GRAPHICS:
-		graphics_editor.saved = true
 
 	# Update editor state only after a successful write.
 	file = path
@@ -2043,8 +1968,6 @@ func _on_create_note_button_pressed() -> void:
 			new_note = Note.create_text_note(tab_title, code_edit.text)
 			if new_note != null:
 				new_note.source_extension = source_extension()
-		Type.GRAPHICS:
-			new_note = Note.create_image_note(tab_title, await graphics_editor.compose_final_image())
 		Type.IMAGE_VIEWER:
 			if image_viewer.has_image():
 				new_note = Note.create_image_note(tab_title, image_viewer.image)
@@ -2100,8 +2023,6 @@ func _on_btn_apply_diff_pressed() -> void:
 func _on_reload_button_pressed() -> void:
 	if file:
 		match type:
-			Type.GRAPHICS:
-				_load_graphics_file(file)
 			Type.IMAGE_VIEWER:
 				image_viewer.open_file(file)
 			Type.TEXT:
@@ -2412,9 +2333,6 @@ func undo_action(restore_focus: bool = true) -> void:
 			text_is_smaller.visible = false
 			text_is_incoplete.visible = false
 			text_is_smaller_and_incoplete.visible = false
-		Type.GRAPHICS:
-			if graphics_editor:
-				graphics_editor.undo_command()
 		Type.PLUGIN_SCENE:
 			# The hosted panel owns its history; a reverted step is a content change.
 			if PluginScenePanelHost.invoke_undo(plugin_scene_root):
@@ -2435,9 +2353,6 @@ func redo_action(restore_focus: bool = true) -> void:
 			code_edit.redo()
 			if restore_focus:
 				code_edit.grab_focus()
-		Type.GRAPHICS:
-			if graphics_editor:
-				graphics_editor.redo_command()
 		Type.PLUGIN_SCENE:
 			if PluginScenePanelHost.invoke_redo(plugin_scene_root):
 				mark_plugin_scene_changed()
@@ -2488,7 +2403,7 @@ func _on_mic_button_pressed() -> void:
 func _supports_note():
 	if is_graphics_panel() and not pending_plugin_entry.is_empty():
 		return false
-	return type in [Type.TEXT, Type.GRAPHICS, Type.PLUGIN_SCENE] or (type == Type.IMAGE_VIEWER and image_viewer.has_image())
+	return type in [Type.TEXT, Type.PLUGIN_SCENE] or (type == Type.IMAGE_VIEWER and image_viewer.has_image())
 
 ## Creates a Note from this Editor.[br]
 ## If [member type] of this editor is not supported `null` is returned.
@@ -2505,17 +2420,6 @@ func _create_note() -> Note:
 		Type.TEXT:
 			print("[Editor] Creating TEXT note...")
 			note = Note.create_text_note("Editor Note", code_edit.text)
-		Type.GRAPHICS:
-			print("[Editor] Creating GRAPHICS note, calling compose_final_image()...")
-			var image = await graphics_editor.compose_final_image()
-			if image:
-				print("[Editor] compose_final_image() returned: %s (size: %dx%d, format: %s)" % [image, image.get_width(), image.get_height(), image.get_format()])
-				if image.is_empty():
-					push_error("[Editor] compose_final_image() returned an empty image!")
-			else:
-				push_error("[Editor] compose_final_image() returned null!")
-			note = Note.create_image_note("Editor Note", image)
-			print("[Editor] Image note created: %s" % note)
 		Type.IMAGE_VIEWER:
 			note = Note.create_image_note("Editor Note", image_viewer.image)
 		Type.PLUGIN_SCENE:
@@ -2688,10 +2592,6 @@ func _update_note(note: Note, saved_path: String = "") -> void:
 		var controls_container = note.get_controls_container() as NoteTextControls
 		controls_container.content = code_edit.text
 
-	elif type == Type.GRAPHICS:
-		var controls_container = note.get_controls_container() as NoteImageControls
-		controls_container.image = await graphics_editor.compose_final_image()
-
 	elif note.type == Note.Type.IMAGE and PluginScenePanelHost.can_export_image(plugin_scene_root):
 		var picture := PluginScenePanelHost.export_image(plugin_scene_root)
 		if picture == null:
@@ -2847,31 +2747,11 @@ func _on_code_syntax_button_toggled(toggled_on: bool) -> void:
 			code_edit.syntax_highlighter = update_code_hightlighter(tab_title)
 
 
-func _on_graphics_editor_changed() -> void:
-	content_changed.emit()
-
-
 func _on_export_area_button_pressed() -> void:
 	var current_tab := SingletonObject.editor_pane.Tabs.get_current_tab_control() as Editor
 	if current_tab == null or not current_tab.can_export_graphics_area():
 		return
-	if current_tab.is_graphics_panel():
-		current_tab.plugin_scene_root.call("activate_export_region_tool")
-	else:
-		current_tab.graphics_editor.activate_export_region_tool()
-
-
-func _on_tab_connect(_tab_idx: int) -> void:
-	var current_tab = SingletonObject.editor_pane.Tabs.get_current_tab_control()
-
-	if current_tab is Editor and current_tab.type == Editor.Type.GRAPHICS:
-		if export_area_button:
-			export_area_button.disabled = false
-			export_area_button.show()
-	else:
-		if export_area_button:
-			export_area_button.disabled = true
-			export_area_button.hide()
+	current_tab.plugin_scene_root.call("activate_export_region_tool")
 
 
 # ── Annotation v2 (Round 5a) ──────────────────────────────────────────────────

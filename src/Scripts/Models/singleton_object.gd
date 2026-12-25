@@ -29,7 +29,6 @@ var supported_image_formats: PackedStringArray = PackedStringArray(ImageViewer.O
 var supported_video_formats: PackedStringArray = ["mp4", "mov", "avi", "mkv", "webm", "ogv"]
 var supported_audio_formats: PackedStringArray = ["mp3", "wav", "ogg"]
 
-var experimental_enabled: bool = false
 signal toggle_experimental(enabled)
 
 ## When enabled, prints verbose/debug logging (discovery data, service info, etc.)
@@ -2067,7 +2066,6 @@ func preview_text_editor(source: Editor) -> void:
 func _editor_type_to_string(t: int) -> String:
 	match t:
 		Editor.Type.TEXT:            return "TEXT"
-		Editor.Type.GRAPHICS:        return "GRAPHICS"
 		Editor.Type.IMAGE_VIEWER:    return "IMAGE"
 		Editor.Type.VIDEO:           return "VIDEO"
 		Editor.Type.PACKAGE:         return "PACKAGE"
@@ -2937,7 +2935,6 @@ func generate_UUID() -> String:
 
 var terminal_input_event: Array[InputEvent]
 var view_menu: PopupMenu
-var add_graphics_button: Button
 func toggle_experimental_actions(enable: bool) -> void:
 	if !enable:
 		if InputMap.has_action("ui_terminal"):
@@ -2948,7 +2945,6 @@ func toggle_experimental_actions(enable: bool) -> void:
 	for i in get_tree().get_nodes_in_group("Experimental"):
 		i = i as Control
 		i.visible = enable
-	experimental_enabled = enable
 
 
 ## Set verbose logging state and save to config

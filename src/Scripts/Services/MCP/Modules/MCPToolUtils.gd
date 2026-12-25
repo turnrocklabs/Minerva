@@ -204,7 +204,7 @@ static func find_editor_by_name(name_: String) -> Variant:
 
 
 ## Find an editor of a specific type by name. Returns the Editor node or null.
-## Pass Editor.Type.GRAPHICS, Editor.Type.VIDEO_EDITOR, etc.
+## Pass Editor.Type.IMAGE_VIEWER, Editor.Type.VIDEO_EDITOR, etc.
 static func find_typed_editor(name_: String, editor_type: int) -> Variant:
 	var editor_pane = SingletonObject.editor_pane
 	if not editor_pane:

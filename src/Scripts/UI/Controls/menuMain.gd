@@ -1434,7 +1434,7 @@ func _on_view_about_to_popup():
 func _on_file_about_to_popup():
 	var editor := SingletonObject.editor_pane.Tabs.get_current_tab_control() as Editor
 	var can_save := editor != null and editor.pending_plugin_entry.is_empty() \
-		and (editor.type in [Editor.Type.TEXT, Editor.Type.GRAPHICS, Editor.Type.IMAGE_VIEWER] \
+		and (editor.type in [Editor.Type.TEXT, Editor.Type.IMAGE_VIEWER] \
 			or (editor.is_graphics_panel() and PluginScenePanelHost.can_export_image(editor.plugin_scene_root)))
 	%File.set_item_disabled(2, not can_save)
 	%File.set_item_disabled(3, not can_save)

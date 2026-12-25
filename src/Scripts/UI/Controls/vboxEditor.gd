@@ -59,111 +59,6 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 			Editor.Type.IMAGE_VIEWER:
 				if editor.file.is_empty() and editor.image_viewer.has_image():
 					content = Marshalls.raw_to_base64(editor.image_viewer.image.save_png_to_buffer())
-			Editor.Type.GRAPHICS:
-				var layers: Array[Dictionary] = []
-				# Get the GraphicsEditorV2 instance
-				var graphics_editor = editor.graphics_editor
-				if graphics_editor:
-					# Serialize layers in the correct order (from layers array)
-					for layer in graphics_editor.layers:
-						if not layer:
-							continue
-
-						# Base layer data (common to all types)
-						var layer_data = {
-							"name": layer.name,
-							"position_x": layer.position.x,
-							"position_y": layer.position.y,
-							"size_x": layer.size.x,
-							"size_y": layer.size.y,
-							"rotation": layer.rotation,
-							"pivot_offset_x": layer.pivot_offset.x,
-							"pivot_offset_y": layer.pivot_offset.y,
-							"visible": layer.visible,
-							"locked": layer.locked,
-							"type": layer.type,
-							"outline_visible": layer.outline_visible,
-							"outline_color_r": layer.outline_color.r,
-							"outline_color_g": layer.outline_color.g,
-							"outline_color_b": layer.outline_color.b,
-							"outline_color_a": layer.outline_color.a
-						}
-
-						# Save image data if layer has an image
-						if layer.image:
-							layer_data["layer_img"] = Marshalls.raw_to_base64(layer.image.save_png_to_buffer())
-
-						# Save base_image if it exists (for image layers)
-						if layer.base_image:
-							layer_data["base_img"] = Marshalls.raw_to_base64(layer.base_image.save_png_to_buffer())
-
-						# Save speech bubble data if it exists
-						if layer.type == LayerV2.Type.SPEECH_BUBBLE and layer.speech_bubble:
-							layer_data["speech_bubble_type"] = layer.speech_bubble.type
-
-						# Save DIAGRAM_SHAPE specific data
-						if layer.type == LayerV2.Type.DIAGRAM_SHAPE:
-							layer_data["diagram_shape_type"] = layer.diagram_shape_type
-							layer_data["diagram_stroke_color_r"] = layer.diagram_stroke_color.r
-							layer_data["diagram_stroke_color_g"] = layer.diagram_stroke_color.g
-							layer_data["diagram_stroke_color_b"] = layer.diagram_stroke_color.b
-							layer_data["diagram_stroke_color_a"] = layer.diagram_stroke_color.a
-							layer_data["diagram_fill_color_r"] = layer.diagram_fill_color.r
-							layer_data["diagram_fill_color_g"] = layer.diagram_fill_color.g
-							layer_data["diagram_fill_color_b"] = layer.diagram_fill_color.b
-							layer_data["diagram_fill_color_a"] = layer.diagram_fill_color.a
-							layer_data["diagram_stroke_width"] = layer.diagram_stroke_width
-							layer_data["diagram_text_content"] = layer.diagram_text_content
-							layer_data["diagram_text_font_size"] = layer.diagram_text_font_size
-							layer_data["diagram_text_color_r"] = layer.diagram_text_color.r
-							layer_data["diagram_text_color_g"] = layer.diagram_text_color.g
-							layer_data["diagram_text_color_b"] = layer.diagram_text_color.b
-							layer_data["diagram_text_color_a"] = layer.diagram_text_color.a
-							layer_data["diagram_text_bold"] = layer.diagram_text_bold
-							layer_data["diagram_text_italic"] = layer.diagram_text_italic
-							layer_data["diagram_text_underline"] = layer.diagram_text_underline
-							layer_data["diagram_text_strikethrough"] = layer.diagram_text_strikethrough
-
-						# Save DIAGRAM_CONNECTOR specific data
-						if layer.type == LayerV2.Type.DIAGRAM_CONNECTOR:
-							# Save source/target by layer name (will resolve during load)
-							var source = layer._source_layer_ref.get_ref() if layer._source_layer_ref else null
-							var target = layer._target_layer_ref.get_ref() if layer._target_layer_ref else null
-							layer_data["connector_source_layer_name"] = source.name if source else ""
-							layer_data["connector_target_layer_name"] = target.name if target else ""
-							layer_data["connector_source_anchor"] = layer.connector_source_anchor
-							layer_data["connector_target_anchor"] = layer.connector_target_anchor
-							layer_data["connector_line_color_r"] = layer.connector_line_color.r
-							layer_data["connector_line_color_g"] = layer.connector_line_color.g
-							layer_data["connector_line_color_b"] = layer.connector_line_color.b
-							layer_data["connector_line_color_a"] = layer.connector_line_color.a
-							layer_data["connector_line_width"] = layer.connector_line_width
-							layer_data["connector_arrow_head"] = layer.connector_arrow_head
-							layer_data["connector_routing"] = layer.connector_routing
-							# Manual waypoints
-							var waypoints_data = []
-							for wp in layer.connector_manual_waypoints:
-								waypoints_data.append({"x": wp.x, "y": wp.y})
-							layer_data["connector_manual_waypoints"] = waypoints_data
-							# Connector text properties
-							layer_data["connector_text_content"] = layer.connector_text_content
-							layer_data["connector_text_font_size"] = layer.connector_text_font_size
-							layer_data["connector_text_color_r"] = layer.connector_text_color.r
-							layer_data["connector_text_color_g"] = layer.connector_text_color.g
-							layer_data["connector_text_color_b"] = layer.connector_text_color.b
-							layer_data["connector_text_color_a"] = layer.connector_text_color.a
-
-						layers.append(layer_data)
-					
-					# Also save canvas size and selected layers
-					content = {
-						"layers": layers,
-						"canvas_size_x": graphics_editor.canvas_size.x,
-						"canvas_size_y": graphics_editor.canvas_size.y,
-						"selected_layer_names": graphics_editor.selected_layers.map(func(l): return l.name)
-					}
-				else:
-					content = {"layers": [], "canvas_size_x": 1000, "canvas_size_y": 1000, "selected_layer_names": []}
 		# PLUGIN_SCENE editors are serialised via async MCP dispatch below.
 		# We handle them after the match block so we can use await cleanly.
 		if editor.type == Editor.Type.PLUGIN_SCENE:
@@ -293,17 +188,6 @@ static func _restore_embedded_image(editor: Editor, entry: Dictionary) -> void:
 	editor.image_viewer = null
 	editor.type = Editor.Type.UNAVAILABLE
 	editor.show_project_placeholder(entry, "Couldn't read the image saved in this project.")
-
-
-static func _restore_graphics_editor(editor: Editor, entry: Dictionary) -> void:
-	if GraphicsProjectRestore.apply(editor.graphics_editor, entry["content"]):
-		return
-	var graphics: GraphicsEditorV2 = editor.graphics_editor
-	graphics.hide()
-	graphics.queue_free()
-	editor.graphics_editor = null
-	editor.type = Editor.Type.UNAVAILABLE
-	editor.show_project_placeholder(entry, "The saved graphics data could not be read.")
 
 
 static func _restore_graphics_panel(editor: Editor, entry: Dictionary, install: Dictionary) -> void:

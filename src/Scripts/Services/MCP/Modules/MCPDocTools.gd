@@ -181,7 +181,7 @@ func _journal_revert(args: Dictionary) -> Dictionary:
 const KIND_BUFFER := "buffer"           # path-keyed; DocumentRegistry buffer
 const KIND_TEXT_LOCAL := "text_local"   # editor-keyed; anonymous TEXT
 const KIND_PLUGIN_SCENE := "plugin_scene"  # editor-keyed; PLUGIN_SCENE (Slice 2)
-const PICTURE_EDITOR_TYPES: Array[Editor.Type] = [Editor.Type.GRAPHICS, Editor.Type.IMAGE_VIEWER]
+const PICTURE_EDITOR_TYPES: Array[Editor.Type] = [Editor.Type.IMAGE_VIEWER]
 const PICTURE_DOCUMENT_ERROR := "Picture files cannot be edited as text."
 
 

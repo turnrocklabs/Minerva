@@ -125,7 +125,6 @@ HERMETIC_TESTS=(
 	test/test_paired_document_roundtrip.gd
 	# test_host_capability_terminal_io.gd needs a running Docket policy.
 	# Not run in CI; run locally with --quarantined (bug 019fbd21a8717702931647025aae6be7).
-	test/test_media_artifact_kind.gd
 	test/test_os_open_policy.gd
 	test/test_chat_groups.gd
 	test/test_chat_outgoing_queue.gd

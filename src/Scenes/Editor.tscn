@@ -1,4 +1,4 @@
-[gd_scene load_steps=41 format=3 uid="uid://ve8kcrp3w1bi"]
+[gd_scene load_steps=39 format=3 uid="uid://ve8kcrp3w1bi"]
 
 [ext_resource type="Script" uid="uid://cxc0cbdhj2a0p" path="res://Scripts/UI/Controls/Editor.gd" id="1_8t5ew"]
 [ext_resource type="Script" path="res://Scripts/UI/Controls/TextEditorAnnotationCanvas.gd" id="50_anncv"]
@@ -37,8 +37,6 @@
 [ext_resource type="Texture2D" uid="uid://dpphnihk74dd0" path="res://assets/icons/create_pencil_icons/pencil_icon_64_no_bg.png" id="19_tg3kk"]
 [ext_resource type="Texture2D" uid="uid://c0wy1vv3x0h8e" path="res://assets/icons/apply_diff/apply_diff_48.png" id="20_pqyk3"]
 [ext_resource type="Texture2D" uid="uid://cyy3ulhoe0dg5" path="res://assets/icons/apply_diff/apply_diff_68.png" id="21_tfrx0"]
-[ext_resource type="Texture2D" uid="uid://53u7c73tgq4o" path="res://assets/icons/render_viewport/render_viewport_icon_24.png" id="25_tritd"]
-[ext_resource type="Texture2D" uid="uid://dyldp710gcrw0" path="res://assets/icons/render_viewport/render_viewport_icon_48.png" id="26_txrcl"]
 
 [sub_resource type="InputEventAction" id="InputEventAction_1e7nj"]
 action = &"toggle_autowrap"
@@ -240,16 +238,6 @@ icon_24 = ExtResource("19_d7gmq")
 icon_48 = ExtResource("20_pqyk3")
 icon_68 = ExtResource("21_tfrx0")
 
-[node name="ExportAreaButton" type="Button" parent="VBoxContainer/ButtonsHBoxContainer"]
-unique_name_in_owner = true
-layout_mode = 2
-tooltip_text = "Export region as PNG image"
-icon = ExtResource("25_tritd")
-script = ExtResource("6_jf4nm")
-icon_24 = ExtResource("25_tritd")
-icon_48 = ExtResource("26_txrcl")
-metadata/_custom_type_script = "uid://bevn17mdcqao1"
-
 [node name="SaveOpenEditorTabsButton" type="Button" parent="VBoxContainer/ButtonsHBoxContainer"]
 layout_mode = 2
 tooltip_text = "Save all unsaved and open editor tabs"
@@ -387,7 +375,6 @@ layout_mode = 2
 [connection signal="pressed" from="VBoxContainer/ButtonsHBoxContainer/MicButton" to="." method="_on_mic_button_pressed"]
 [connection signal="pressed" from="VBoxContainer/ButtonsHBoxContainer/reloadButton" to="." method="_on_reload_button_pressed"]
 [connection signal="pressed" from="VBoxContainer/ButtonsHBoxContainer/btnApplyDiff" to="." method="_on_btn_apply_diff_pressed"]
-[connection signal="pressed" from="VBoxContainer/ButtonsHBoxContainer/ExportAreaButton" to="." method="_on_export_area_button_pressed"]
 [connection signal="pressed" from="VBoxContainer/ButtonsHBoxContainer/SaveOpenEditorTabsButton" to="." method="_on_save_open_editor_tabs_button_pressed"]
 [connection signal="pressed" from="VBoxContainer/ButtonsHBoxContainer/SaveButton" to="." method="_on_save_button_pressed"]
 [connection signal="pressed" from="VBoxContainer/ButtonsHBoxContainer/CreateNoteButton" to="." method="_on_create_note_button_pressed"]

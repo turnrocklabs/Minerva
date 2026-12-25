@@ -235,11 +235,6 @@ func add(type: Editor.Type, file = null, name_ = null, associated_object = null,
 				editor_node.tab_title = tab_name
 				editor_node.code_edit.grab_focus()
 
-			Editor.Type.GRAPHICS:
-				var tab_name = "graphics " + str(tabs.get_tab_count() )
-				tabs.set_tab_title(tabs.current_tab, tab_name)
-				editor_node.tab_title = tab_name
-
 			Editor.Type.VIDEO_EDITOR:
 				var tab_name = "video " + str(tabs.get_tab_count() )
 				tabs.set_tab_title(tabs.current_tab, tab_name)
@@ -790,8 +785,7 @@ func update_current_text_tab(new_title: String, new_text: String) -> void:
 	elif active_editor != null and active_editor.type == Editor.Type.TEXT:
 		if active_editor.file.is_empty():
 			Tabs.set_tab_title(Tabs.get_current_tab(), editor_name_to_use(new_title))
-	elif active_editor != null and (active_editor.is_graphics_panel() or active_editor.type == Editor.Type.IMAGE_VIEWER
-			or (active_editor.type == Editor.Type.GRAPHICS and SingletonObject.experimental_enabled)):
+	elif active_editor != null and (active_editor.is_graphics_panel() or active_editor.type == Editor.Type.IMAGE_VIEWER):
 		active_editor = add(Editor.Type.TEXT, null, editor_name_to_use(new_title), null)
 	if active_editor != null and active_editor.code_edit != null:
 		active_editor.code_edit.text = new_text

@@ -18,17 +18,12 @@ const CASES: Array[Dictionary] = [
 	{"script": "res://Scripts/Services/Providers/Core/dynamic_ui/object/object_field.gd", "property": "_scene"},
 	{"script": "res://Scripts/Services/Providers/Core/dynamic_ui/note/NoteField.gd", "property": "_scene"},
 	{"script": "res://Scripts/UI/Controls/Editor.gd", "property": "editor_scene"},
-	{"script": "res://Scripts/UI/Controls/Editor.gd", "property": "graphics_editor_scene"},
 	{"script": "res://Scripts/UI/Controls/ReasoningBlock.gd", "property": "_reasoning_block_scene"},
 	{"script": "res://Scripts/UI/Controls/RequestMetadataBlock.gd", "property": "_block_scene"},
 	{"script": "res://Scripts/UI/Controls/ToolCallBlock.gd", "property": "_tool_call_block_scene"},
 	{"script": "res://Scripts/UI/Controls/Autocoder/AutocoderLogsViewer.gd", "property": "autocoder_logs_scene"},
 	{"script": "res://Scenes/toast/toast_notification.gd", "property": "_scnene"},
-	{"script": "res://Scripts/UI/Controls/Layer.gd", "property": "_scene"},
-	{"script": "res://Scripts/UI/Controls/LayerV2.gd", "property": "_scene"},
-	{"script": "res://Scripts/UI/Controls/CloudControl.gd", "property": "_scene"},
 	{"script": "res://Scripts/UI/Controls/ChatImage.gd", "property": "_scene"},
-	{"script": "res://Scripts/UI/Controls/GraphicsEditor/LayerCard.gd", "property": "_scene"},
 ]
 
 var passed := 0

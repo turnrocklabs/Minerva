@@ -369,8 +369,6 @@ func _list_editors(_args: Dictionary) -> Dictionary:
 			match editor.type:
 				EditorGDScript.Type.TEXT:
 					editor_type = "text"
-				EditorGDScript.Type.GRAPHICS:
-					editor_type = "graphics"
 				EditorGDScript.Type.IMAGE_VIEWER:
 					editor_type = "image"
 		var editor_info: Dictionary = {

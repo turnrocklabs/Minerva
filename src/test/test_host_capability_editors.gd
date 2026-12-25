@@ -127,14 +127,12 @@ func _test_internal_editor_filter(Broker) -> void:
 	# need a SceneTree to instantiate; a plain int is enough for the helper).
 	# Source of truth: src/Scripts/UI/Controls/Editor.gd `enum Type`.
 	const T_TEXT := 0            # Editor.Type.TEXT
-	const T_GRAPHICS := 1        # Editor.Type.GRAPHICS
 	const T_LOGS := 4            # Editor.Type.LOGS
 	const T_ACTIVITY_LOG := 9    # Editor.Type.ACTIVITY_LOG
 	const T_PLUGIN_MANAGER := 11 # Editor.Type.PLUGIN_MANAGER
 	const T_WORKER_STATUS := 12  # Editor.Type.WORKER_STATUS
 
 	var stub_text := { "type": T_TEXT }
-	var stub_graphics := { "type": T_GRAPHICS }
 	var stub_activity := { "type": T_ACTIVITY_LOG }
 	var stub_logs := { "type": T_LOGS }
 	var stub_plugin_mgr := { "type": T_PLUGIN_MANAGER }
@@ -142,7 +140,6 @@ func _test_internal_editor_filter(Broker) -> void:
 
 	# `_editor_is_internal` checks `"type" in editor` — Dictionary works.
 	check("internal filter: TEXT not internal", not Broker._editor_is_internal(stub_text))
-	check("internal filter: GRAPHICS not internal", not Broker._editor_is_internal(stub_graphics))
 	check("internal filter: ACTIVITY_LOG flagged", Broker._editor_is_internal(stub_activity))
 	check("internal filter: LOGS flagged", Broker._editor_is_internal(stub_logs))
 	check("internal filter: PLUGIN_MANAGER flagged", Broker._editor_is_internal(stub_plugin_mgr))
