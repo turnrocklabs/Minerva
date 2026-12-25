@@ -299,6 +299,12 @@ func start_ptt(req: PTTRequest) -> int:
 	# A second press ends the active recording; keep its locally normalized PCM
 	# until _StartConverting performs the final drain and buffered dispatch or stream END.
 	var stopping_recording: bool = effect != null and effect.is_recording_active()
+	if stopping_recording and _active_ptt_req != null:
+		var result: int = _StartConverting()
+		if result != OK:
+			stop_ptt()
+			_active_ptt_req = null
+		return result
 	if not stopping_recording:
 		_cancel_voice_transcription()
 
@@ -414,6 +420,11 @@ func stop_ptt() -> void:
 	if req != null and req.voice_gateway != null and req.voice_gateway.has_method("ptt_up"):
 		req.voice_gateway.ptt_up()
 	_ptt_gateway_down = false
+
+
+## The request remains available while transcription_completed is emitted.
+func is_ptt_target(target: Control) -> bool:
+	return is_instance_valid(target) and _active_ptt_req != null and _active_ptt_req.target == target
 
 
 ## Start/stop recording toggle. Routes STT based on VoiceConfig provider selection.

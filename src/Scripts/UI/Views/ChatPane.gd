@@ -62,6 +62,7 @@ var _engagement_state_label: Label = null
 var _voice_feedback_manual_active := false
 var _voice_feedback_background_text := "Voice Off"
 var _voice_feedback_background_color := Color(0.5, 0.5, 0.5)
+var _ptt_chat_id := ""
 
 ## Default max tool call rounds (fallback if per-chat setting is 0)
 const DEFAULT_MAX_TOOL_CALL_ROUNDS: int = 25
@@ -5962,12 +5963,22 @@ func _on_btn_microphone_pressed():
 func _on_voice_transcription_completed(text: String) -> void:
 	SingletonObject.AtT.stop_ptt()
 
-	if text.is_empty():
+	var origin := _ptt_chat_id
+	_ptt_chat_id = ""
+	if text.is_empty() or origin.is_empty() or origin != _current_ptt_chat_id() \
+			or not SingletonObject.AtT.is_ptt_target(txt_main_user_input):
 		return
 
 	var cfg := SingletonObject.get_voice_config()
 	if cfg.auto_send_transcription:
 		_on_send_message_button_item_selected(0)
+
+
+func _current_ptt_chat_id() -> String:
+	if current_tab < 0 or current_tab >= SingletonObject.ChatList.size():
+		return ""
+	var history: ChatHistory = SingletonObject.ChatList[current_tab]
+	return history.HistoryId if history != null else ""
 
 
 ## Create a voice status label placed outside the collapsible area so it remains visible when collapsed.
@@ -6216,6 +6227,7 @@ func _on_ptt_feedback_changed(state: AudioToTexts.FeedbackState, target: Control
 		AudioToTexts.FeedbackState.IDLE:
 			_set_voice_indicator(_voice_feedback_background_text, _voice_feedback_background_color, true)
 		AudioToTexts.FeedbackState.HELD:
+			_ptt_chat_id = _current_ptt_chat_id() if target == txt_main_user_input else ""
 			_set_voice_indicator("PTT held", Color(0.2, 0.9, 0.2), true)
 		AudioToTexts.FeedbackState.TRANSCRIBING:
 			_set_voice_indicator("PTT transcribing", Color(0.2, 0.9, 0.2), true)
