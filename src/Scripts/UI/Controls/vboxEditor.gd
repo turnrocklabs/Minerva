@@ -325,11 +325,16 @@ func _serialize_plugin_scene_editor(editor: Editor, tab_title: String) -> Dictio
 	# _on_panel_save_request hook so panels round-trip through the project
 	# file without each plugin author wiring their own MCP serialize channel.
 	var tab_state: Dictionary = {}
+	var file_state: Dictionary = {}
 	var panel_root: Control = editor.plugin_scene_root
 	if panel_root != null and panel_root.has_method("_on_panel_save_request"):
-		var panel_state = panel_root._on_panel_save_request()
-		if panel_state is Dictionary:
+		var captured_state: Variant = panel_root._on_panel_save_request()
+		if captured_state is Dictionary:
+			var panel_state: Dictionary = captured_state
 			tab_state["__panel_state"] = panel_state
+			if editor.tracks_plugin_file_state(editor.file):
+				tab_state["__panel_state"] = panel_state.duplicate(true)
+				file_state["file_behind"] = editor.is_plugin_file_behind(panel_state)
 			# The tab's content is now in the project (owner ruling, bug
 			# 01a04bf0f16f): that IS a save for a plugin tab, so it stops
 			# reading as unsaved. The tab's own file is NOT written here —
@@ -358,7 +363,7 @@ func _serialize_plugin_scene_editor(editor: Editor, tab_title: String) -> Dictio
 				"panel_name": panel_name, "payload": tab_state},
 			"sidecar_paths": [],
 			"associated_object": editor_id,
-		}
+		}.merged(file_state)
 
 	# Attempt MCP dispatch.
 	var conn: MCPServerConnection = _get_plugin_connection(plugin_id)
@@ -379,7 +384,7 @@ func _serialize_plugin_scene_editor(editor: Editor, tab_title: String) -> Dictio
 			"sidecar_paths": [],
 			"plugin_unavailable": true,
 			"associated_object": editor_id,
-		}
+		}.merged(file_state)
 
 	var call_result = await conn.call_tool(
 		def.project_file_serialize_channel,
@@ -397,6 +402,8 @@ func _serialize_plugin_scene_editor(editor: Editor, tab_title: String) -> Dictio
 		# __panel_state so server-independent restore still works.
 		var server_tab_state: Dictionary = call_result.get("tab_state", {})
 		for k in server_tab_state.keys():
+			if k == "__panel_state" and file_state.has("file_behind"):
+				continue
 			tab_state[k] = server_tab_state[k]
 		var raw_paths = call_result.get("sidecar_paths", [])
 		if raw_paths is Array:
@@ -424,7 +431,7 @@ func _serialize_plugin_scene_editor(editor: Editor, tab_title: String) -> Dictio
 		},
 		"sidecar_paths": sidecar_paths,
 		"associated_object": editor_id,
-	}
+	}.merged(file_state)
 
 
 ## Deserialise a PLUGIN_SCENE entry from a project-file manifest back into
@@ -460,15 +467,24 @@ static func _deserialize_plugin_scene_editor(
 		_show_plugin_placeholder(editor, original_entry, "The '%s' panel could not load. After fixing the plugin, choose Retry." % plugin_id)
 		return
 
-	if retrying:
-		var file: Variant = editor.file
-		var path: String = file if file is String else ""
-		if not path.is_empty():
-			editor.load_plugin_scene_file(path)
+	var file_behind: Variant = entry.get("file_behind")
+	var tracks_file := file_behind is bool and editor.tracks_plugin_file_state(editor.file) and snapshot is Dictionary
+	if tracks_file and (file_behind == true or FileAccess.open(editor.file, FileAccess.READ) == null):
+		editor.has_project_graphics = true
+		editor.mark_plugin_scene_changed()
+		var saved_state: Dictionary = snapshot
+		snapshot = saved_state.duplicate(true)
+		snapshot["file_path"] = editor.file
+
+	if retrying and not tracks_file and not editor.file.is_empty():
+		editor.load_plugin_scene_file(editor.file)
 
 	if snapshot is Dictionary:
 		var saved_snapshot: Dictionary = snapshot
 		_restore_panel_state(editor, panel, saved_snapshot, sheet, original_entry)
+
+	if retrying and tracks_file and not editor.has_project_graphics:
+		editor.load_plugin_scene_file(editor.file)
 
 	if retrying and not editor.plugin_restore_busy:
 		editor.refresh_plugin_surface_actions()

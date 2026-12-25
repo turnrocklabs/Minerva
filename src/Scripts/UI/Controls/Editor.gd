@@ -271,6 +271,8 @@ var _pending_annotation_selection: Dictionary = {}
 ## Tracks unsaved changes for PLUGIN_SCENE editors; set true on content_changed,
 ## cleared on successful save.
 var _plugin_scene_modified := false
+var _plugin_file_behind := false
+var _plugin_file_state := ""
 
 ## Controls contributed by the panel via get_editor_actions(). Added to
 ## ButtonsHBoxContainer at tab open; freed on _exit_tree.
@@ -632,7 +634,9 @@ func _ready():
 			Type.VIDEO: video_player.video_path = file
 			Type.KANBAN: _load_kanban_file(file)
 			Type.WEBVIEW: _load_webview_file(file)
-			Type.PLUGIN_SCENE: load_plugin_scene_file(file)
+			Type.PLUGIN_SCENE:
+				if not has_project_graphics:
+					load_plugin_scene_file(file)
 
 	_note_check_button.disabled = type not in [Type.TEXT, Type.GRAPHICS, Type.IMAGE_VIEWER,
 		Type.KANBAN, Type.LOGS, Type.VIDEO_EDITOR, Type.ACTIVITY_LOG, Type.WEBVIEW, Type.PLUGIN_SCENE]
@@ -1312,6 +1316,7 @@ func _on_shared_buffer_saved() -> void:
 		code_edit.saved_content = buffer.text
 	elif type == Type.PLUGIN_SCENE:
 		_plugin_scene_modified = false
+		_remember_plugin_file_state(buffer.text, file)
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
 
@@ -1425,20 +1430,30 @@ func load_plugin_scene_file(path: String) -> void:
 	replace_attachment()
 	var doc: Dictionary = {"file_path": path}
 	var content: String = FileAccess.get_file_as_string(path)
+	var file_state: Variant = null
 	if not content.is_empty():
 		var json := JSON.new()
 		if json.parse(content) == OK and json.data is Dictionary:
 			doc.merge(json.data, true)
+			file_state = json.data
 		else:
 			doc["raw_text"] = content
 	# Opaque file contents cannot redirect the host-selected document path.
 	doc["file_path"] = path
 	var action := _pending_file_handoff_action
+	var tracks_file := tracks_plugin_file_state(path)
+	var normalized := _normalize_plugin_file_state(file_state) if tracks_file else ""
+	var loaded: bool
 	if action.is_empty():
-		PluginScenePanelHost.invoke_load(plugin_scene_root, doc)
+		loaded = PluginScenePanelHost.invoke_load(plugin_scene_root, doc)
 	else:
-		PluginScenePanelHost.invoke_document_handoff(plugin_scene_root, doc, action)
+		loaded = PluginScenePanelHost.invoke_document_handoff(plugin_scene_root, doc, action)
 	_pending_file_handoff_action = ""
+	if loaded:
+		_plugin_file_behind = false
+		_plugin_file_state = normalized
+		if tracks_file:
+			mark_plugin_scene_saved()
 
 
 ## Apply manifest-driven chrome visibility for a PLUGIN_SCENE editor tab.
@@ -1913,6 +1928,8 @@ func save_file_to_disc(path: String) -> bool:
 				_show_plugin_save_error(str(save_r.error))
 				return false
 			_plugin_scene_modified = false
+			if tracks_plugin_file_state(path):
+				_remember_plugin_file_state(FileAccess.get_file_as_string(path), path)
 
 	if associated_object is Note and type in [Type.TEXT, Type.GRAPHICS]:
 		var note: Note = associated_object
@@ -2253,6 +2270,35 @@ func mark_plugin_scene_saved() -> void:
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
 
+func tracks_plugin_file_state(path: String) -> bool:
+	return plugin_save_mode == "host_owned" and not path.is_empty() and plugin_id not in ["sheets", "cad"]
+
+
+func _remember_plugin_file_state(content: String, path: String) -> void:
+	_plugin_file_behind = false
+	_plugin_file_state = _normalize_plugin_file_state(JSON.parse_string(content)) if tracks_plugin_file_state(path) else ""
+
+
+func _normalize_plugin_file_state(state: Variant) -> String:
+	if not state is Dictionary:
+		return ""
+	var file_state: Dictionary = state
+	var document := file_state.duplicate()
+	document.erase("file_path")
+	# The round trip represents in-memory integers and file JSON numbers alike.
+	return JSON.stringify(JSON.parse_string(JSON.stringify(document, "", true, true)), "", true, true)
+
+
+func is_plugin_file_behind(panel_state: Dictionary) -> bool:
+	return _plugin_file_behind and (_plugin_file_state.is_empty() or _normalize_plugin_file_state(panel_state) != _plugin_file_state)
+
+
+func mark_plugin_scene_changed() -> void:
+	_plugin_scene_modified = true
+	_plugin_file_behind = true
+	SingletonObject.UpdateUnsavedTabIcon.emit()
+
+
 func _on_editor_changed(text: String = ""):
 	# Buffer-canonical: push code_edit's new text into the attached buffer
 	# unless we're mid-pull from the buffer (reentrancy guard). apply_edit
@@ -2270,7 +2316,7 @@ func _on_editor_changed(text: String = ""):
 		# file_saved_in_disc = false
 
 	if type == Type.PLUGIN_SCENE:
-		_plugin_scene_modified = true
+		mark_plugin_scene_changed()
 
 	# Annotation v2 (Round 5b): bump host revision so anchors re-resolve against
 	# the new text. The resolve cache is keyed by revision; bump → next resolve
@@ -2319,7 +2365,7 @@ func undo_action(restore_focus: bool = true) -> void:
 		Type.PLUGIN_SCENE:
 			# The hosted panel owns its history; a reverted step is a content change.
 			if PluginScenePanelHost.invoke_undo(plugin_scene_root):
-				_plugin_scene_modified = true
+				mark_plugin_scene_changed()
 		Type.WEBVIEW:
 			var panel: CefWebViewEditor = webview_editor
 			if is_paired_web_view():
@@ -2341,7 +2387,7 @@ func redo_action(restore_focus: bool = true) -> void:
 				graphics_editor.redo_command()
 		Type.PLUGIN_SCENE:
 			if PluginScenePanelHost.invoke_redo(plugin_scene_root):
-				_plugin_scene_modified = true
+				mark_plugin_scene_changed()
 		Type.WEBVIEW:
 			var panel: CefWebViewEditor = webview_editor
 			if is_paired_web_view():
