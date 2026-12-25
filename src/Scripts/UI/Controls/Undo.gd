@@ -17,40 +17,38 @@ var TimeForRemove = 180.0
 # and store_deleted_tab_right retired with that change; editor tabs still use
 # store_deleted_tab_mid below.
 func store_deleted_tab_mid(tab: int, control_: Control, WhichWindow: String):
-	var tab_name = control_.name
-	
+	# Node names repeat once a tab is detached, so the entry is keyed by instance.
+	var key := str(control_.get_instance_id())
+
 	var timer := Timer.new()
 	add_child(timer)
 	timer.wait_time = TimeForRemove
 	timer.one_shot = true
-	timer.connect("timeout", _on_timer_timeout)
-	
-	deleted_tabs[tab_name] = {
+	timer.timeout.connect(_free_deleted_tab.bind(key))
+
+	deleted_tabs[key] = {
 		"WhichWindow": WhichWindow,
 		"tab": tab,
 		"control": control_,
 		"timer": timer
 	}
-	
-	deleted_tabs[tab_name]["timer"].start()
-	
-func _on_timer_timeout():
-	# Get the last deleted tab name 
-	var last_deleted_tab_name = ""
-	for tab_name in deleted_tabs.keys():
-		last_deleted_tab_name = tab_name
-		break  # Break after getting the first key
 
-	# Access the data associated with the timer
-	if last_deleted_tab_name in deleted_tabs:
-		var deleted_tab_data = deleted_tabs[last_deleted_tab_name]
-		
-		# Get the control from the deleted tab data
-		var control_to_delete = deleted_tab_data["control"]
-		
-		# Remove the tab data from the dictionary
-		deleted_tabs.erase(last_deleted_tab_name)
-		
-		# Remove the control from the scene
-		if control_to_delete != null:
-			control_to_delete.queue_free()
+	timer.start()
+
+
+## Frees every closed tab still held for Undo. Quitting with one alive crashes the
+## engine: the renderer is gone before the tab's viewports are.
+func free_deleted_tabs() -> void:
+	for key: String in deleted_tabs.keys():
+		_free_deleted_tab(key)
+
+
+func _free_deleted_tab(key: String) -> void:
+	var data: Dictionary = deleted_tabs[key]
+	deleted_tabs.erase(key)
+	var timer: Timer = data["timer"]
+	timer.stop()
+	timer.queue_free()
+	if is_instance_valid(data["control"]):
+		var control_: Control = data["control"]
+		control_.queue_free()

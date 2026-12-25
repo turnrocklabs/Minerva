@@ -7,6 +7,7 @@ signal save_as_dialog_exited()
 var save_path: String
 var last_save_path: String
 var _opening_project := false
+var _quitting := false
 
 
 func _project_open_in_progress() -> bool:
@@ -146,7 +147,8 @@ func save_project():
 	var destination := save_path
 	var saved_panels: Array[Dictionary] = []
 	var proj_data := await serialize_project(saved_panels)
-	if _project_open_in_progress() or destination != save_path:
+	# Quitting frees closed tabs, which can cut serialization short and leave tabs out.
+	if _quitting or _project_open_in_progress() or destination != save_path:
 		return
 
 	var file := FileAccess.open(destination, FileAccess.WRITE)
@@ -548,9 +550,21 @@ func open_project_given_path(project_path: String) -> int:
 	return OK
 
 func _notification(what):
-	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _quitting:
 		if await save_editor_panes():
-			get_tree().quit()
+			_quit()
+
+
+func _quit() -> void:
+	if _quitting:
+		return
+	_quitting = true
+	SingletonObject.undo.free_deleted_tabs()
+	# Queued frees run at the end of a frame, so the second signal comes after them.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_tree().quit()
+
 
 func _on_exit_confirmation_dialog_canceled():
 	var item_list: ItemList = %ExitConfirmationDialog.get_node("v/ItemList")
@@ -561,11 +575,11 @@ func _on_exit_confirmation_dialog_confirmed():
 	if _project_open_in_progress():
 		return
 	await self.save_project()
-	get_tree().quit()
+	_quit()
 
 func _on_exit_confirmation_dialog_custom_action(action: StringName):
 	if action == "exit":
-		get_tree().quit()
+		_quit()
 
 func update_buffer_controls() -> void:
 	# Update chat pane buffer
