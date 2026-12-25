@@ -724,7 +724,6 @@ func _finish_transcription(text: String, successful_empty: bool = false, error_m
 		SingletonObject.ErrorDisplay("Transcription Failed", reason)
 	else:
 		_set_ptt_state(PTTState.READY, {"mic_button": _btn})
-		print("Transcription:", text)
 		var target := _insert_native_transcript(text, active_req)
 		if target != null:
 			target.grab_focus()
