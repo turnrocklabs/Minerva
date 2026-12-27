@@ -13,6 +13,7 @@ const BRIDGE_JS: String = """
 	const sendNativeData = window.sendIpcData?.bind(window);
 	const pending = new Map();
 	const documentListeners = new Set();
+	const panelToolHandlers = new Map();
 	const MAX_PENDING = 128;
 	const TIMEOUT_MS = 15000;
 	const DICTATION_FINISH_TIMEOUT_MS = 155000;
@@ -42,6 +43,19 @@ const BRIDGE_JS: String = """
 			catch (error) { pending.delete(id); clearTimeout(timer); reject(error); }
 		});
 	}
+	function sendPanelToolReply(id, payload) {
+		const frame = value => JSON.stringify({
+			capability: CAPABILITY, id, type: 'minerva.panelTool.reply', payload: value
+		});
+		let encoded;
+		try {
+			encoded = frame(payload);
+		} catch {
+			encoded = frame({status: 'failed'});
+		}
+		const size = new TextEncoder().encode(encoded).length;
+		sendNative(size > CONTROL_BYTES ? frame({status: 'oversize', size}) : encoded);
+	}
 	// Minerva Bridge -- allows webview panels to call MCP tools
 	window.minerva = {
 		document: {
@@ -69,6 +83,30 @@ const BRIDGE_JS: String = """
 		// Call any MCP tool: minerva.call('minerva_get_note', {note_id: 'note-id'})
 		call: function(toolName, args) {
 			return request('minerva.call', {tool: toolName, arguments: args || {}});
+		},
+		registerPanelTool: function(name, handler) {
+			if (typeof name !== 'string' || !name || typeof handler !== 'function') {
+				throw new TypeError('registerPanelTool needs a tool name and function');
+			}
+			panelToolHandlers.set(name, handler);
+			return () => {
+				if (panelToolHandlers.get(name) === handler) panelToolHandlers.delete(name);
+			};
+		},
+		_dispatchPanelTool: async function({id, tool, args}) {
+			const handler = panelToolHandlers.get(tool);
+			if (!handler) {
+				sendPanelToolReply(id, {status: 'missing'});
+				return;
+			}
+			let result;
+			try {
+				result = await handler(args);
+			} catch {
+				sendPanelToolReply(id, {status: 'failed'});
+				return;
+			}
+			sendPanelToolReply(id, {status: 'ok', result});
 		},
 		pickFolder: function(options) {
 			if (options && (typeof options !== 'object' || Array.isArray(options))) {

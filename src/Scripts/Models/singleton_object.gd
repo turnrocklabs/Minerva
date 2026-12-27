@@ -583,6 +583,9 @@ func initialize_plugins() -> void:
 
 	# Tool registry (references manager, policy, audit log, broker)
 	plugin_tool_registry = ToolRegClass.new(plugin_manager, plugin_policy, plugin_audit_log)
+	var panel_tools: PluginToolRegistry = plugin_tool_registry
+	panel_tools.open_editors = func() -> Array[Editor]:
+		return editor_pane.get_open_editors() if is_instance_valid(editor_pane) else []
 	plugin_tool_registry.capability_broker = plugin_capability_broker
 	var dependency_manager: PluginManager = plugin_manager
 	var dependency_tools: PluginToolRegistry = plugin_tool_registry

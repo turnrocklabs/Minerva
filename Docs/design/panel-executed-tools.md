@@ -108,6 +108,31 @@ args: Dictionary) -> Dictionary` (may await). pcb implements it in a new
 host/model/spatial helpers move here or to their natural owners per §4). The
 panel root forwards. No `class_name` (off-tree rule).
 
+### HTML dispatch
+
+DCR `01a2b91b330c73ff8eb50994c3a53b35` extends the same `panel` executor to
+standalone and paired plugin HTML panels. The existing tool registry still
+owns tool names, executors, schema validation and registry lifetime.
+
+An HTML target is resolved by its live `view_id`, unique tab title, or
+unambiguous `document_id`. Scene targets use the scene resolver above. The
+host checks the actual selected view's plugin and its current manifest
+panel. Paired document state remains separate from the view's JavaScript
+handler. Two pages of a plugin can hold different state, and a shared
+panel name across plugins does not confer ownership.
+
+Only a loaded copy of the plugin's registered HTML can run a panel tool.
+The webview sends the validated arguments to
+`minerva.registerPanelTool(name, handler)` on that page's CEF instance and
+accepts the reply on the existing bridge. The caller's deadline or a
+five-second page deadline ends the call. Closing or reloading retires all
+pending calls for that load. The bridge correlates replies within the live
+view and drops replies to retired calls. Both directions use the ordinary
+control-frame size limit.
+
+The [plugin guide](../../src/plugins/plugin_system_guide.md#receive-a-panel-tool-call-in-html)
+has a manifest, example handler and error reference.
+
 ### Explicit non-goals (v1)
 - Editor-independent panel tools (no `editor_name`): not supported; revisit
   only with a concrete need.

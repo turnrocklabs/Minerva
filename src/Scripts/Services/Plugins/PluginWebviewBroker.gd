@@ -34,6 +34,7 @@ const EVENT_IPC_DENIED    := "ipc_denied"
 const EVENT_IPC_DISPATCHED := "ipc_dispatched"
 const FOLDER_PICKER_MESSAGE := "minerva.pickFolder"
 const DICTATION_MESSAGE := "minerva.dictation"
+const PANEL_TOOL_REPLY := "minerva.panelTool.reply"
 
 const PairedDocument := preload("res://Scripts/UI/Controls/WebViewEditor/PairedWebDocument.gd")
 
@@ -178,6 +179,12 @@ func supports_panel_dictation(plugin_id: String, panel_name: String) -> bool:
 
 func _html_panel_enabled(plugin_id: String, panel_name: String, option: String) -> bool:
 	return _html_panel(plugin_id, panel_name).get(option, false) == true
+
+
+func owns_html_panel(plugin_id: String, panel_name: String) -> bool:
+	# The editor attests its actual owner. The name-only registry is for
+	# backend IPC routing and cannot disambiguate two installed plugins.
+	return not _html_panel(plugin_id, panel_name).is_empty()
 
 
 func _html_panel(plugin_id: String, panel_name: String) -> Dictionary:

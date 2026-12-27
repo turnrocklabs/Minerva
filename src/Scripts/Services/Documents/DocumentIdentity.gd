@@ -110,6 +110,44 @@ static func resolve(args: Dictionary, editors: Array, broker: Object = null,
 	return {"ok": false, "error": "ambiguous_document_view" if matches.size() > 1 else "document_view_not_found",
 		"candidates": candidates}
 
+## Only select HTML views here. Native scene aliases remain with their
+## existing resolver, including a native tab sharing an HTML tab's title.
+static func resolve_html_panel(args: Dictionary, editors: Array[Editor],
+		broker: Object = null) -> Dictionary:
+	var title := str(args.get("editor_name", ""))
+	var view_id := str(args.get("view_id", ""))
+	var document_id := str(args.get("document_id", ""))
+	var by_handle := args.has("view_id") or args.has("document_id")
+	if by_handle and (not title.is_empty() or (view_id.is_empty() and document_id.is_empty())):
+		return {}
+	if not by_handle and title.is_empty():
+		return {}
+	var matches: Array[Editor] = []
+	var webviews: Array[Editor] = []
+	for editor: Editor in editors:
+		if not is_instance_valid(editor):
+			continue
+		if by_handle:
+			if not view_id.is_empty() and handle(editor, "view") != view_id:
+				continue
+			if not document_id.is_empty() and str(describe(editor, broker).document_id) != document_id:
+				continue
+		elif editor.tab_title != title and editor.plugin_panel_key != title:
+			continue
+		if editor.type == Editor.Type.PLUGIN_SCENE:
+			return {}
+		matches.append(editor)
+		var page: CefWebViewEditor = editor.webview_editor
+		if is_instance_valid(page) and not page.plugin_id.is_empty():
+			webviews.append(editor)
+	if webviews.is_empty():
+		return {}
+	if webviews.size() > 1 or (not by_handle and matches.size() > 1):
+		return {"error_result": {"success": false, "error_code": "ambiguous_document_view",
+			"error_message": "Several views match. Use the HTML panel's view_id from minerva_list_editors."}}
+	return {"editor": webviews[0]}
+
+
 ## Panel tools keep their existing locator while gaining generic handles.
 static func panel_schema(schema: Dictionary) -> Dictionary:
 	var result := schema.duplicate(true)

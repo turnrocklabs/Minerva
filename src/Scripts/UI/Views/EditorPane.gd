@@ -473,7 +473,7 @@ func add_plugin_panel_editor(plugin_id: String, panel_name: String, panel_html: 
 			source.tree_exiting.connect(editor.queue_free, CONNECT_ONE_SHOT)
 			tabs.move_child(editor, source.get_index() + 1)
 			focus_editor(editor)
-		panel.set_html(panel_html)
+		panel.set_plugin_html(panel_html)
 		editor.undo_capability_changed.emit()
 	return editor
 

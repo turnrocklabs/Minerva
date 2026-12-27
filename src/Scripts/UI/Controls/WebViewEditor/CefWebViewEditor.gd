@@ -11,6 +11,8 @@ const DOCUMENT_EDIT := "minerva.document.edit"
 const DOCUMENT_HISTORY := "minerva.document.history"
 const CLIPBOARD_SELECTION := "minerva.clipboard.selection"
 const DICTATION_GESTURE_MSEC: int = 1000
+const PANEL_TOOL_TIMEOUT_SECONDS := 5.0
+const MAX_PANEL_TOOL_CALLS := 128
 
 var html_source: String = ""
 var _last_saved_html: String = ""
@@ -28,6 +30,9 @@ var _document_generation := 0
 var _document_plugin_id := ""
 var _document_panel_name := ""
 var _pending_ipc: Dictionary = {}
+var _plugin_html_source := ""
+var _panel_tool_ready := false
+var _pending_panel_tools: Dictionary[String, MCPExecutionContext.Completion] = {}
 static var _input_trace_sequence: int = 0
 static var _active_copy_panel: WeakRef
 var _panel_broker: PluginWebviewBroker = null
@@ -213,15 +218,22 @@ func _trace_key_route(event: InputEventKey) -> void:
 
 
 func _exit_tree() -> void:
-	_revoke_document()
+	_revoke_document(true)
 	if _paired_document != null:
 		_paired_document.buffer.text_changed.disconnect(_on_paired_text_changed)
 		_paired_document.buffer.saved.disconnect(_publish_paired_snapshot)
 		_paired_document = null
 
 
-func _revoke_document() -> void:
+func _revoke_document(closing: bool = false) -> void:
 	_document_generation += 1
+	_panel_tool_ready = false
+	var retired := _pending_panel_tools.values()
+	_pending_panel_tools.clear()
+	var code := "panel_tool_closed" if closing else "panel_tool_reloaded"
+	var message := "The HTML panel closed." if closing else "The HTML panel reloaded."
+	for request: MCPExecutionContext.Completion in retired:
+		request.finish(_panel_tool_error(code, message))
 	_dictation_gesture_at = -DICTATION_GESTURE_MSEC - 1
 	if _dictation_owner != null:
 		var previous_dictation_owner := _dictation_owner
@@ -320,6 +332,8 @@ func set_html(source: String) -> void:
 		cef.ipc_message.connect(_on_ipc_message.bind(_document_generation))
 	if cef.has_signal("ipc_data_message"):
 		cef.connect("ipc_data_message", _on_ipc_data_message.bind(_document_generation))
+	if cef.has_signal("load_finished") and not _plugin_html_source.is_empty() and source == _plugin_html_source:
+		cef.connect("load_finished", _on_panel_tool_document_loaded.bind(_document_generation))
 	cef.set("url", _document.file_url)
 
 	# Force software OSR: Vulkan DMA-BUF accelerated path is broken on our
@@ -654,6 +668,87 @@ func _encode_json(value: Variant) -> String:
 	return encoded.raw
 
 
+## Only the plugin editor's open path registers its manifest HTML as a tool
+## surface. A generic webview update may reload the same source.
+func set_plugin_html(source: String) -> void:
+	_plugin_html_source = source
+	set_html(source)
+
+
+func _on_panel_tool_document_loaded(url: String, _status: int, generation: int) -> void:
+	if _document != null and generation == _document_generation and url == str(_document.file_url):
+		_panel_tool_ready = true
+
+
+func panel_tool_generation(plugin_owner: String) -> int:
+	if _panel_tool_ready and is_inside_tree() and has_loaded_document() \
+			and plugin_owner == _document_plugin_id and _panel_broker != null \
+			and _panel_broker.owns_html_panel(plugin_owner, _document_panel_name):
+		return _document_generation
+	return -1
+
+
+func request_panel_tool(plugin_owner: String, tool: String, args: Dictionary, generation: int,
+		context: MCPExecutionContext) -> Dictionary:
+	if context.is_stopped():
+		return context.stopped_result()
+	if generation != panel_tool_generation(plugin_owner):
+		return _panel_tool_error("panel_tool_unavailable", "The HTML panel is no longer available.")
+	var message := {"id": context.call_id, "tool": tool, "args": args}
+	var limit_error := PluginPayloadLimits.check(message, plugin_owner)
+	if not limit_error.is_empty():
+		return limit_error
+	if _pending_panel_tools.size() >= MAX_PANEL_TOOL_CALLS or _pending_panel_tools.has(context.call_id):
+		return _panel_tool_error("panel_tool_busy", "The HTML panel has too many pending tool calls.")
+	var request := MCPExecutionContext.Completion.new()
+	_pending_panel_tools[context.call_id] = request
+	var cancel := func() -> void: _finish_panel_tool(context.call_id, context.stopped_result())
+	var expire := func() -> void:
+		_finish_panel_tool(context.call_id,
+			_panel_tool_error("panel_tool_timeout", "The HTML panel did not answer within 5 seconds."))
+	var timer := get_tree().create_timer(context.remaining_seconds(PANEL_TOOL_TIMEOUT_SECONDS), true, false, true)
+	context.lifetime.cancelled.connect(cancel)
+	timer.timeout.connect(expire)
+	_defer_eval("window.minerva?._dispatchPanelTool(%s)" % _encode_json(message), generation)
+	await request.finished
+	context.lifetime.cancelled.disconnect(cancel)
+	timer.timeout.disconnect(expire)
+	return request.result
+
+
+func _finish_panel_tool(id: String, result: Dictionary) -> void:
+	var request: MCPExecutionContext.Completion = _pending_panel_tools.get(id)
+	if request != null:
+		_pending_panel_tools.erase(id)
+		request.finish(result)
+
+
+static func _panel_tool_error(code: String, message: String) -> Dictionary:
+	return {"success": false, "error_code": code, "error_message": message}
+
+
+func _receive_panel_tool_reply(id: String, payload: Dictionary, generation: int) -> void:
+	if not _pending_panel_tools.has(id) or generation != panel_tool_generation(_document_plugin_id):
+		return
+	match payload.get("status", ""):
+		"ok":
+			var result: Variant = payload.get("result")
+			if result is Dictionary:
+				var reply: Dictionary = result
+				_finish_panel_tool(id, PluginPayloadLimits.bound_reply(reply, _document_plugin_id))
+			else:
+				_finish_panel_tool(id, _panel_tool_error("panel_tool_failed", "The HTML panel handler must return an object."))
+		"missing":
+			_finish_panel_tool(id, _panel_tool_error("panel_tool_no_handler", "The HTML panel has no handler for this tool."))
+		"oversize":
+			var value: Variant = payload.get("size")
+			var bytes: float = value if value is float or value is int else 0.0
+			var actual := int(clampf(bytes, float(PluginPayloadLimits.CONTROL_BYTES + 1), 2147483647.0))
+			_finish_panel_tool(id, PluginErrors.payload_too_large(_document_plugin_id, PluginPayloadLimits.CONTROL_BYTES, actual))
+		_:
+			_finish_panel_tool(id, _panel_tool_error("panel_tool_failed", "The HTML panel handler did not return a JSON object."))
+
+
 func _on_ipc_message(msg: String, generation: int) -> void:
 	_validate_and_dispatch_ipc(msg, generation)
 
@@ -712,6 +807,9 @@ func _validate_and_dispatch_ipc(msg: String, generation: int, bulk_transport: bo
 		_send_ipc_reply(ipc_id, {"success": false, "error_message": "IPC payload must be an object"}, generation)
 		return
 	var payload: Dictionary = payload_value
+	if message_type == PluginWebviewBroker.PANEL_TOOL_REPLY:
+		_receive_panel_tool_reply(ipc_id, payload, generation)
+		return
 	if message_type == "bridge.probe.ack":
 		bridge_probe_completed.emit(payload.get("success", false))
 		return

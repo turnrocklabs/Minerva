@@ -210,6 +210,80 @@ minerva.onPluginState(function(state) { updateUI(state); });
 minerva.onPluginEvent(function(name, payload) { handleEvent(name, payload); });
 ```
 
+### Receive a panel tool call in HTML
+
+Add the HTML panel and the tool to the plugin manifest. Use the tool's
+full name in both the manifest and the page.
+
+```json
+{
+  "ui": {
+    "panels": [{"name": "counter", "kind": "html", "entry": "ui/counter.html"}]
+  },
+  "tools": [{
+    "name": "minerva_example_read_counter",
+    "description": "Read the counter in the named Example panel.",
+    "executor": "panel",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "editor_name": {"type": "string", "description": "Title of the open panel tab."},
+        "label": {"type": "string"}
+      },
+      "required": ["editor_name", "label"],
+      "additionalProperties": false
+    }
+  }]
+}
+```
+
+In `ui/counter.html`, the injected bridge is available before the page's
+scripts run. Each open page has its own handler and state.
+
+```html
+<!doctype html>
+<button id="counter" type="button">Count</button>
+<script>
+  let count = 0;
+  document.querySelector('#counter').addEventListener('click', () => count++);
+  minerva.registerPanelTool('minerva_example_read_counter', ({label}) => ({
+    success: true,
+    label,
+    count
+  }));
+</script>
+```
+
+The handler can return an object or a promise for an object. Register once
+per load, using the exact tool name. Registering the same name again replaces
+its handler. The registration returns a function that unregisters that
+handler.
+
+Choose the open HTML tab from `minerva_list_editors`. Supply its `view_id`
+or its unique tab title as `editor_name`, along with the tool's arguments.
+The same procedure works for standalone and paired HTML panels. A
+`document_id` also works when it identifies one HTML panel of that document.
+Minerva resolves handles to `editor_name` before validating the schema and
+calling the handler. The result is subject to the ordinary 64 KiB bridge
+limit, including the reply frame. A pending call gets up to five seconds to
+answer.
+
+| Error | Cause |
+|---|---|
+| `editor_name_required`, `editor_not_found`, `document_view_not_found` | Supply a title or live handle from `minerva_list_editors`. |
+| `ambiguous_document_view` | Several views match. Select the HTML tab by `view_id`. |
+| `panel_not_owned` | The selected view belongs to a different plugin. |
+| `panel_tool_unavailable` | The plugin's page is unavailable, still loading, or no longer shows its manifest HTML. |
+| `panel_tool_no_handler` | The page has no handler for the exact tool name. |
+| `panel_tool_closed`, `panel_tool_reloaded` | The page closed or reloaded before its reply arrived. A late reply is discarded. |
+| `panel_tool_timeout` | The page did not answer within the deadline. |
+| `panel_tool_busy` | Too many calls are pending for this page. |
+| `panel_tool_failed` | The handler threw, rejected, or returned something other than a JSON object. |
+| `payload_too_large` | The request or reply exceeded the ordinary IPC size limit. |
+
+Minerva also returns its ordinary schema validation and caller cancellation
+errors. Use one locator per call.
+
 ### Match Minerva's theme
 
 Paired and standalone plugin pages receive the inherited Godot theme as CSS custom properties on `:root`. Use the properties to opt in. Minerva samples the palette when the page opens or rebuilds and refreshes it when the host theme changes.

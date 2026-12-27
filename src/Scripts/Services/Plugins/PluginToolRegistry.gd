@@ -58,6 +58,7 @@ var capability_broker = null  # CapabilityBroker
 ## the SingletonObject autoload's `plugin_scene_panel_broker` property (same
 ## duck-typed lookup PluginScenePanelHost uses).
 var scene_panel_broker = null  # PluginScenePanelBroker
+var open_editors := Callable()
 
 
 # ---------------------------------------------------------------------------
@@ -497,7 +498,7 @@ func _handle_tool_outcome_with_context(tool_name: String, args: Dictionary,
 	var registered_entry: Dictionary = _find_registered_entry(plugin_id, tool_name)
 
 	# --- Step 1.5: panel-executed tools (executor == "panel") ---
-	# Panel tools run host-side inside the plugin's live scene panel; the
+	# Panel tools run inside the plugin's live scene or HTML panel; the
 	# plugin subprocess is irrelevant, so the RUNNING check below is skipped
 	# (DCR 019f6c3d0e3d contract §2 — this also removes the backend-stopped
 	# failure mode for these tools).
@@ -815,6 +816,10 @@ func _panel_call_is_current(plugin_id: String, tool_name: String,
 	if _plugin_by_tool.get(tool_name, "") != plugin_id \
 			or not is_same(_find_registered_entry(plugin_id, tool_name), registered_entry):
 		return false
+	if prepared.has("webview"):
+		var webview: CefWebViewEditor = prepared.webview
+		var generation: int = prepared.generation
+		return is_instance_valid(webview) and webview.panel_tool_generation(plugin_id) == generation
 	var panel: Object = prepared.panel
 	if panel == null or not is_instance_valid(panel) \
 			or _resolve_scene_panel_broker() != prepared.broker:
@@ -874,9 +879,34 @@ static func _normalize_integer_arguments(schema: Variant, value: Variant) -> Var
 	return value
 
 
+func _prepare_html_panel_call(plugin_id: String, args: Dictionary) -> Dictionary:
+	if not open_editors.is_valid():
+		return {}
+	var editors: Array[Editor] = open_editors.call()
+	var broker: Object = _resolve_scene_panel_broker()
+	var located := DocumentIdentity.resolve_html_panel(args, editors, broker)
+	if not located.has("editor"):
+		return located
+	var editor: Editor = located.editor
+	var webview: CefWebViewEditor = editor.webview_editor
+	if webview.plugin_id != plugin_id:
+		return {"error_result": PluginErrors.panel_not_owned(plugin_id, editor.tab_title, webview.plugin_id)}
+	var generation := webview.panel_tool_generation(plugin_id)
+	if generation < 0:
+		return {"error_result": {"success": false, "error_code": "panel_tool_unavailable",
+			"error_message": "Open the plugin's HTML panel and wait for it to finish loading."}}
+	var dispatch_args := args.duplicate(true)
+	dispatch_args.erase("document_id")
+	dispatch_args.erase("view_id")
+	dispatch_args["editor_name"] = editor.tab_title
+	return {"ok": true, "args": dispatch_args, "webview": webview, "generation": generation}
+
+
 func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dictionary,
 		context: ExecutionContext, registered_entry: Dictionary):
-	var prepared: Dictionary = _prepare_panel_call(plugin_id, tool_name, args)
+	var prepared := _prepare_html_panel_call(plugin_id, args)
+	if prepared.is_empty():
+		prepared = _prepare_panel_call(plugin_id, tool_name, args)
 	if not prepared.get("ok", false):
 		return ToolCallOutcome.from_error(prepared.error_result)
 	var native_definition: Dictionary = registered_entry.get("mcp_definition", {})
@@ -897,14 +927,23 @@ func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dict
 	var dispatch_args: Dictionary = prepared.args
 	if iterative:
 		dispatch_args = dispatch_args.duplicate()
-	var dispatch := _dispatch_prepared_panel_tool.bind(plugin_id,
-		tool_name, dispatch_args, prepared.panel, prepared.editor_name, context)
 	var application: Dictionary
-	if iterative:
-		var still_current := _panel_call_is_current.bind(plugin_id, tool_name, registered_entry, prepared)
-		application = await _dispatch_graphics_iteration(dispatch_args, context, dispatch, still_current)
+	if prepared.has("webview"):
+		var webview: CefWebViewEditor = prepared.webview
+		var generation: int = prepared.generation
+		application = await webview.request_panel_tool(plugin_id, tool_name, dispatch_args, generation, context)
+		# Closing or replacing a page is the cause of this completed request.
+		# Preserve that result after the view has been invalidated.
+		if application.get("error_code") in ["panel_tool_closed", "panel_tool_reloaded"]:
+			return ToolCallOutcome.from_error(application)
 	else:
-		application = await dispatch.call()
+		var dispatch := _dispatch_prepared_panel_tool.bind(plugin_id,
+			tool_name, dispatch_args, prepared.panel, prepared.editor_name, context)
+		if iterative:
+			var still_current := _panel_call_is_current.bind(plugin_id, tool_name, registered_entry, prepared)
+			application = await _dispatch_graphics_iteration(dispatch_args, context, dispatch, still_current)
+		else:
+			application = await dispatch.call()
 	if context.is_stopped():
 		return ToolCallOutcome.from_error(context.stopped_result())
 	if not _panel_call_is_current(
