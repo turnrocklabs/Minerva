@@ -707,20 +707,22 @@ func request_panel_tool(plugin_owner: String, tool: String, args: Dictionary, ge
 	var error := panel_tool_view_error(plugin_owner, generation)
 	if not error.is_empty():
 		return error
-	var message := {"id": context.call_id, "tool": tool, "args": args}
+	# One MCP context can dispatch several panel calls before it completes.
+	var request_id := Crypto.new().generate_random_bytes(16).hex_encode()
+	var message := {"id": request_id, "tool": tool, "args": args}
 	var encoded := _encode_json(message)
 	if encoded.is_empty():
 		return PluginErrors.schema_validation_failed(plugin_owner, "Panel tool arguments must be JSON-safe.")
 	var encoded_bytes := encoded.to_utf8_buffer().size()
 	if encoded_bytes > PluginPayloadLimits.CONTROL_BYTES:
 		return PluginErrors.payload_too_large(plugin_owner, PluginPayloadLimits.CONTROL_BYTES, encoded_bytes)
-	if _pending_panel_tools.size() >= MAX_PANEL_TOOL_CALLS or _pending_panel_tools.has(context.call_id):
+	if _pending_panel_tools.size() >= MAX_PANEL_TOOL_CALLS or _pending_panel_tools.has(request_id):
 		return _panel_tool_error("panel_tool_busy", "The HTML panel has too many pending tool calls.")
 	var request := MCPExecutionContext.Completion.new()
-	_pending_panel_tools[context.call_id] = request
-	var cancel := func() -> void: _finish_panel_tool(context.call_id, context.stopped_result())
+	_pending_panel_tools[request_id] = request
+	var cancel := func() -> void: _finish_panel_tool(request_id, context.stopped_result())
 	var expire := func() -> void:
-		_finish_panel_tool(context.call_id,
+		_finish_panel_tool(request_id,
 			_panel_tool_error("panel_tool_timeout", "The HTML panel did not answer within 5 seconds."))
 	var timer := get_tree().create_timer(context.remaining_seconds(PANEL_TOOL_TIMEOUT_SECONDS), true, false, true)
 	context.lifetime.cancelled.connect(cancel)
