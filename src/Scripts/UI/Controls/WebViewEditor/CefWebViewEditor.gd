@@ -31,6 +31,7 @@ var _document_plugin_id := ""
 var _document_panel_name := ""
 var _pending_ipc: Dictionary = {}
 var _plugin_html_source := ""
+var _panel_tool_definition: PluginDefinition
 var _panel_tool_ready := false
 var _pending_panel_tools: Dictionary[String, MCPExecutionContext.Completion] = {}
 static var _input_trace_sequence: int = 0
@@ -670,6 +671,8 @@ func _encode_json(value: Variant) -> String:
 ## surface. A generic webview update may reload the same source.
 func set_plugin_html(source: String) -> void:
 	_plugin_html_source = source
+	_panel_tool_definition = _panel_broker.html_panel_definition(plugin_id, plugin_panel_name) \
+		if _panel_broker != null else null
 	set_html(source)
 
 
@@ -681,7 +684,8 @@ func _on_panel_tool_document_loaded(url: String, _status: int, generation: int) 
 func panel_tool_generation(plugin_owner: String) -> int:
 	if _panel_tool_ready and is_inside_tree() and has_loaded_document() \
 			and plugin_owner == _document_plugin_id and _panel_broker != null \
-			and _panel_broker.owns_html_panel(plugin_owner, _document_panel_name):
+			and _panel_tool_definition != null \
+			and _panel_broker.html_panel_definition(plugin_owner, _document_panel_name) == _panel_tool_definition:
 		return _document_generation
 	return -1
 
@@ -692,7 +696,7 @@ func panel_tool_view_error(plugin_owner: String, generation: int) -> Dictionary:
 	if generation != _document_generation:
 		return retired_panel_tool(false)
 	if generation != panel_tool_generation(plugin_owner):
-		return _panel_tool_error("panel_tool_unavailable", "The HTML panel is no longer available.")
+		return _panel_tool_error("panel_tool_unavailable", "The HTML panel is no longer available. Close and reopen it.")
 	return {}
 
 
@@ -707,9 +711,9 @@ func request_panel_tool(plugin_owner: String, tool: String, args: Dictionary, ge
 	var encoded := _encode_json(message)
 	if encoded.is_empty():
 		return PluginErrors.schema_validation_failed(plugin_owner, "Panel tool arguments must be JSON-safe.")
-	var size := encoded.to_utf8_buffer().size()
-	if size > PluginPayloadLimits.CONTROL_BYTES:
-		return PluginErrors.payload_too_large(plugin_owner, PluginPayloadLimits.CONTROL_BYTES, size)
+	var encoded_bytes := encoded.to_utf8_buffer().size()
+	if encoded_bytes > PluginPayloadLimits.CONTROL_BYTES:
+		return PluginErrors.payload_too_large(plugin_owner, PluginPayloadLimits.CONTROL_BYTES, encoded_bytes)
 	if _pending_panel_tools.size() >= MAX_PANEL_TOOL_CALLS or _pending_panel_tools.has(context.call_id):
 		return _panel_tool_error("panel_tool_busy", "The HTML panel has too many pending tool calls.")
 	var request := MCPExecutionContext.Completion.new()
@@ -746,7 +750,11 @@ static func retired_panel_tool(closing: bool) -> Dictionary:
 
 
 func _receive_panel_tool_reply(id: String, payload: Dictionary, generation: int) -> void:
-	if not _pending_panel_tools.has(id) or generation != panel_tool_generation(_document_plugin_id):
+	if not _pending_panel_tools.has(id):
+		return
+	var error := panel_tool_view_error(_document_plugin_id, generation)
+	if not error.is_empty():
+		_finish_panel_tool(id, error)
 		return
 	match payload.get("status", ""):
 		"ok":

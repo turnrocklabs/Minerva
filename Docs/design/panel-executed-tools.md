@@ -123,6 +123,8 @@ handler. Two pages of a plugin can hold different state, and a shared
 panel name across plugins does not confer ownership.
 
 Only a loaded copy of the plugin's registered HTML can run a panel tool.
+A plugin definition change retires the binding. Close and reopen the panel
+to use the refreshed manifest.
 The webview sends the validated arguments to
 `minerva.registerPanelTool(name, handler)` on that page's CEF instance and
 accepts the reply on the existing bridge. The caller's deadline or a

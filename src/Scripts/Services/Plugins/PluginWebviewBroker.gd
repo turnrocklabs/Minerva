@@ -181,18 +181,22 @@ func _html_panel_enabled(plugin_id: String, panel_name: String, option: String) 
 	return _html_panel(plugin_id, panel_name).get(option, false) == true
 
 
-func owns_html_panel(plugin_id: String, panel_name: String) -> bool:
+func html_panel_definition(plugin_id: String, panel_name: String) -> PluginDefinition:
 	# The editor attests its actual owner. The name-only registry is for
 	# backend IPC routing and cannot disambiguate two installed plugins.
-	return not _html_panel(plugin_id, panel_name).is_empty()
+	var definition := _plugin_definition(plugin_id)
+	return definition if not _manifest_html_panel(definition, panel_name).is_empty() else null
 
 
 func _html_panel(plugin_id: String, panel_name: String) -> Dictionary:
-	if plugin_manager == null or plugin_id.is_empty() or panel_name.is_empty():
-		return {}
+	return _manifest_html_panel(_plugin_definition(plugin_id), panel_name)
+
+
+func _plugin_definition(plugin_id: String) -> PluginDefinition:
+	if plugin_manager == null or plugin_id.is_empty():
+		return null
 	var db: PluginDB = plugin_manager.get_db()
-	var definition: PluginDefinition = db.get_by_id(plugin_id) if db != null else null
-	return _manifest_html_panel(definition, panel_name)
+	return db.get_by_id(plugin_id) if db != null else null
 
 
 static func read_manifest_html_panel(definition: PluginDefinition, panel_name: String) -> String:

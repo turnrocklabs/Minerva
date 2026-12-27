@@ -275,7 +275,7 @@ answer.
 | `editor_name_required`, `editor_not_found`, `document_view_not_found` | Supply a title or live handle from `minerva_list_editors`. |
 | `ambiguous_document_view` | Several views match. Select the HTML tab by `view_id`. |
 | `panel_not_owned` | The selected view belongs to a different plugin. |
-| `panel_tool_unavailable` | The plugin's page is unavailable, still loading, or no longer shows its manifest HTML. |
+| `panel_tool_unavailable` | Wait for the manifest page to load. After a plugin update or reload, close and reopen its tab. |
 | `panel_tool_no_handler` | The page has no handler for the exact tool name. |
 | `panel_tool_closed`, `panel_tool_reloaded` | The page closed or reloaded before its reply arrived. A late reply is discarded. |
 | `panel_tool_timeout` | The page did not answer within the deadline. |

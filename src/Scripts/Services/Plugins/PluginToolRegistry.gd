@@ -892,7 +892,7 @@ func _prepare_html_panel_call(plugin_id: String, args: Dictionary) -> Dictionary
 	var generation := webview.panel_tool_generation(plugin_id)
 	if generation < 0:
 		return {"error_result": {"success": false, "error_code": "panel_tool_unavailable",
-			"error_message": "Open the plugin's HTML panel and wait for it to finish loading."}}
+			"error_message": "Wait for the plugin's HTML panel to load. After a plugin reload, close and reopen it."}}
 	var dispatch_args := args.duplicate(true)
 	dispatch_args.erase("document_id")
 	dispatch_args.erase("view_id")
@@ -958,7 +958,10 @@ func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dict
 	if prepared.has("webview"):
 		var webview: CefWebViewEditor = prepared.webview
 		var generation: int = prepared.generation
+		_audit_panel_dispatch(plugin_id, tool_name, dispatch_args)
 		application = await webview.request_panel_tool(plugin_id, tool_name, dispatch_args, generation, context)
+		var worked: bool = application.get("success", not application.has("error") and not application.has("error_code")) == true
+		_audit_panel_result(plugin_id, tool_name, worked, str(application.get("error_code", "")))
 		# Closing or replacing a page is the cause of this completed request.
 		# Preserve that result after the view has been invalidated.
 		if application.get("error_code") in ["panel_tool_closed", "panel_tool_reloaded"]:
@@ -1066,9 +1069,7 @@ func _dispatch_graphics_iteration(args: Dictionary, context: ExecutionContext,
 	return result
 
 
-func _dispatch_prepared_panel_tool(plugin_id: String, tool_name: String, args: Dictionary,
-		panel: Object, editor_name: String, context: ExecutionContext) -> Dictionary:
-	# --- Policy/audit: same boundary events as backend dispatch ---
+func _audit_panel_dispatch(plugin_id: String, tool_name: String, args: Dictionary) -> void:
 	if audit_log != null:
 		audit_log.log_event(plugin_id, "policy_allow", {
 			"tool": tool_name,
@@ -1081,15 +1082,22 @@ func _dispatch_prepared_panel_tool(plugin_id: String, tool_name: String, args: D
 			"executor": "panel",
 		})
 
+
+func _audit_panel_result(plugin_id: String, tool_name: String, success: bool, error_code: String = "") -> void:
+	if audit_log == null:
+		return
+	var detail := {"tool": tool_name, "success": success, "executor": "panel"}
+	if not error_code.is_empty():
+		detail["error_code"] = error_code
+	audit_log.log_event(plugin_id, "tool_call_result", detail)
+
+
+func _dispatch_prepared_panel_tool(plugin_id: String, tool_name: String, args: Dictionary,
+		panel: Object, editor_name: String, context: ExecutionContext) -> Dictionary:
+	_audit_panel_dispatch(plugin_id, tool_name, args)
 	# --- Execute (duck-typed, async-capable) ---
 	if not panel.has_method("handle_tool_with_context") and not panel.has_method("handle_tool"):
-		if audit_log != null:
-			audit_log.log_event(plugin_id, "tool_call_result", {
-				"tool": tool_name,
-				"success": false,
-				"executor": "panel",
-				"error_code": PluginErrors.CODE_PANEL_NO_HANDLER,
-			})
+		_audit_panel_result(plugin_id, tool_name, false, PluginErrors.CODE_PANEL_NO_HANDLER)
 		return PluginErrors.panel_no_handler(plugin_id, editor_name)
 
 	var result: Variant
@@ -1099,22 +1107,11 @@ func _dispatch_prepared_panel_tool(plugin_id: String, tool_name: String, args: D
 		result = await panel.handle_tool(tool_name, args)
 
 	if not (result is Dictionary) or (result as Dictionary).is_empty():
-		if audit_log != null:
-			audit_log.log_event(plugin_id, "tool_call_result", {
-				"tool": tool_name,
-				"success": false,
-				"executor": "panel",
-				"error_code": PluginErrors.CODE_TOOL_UNHANDLED,
-			})
+		_audit_panel_result(plugin_id, tool_name, false, PluginErrors.CODE_TOOL_UNHANDLED)
 		return PluginErrors.tool_unhandled(plugin_id, tool_name, editor_name)
 
 	var result_dict: Dictionary = result
-	if audit_log != null:
-		audit_log.log_event(plugin_id, "tool_call_result", {
-			"tool": tool_name,
-			"success": not result_dict.has("error"),
-			"executor": "panel",
-		})
+	_audit_panel_result(plugin_id, tool_name, not result_dict.has("error"))
 
 	# Contract §2.4: the plugin's Dictionary is the tool result verbatim —
 	# plugins own their envelopes. No capability-request post-processing and
