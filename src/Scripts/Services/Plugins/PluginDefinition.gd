@@ -166,6 +166,8 @@ var filesystem_paths: Array[String] = []
 
 ## Absolute path to the directory containing the plugin's manifest.json
 var data_directory: String = ""
+	set(folder):
+		data_directory = folder.replace("\\", "/") if OS.get_name() == "Windows" else folder
 
 ## Which install lane produced this plugin (Docs/design/plugin-setup-pipeline.md
 ## §1 lane split). The two lanes differ in exactly one way that matters to the
