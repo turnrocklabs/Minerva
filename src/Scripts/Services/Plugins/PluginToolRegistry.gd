@@ -903,9 +903,12 @@ func _prepare_html_panel_call(plugin_id: String, args: Dictionary) -> Dictionary
 func _html_panel_view_error(plugin_id: String, prepared: Dictionary) -> Dictionary:
 	if not prepared.has("webview"):
 		return {}
-	var view: CefWebViewEditor = prepared.webview
-	if not is_instance_valid(view):
+	# The tab can be freed while schema validation is suspended. Check the
+	# raw reference before assigning it to the typed variable.
+	var candidate: Variant = prepared.webview
+	if not is_instance_valid(candidate):
 		return CefWebViewEditor.retired_panel_tool(true)
+	var view: CefWebViewEditor = candidate
 	var generation: int = prepared.generation
 	return view.panel_tool_view_error(plugin_id, generation)
 

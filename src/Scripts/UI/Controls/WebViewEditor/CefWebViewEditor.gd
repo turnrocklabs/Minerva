@@ -704,9 +704,12 @@ func request_panel_tool(plugin_owner: String, tool: String, args: Dictionary, ge
 	if not error.is_empty():
 		return error
 	var message := {"id": context.call_id, "tool": tool, "args": args}
-	var limit_error := PluginPayloadLimits.check(message, plugin_owner)
-	if not limit_error.is_empty():
-		return limit_error
+	var encoded := _encode_json(message)
+	if encoded.is_empty():
+		return PluginErrors.schema_validation_failed(plugin_owner, "Panel tool arguments must be JSON-safe.")
+	var size := encoded.to_utf8_buffer().size()
+	if size > PluginPayloadLimits.CONTROL_BYTES:
+		return PluginErrors.payload_too_large(plugin_owner, PluginPayloadLimits.CONTROL_BYTES, size)
 	if _pending_panel_tools.size() >= MAX_PANEL_TOOL_CALLS or _pending_panel_tools.has(context.call_id):
 		return _panel_tool_error("panel_tool_busy", "The HTML panel has too many pending tool calls.")
 	var request := MCPExecutionContext.Completion.new()
@@ -718,7 +721,7 @@ func request_panel_tool(plugin_owner: String, tool: String, args: Dictionary, ge
 	var timer := get_tree().create_timer(context.remaining_seconds(PANEL_TOOL_TIMEOUT_SECONDS), true, false, true)
 	context.lifetime.cancelled.connect(cancel)
 	timer.timeout.connect(expire)
-	_defer_eval("window.minerva?._dispatchPanelTool(%s)" % _encode_json(message), generation)
+	_defer_eval("window.minerva?._dispatchPanelTool(JSON.parse(%s))" % _encode_json(encoded), generation)
 	await request.finished
 	context.lifetime.cancelled.disconnect(cancel)
 	timer.timeout.disconnect(expire)
