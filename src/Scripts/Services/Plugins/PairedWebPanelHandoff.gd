@@ -80,12 +80,12 @@ static func open_source(pane: EditorPane, def: PluginDefinition, broker: PluginW
 		pane.focus_editor(editor)
 		return _opened(source, editor)
 
-	var html := _read_panel(def, panel_name)
+	var html := PluginWebviewBroker.read_manifest_html_panel(def, panel_name)
 	if broker != null and not html.is_empty():
 		broker.register_plugin_panel(plugin_id, panel_name)
 		if title.is_empty():
 			title = "%s · %s" % [source.tab_title, panel_name]
-		var renderer := pane.add_plugin_panel_editor(plugin_id, panel_name, html, title, broker, source)
+		var renderer := pane.add_plugin_panel_editor(plugin_id, panel_name, html, title, broker, source, true)
 		var view: CefWebViewEditor = renderer.webview_editor if renderer != null else null
 		if view != null and view.has_loaded_document():
 			return _opened(source, renderer)
@@ -98,19 +98,6 @@ static func open_source(pane: EditorPane, def: PluginDefinition, broker: PluginW
 	elif broker == null:
 		reason = "the plugin webview broker is unavailable"
 	return {"ok": false, "errors": ["Could not open paired HTML panel '%s' (%s)." % [panel_name, reason]]}
-
-
-static func _read_panel(def: PluginDefinition, panel_name: String) -> String:
-	if def == null:
-		return ""
-	for panel: Dictionary in def.ui_panels:
-		if panel.get("name") != panel_name or panel.get("kind") != "html":
-			continue
-		var entry := str(panel.get("entry", ""))
-		# HTML and scene entries must obey the same plugin-root containment rule.
-		var path := PluginArtifactPath.resolve_relative(def.data_directory, entry)
-		return FileAccess.get_file_as_string(path) if not path.is_empty() and FileAccess.file_exists(path) else ""
-	return ""
 
 
 static func _opened(source: Editor, renderer: Editor) -> Dictionary:

@@ -192,6 +192,34 @@ func _html_panel(plugin_id: String, panel_name: String) -> Dictionary:
 		return {}
 	var db: PluginDB = plugin_manager.get_db()
 	var definition: PluginDefinition = db.get_by_id(plugin_id) if db != null else null
+	return _manifest_html_panel(definition, panel_name)
+
+
+static func read_manifest_html_panel(definition: PluginDefinition, panel_name: String) -> String:
+	var panel := _manifest_html_panel(definition, panel_name)
+	if panel.is_empty():
+		return ""
+	return _read_html_file(definition, str(panel.get("entry", "")))
+
+
+static func read_standalone_html_panel(definition: PluginDefinition, panel_name: String) -> Dictionary:
+	var html := read_manifest_html_panel(definition, panel_name)
+	if not html.is_empty():
+		return {"html": html, "declared": true}
+	# Keep opening legacy panels through their conventional fallback.
+	for relative: String in ["ui/%s.html" % panel_name, "ui/panel.html"]:
+		html = _read_html_file(definition, relative)
+		if not html.is_empty():
+			break
+	return {"html": html, "declared": false}
+
+
+static func _read_html_file(definition: PluginDefinition, relative: String) -> String:
+	var path := PluginArtifactPath.resolve_relative(definition.data_directory, relative)
+	return FileAccess.get_file_as_string(path) if not path.is_empty() and FileAccess.file_exists(path) else ""
+
+
+static func _manifest_html_panel(definition: PluginDefinition, panel_name: String) -> Dictionary:
 	if definition == null:
 		return {}
 	for panel: Dictionary in definition.ui_panels:

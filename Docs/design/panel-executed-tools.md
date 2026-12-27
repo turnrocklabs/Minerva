@@ -115,7 +115,8 @@ standalone and paired plugin HTML panels. The existing tool registry still
 owns tool names, executors, schema validation and registry lifetime.
 
 An HTML target is resolved by its live `view_id`, unique tab title, or
-unambiguous `document_id`. Scene targets use the scene resolver above. The
+unambiguous `document_id`. Existing owned scene aliases retain precedence
+when an HTML title collides. Select the HTML tab by its view ID. The
 host checks the actual selected view's plugin and its current manifest
 panel. Paired document state remains separate from the view's JavaScript
 handler. Two pages of a plugin can hold different state, and a shared

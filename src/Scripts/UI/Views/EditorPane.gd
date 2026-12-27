@@ -450,7 +450,8 @@ func preview_html(html: String, title: String, source: Object,
 	return {"success": true, "editor_id": preview.webview_editor.editor_id}
 
 func add_plugin_panel_editor(plugin_id: String, panel_name: String, panel_html: String,
-		tab_title: String = "", broker: PluginWebviewBroker = null, source: Editor = null) -> Editor:
+		tab_title: String = "", broker: PluginWebviewBroker = null, source: Editor = null,
+		manifest_html: bool = false) -> Editor:
 	var tabs: TabContainer = Tabs
 	if source != null:
 		tabs = source.get_parent() as TabContainer
@@ -473,7 +474,10 @@ func add_plugin_panel_editor(plugin_id: String, panel_name: String, panel_html: 
 			source.tree_exiting.connect(editor.queue_free, CONNECT_ONE_SHOT)
 			tabs.move_child(editor, source.get_index() + 1)
 			focus_editor(editor)
-		panel.set_plugin_html(panel_html)
+		if manifest_html:
+			panel.set_plugin_html(panel_html)
+		else:
+			panel.set_html(panel_html)
 		editor.undo_capability_changed.emit()
 	return editor
 

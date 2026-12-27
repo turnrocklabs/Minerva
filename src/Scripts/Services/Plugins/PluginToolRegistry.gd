@@ -817,9 +817,7 @@ func _panel_call_is_current(plugin_id: String, tool_name: String,
 			or not is_same(_find_registered_entry(plugin_id, tool_name), registered_entry):
 		return false
 	if prepared.has("webview"):
-		var webview: CefWebViewEditor = prepared.webview
-		var generation: int = prepared.generation
-		return is_instance_valid(webview) and webview.panel_tool_generation(plugin_id) == generation
+		return _html_panel_view_error(plugin_id, prepared).is_empty()
 	var panel: Object = prepared.panel
 	if panel == null or not is_instance_valid(panel) \
 			or _resolve_scene_panel_broker() != prepared.broker:
@@ -902,11 +900,37 @@ func _prepare_html_panel_call(plugin_id: String, args: Dictionary) -> Dictionary
 	return {"ok": true, "args": dispatch_args, "webview": webview, "generation": generation}
 
 
+func _html_panel_view_error(plugin_id: String, prepared: Dictionary) -> Dictionary:
+	if not prepared.has("webview"):
+		return {}
+	var view: CefWebViewEditor = prepared.webview
+	if not is_instance_valid(view):
+		return CefWebViewEditor.retired_panel_tool(true)
+	var generation: int = prepared.generation
+	return view.panel_tool_view_error(plugin_id, generation)
+
+
+func _panel_call_change(plugin_id: String, tool_name: String, registered_entry: Dictionary,
+		prepared: Dictionary, context: ExecutionContext, stage: String) -> ToolCallOutcome:
+	if _panel_call_is_current(plugin_id, tool_name, registered_entry, prepared):
+		return null
+	var view_error := _html_panel_view_error(plugin_id, prepared)
+	if not view_error.is_empty():
+		return ToolCallOutcome.from_error(view_error)
+	return _terminal_failure(context, "Panel tool registration changed during " + stage)
+
+
 func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dictionary,
 		context: ExecutionContext, registered_entry: Dictionary):
 	var prepared := _prepare_html_panel_call(plugin_id, args)
 	if prepared.is_empty():
 		prepared = _prepare_panel_call(plugin_id, tool_name, args)
+	elif not str(args.get("editor_name", "")).is_empty():
+		# The scene resolver also accepts aliases such as a manifest name
+		# or file path. Keep an existing owned match ahead of an HTML title.
+		var scene := _prepare_panel_call(plugin_id, tool_name, args)
+		if scene.get("ok", false):
+			prepared = scene
 	if not prepared.get("ok", false):
 		return ToolCallOutcome.from_error(prepared.error_result)
 	var native_definition: Dictionary = registered_entry.get("mcp_definition", {})
@@ -917,9 +941,9 @@ func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dict
 		input_schema, prepared.args)
 	if context.is_stopped():
 		return ToolCallOutcome.from_error(context.stopped_result())
-	if not _panel_call_is_current(
-			plugin_id, tool_name, registered_entry, prepared):
-		return _terminal_failure(context, "Panel tool registration changed during input validation")
+	var change := _panel_call_change(plugin_id, tool_name, registered_entry, prepared, context, "input validation")
+	if change != null:
+		return change
 	if not input_check.get("ok", false):
 		return ToolCallOutcome.from_error(ToolSchemaRuntime.input_failure(input_schema,
 			input_check, "Plugin tool arguments do not match its native MCP schema"))
@@ -946,9 +970,9 @@ func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dict
 			application = await dispatch.call()
 	if context.is_stopped():
 		return ToolCallOutcome.from_error(context.stopped_result())
-	if not _panel_call_is_current(
-			plugin_id, tool_name, registered_entry, prepared):
-		return _terminal_failure(context, "Panel tool registration changed during execution")
+	change = _panel_call_change(plugin_id, tool_name, registered_entry, prepared, context, "execution")
+	if change != null:
+		return change
 	var outcome = ToolCallOutcome.new()
 	outcome.application = application
 	outcome.wire_authoritative = false
@@ -965,9 +989,9 @@ func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dict
 		native_definition.outputSchema, adapted.value)
 	if context.is_stopped():
 		return ToolCallOutcome.from_error(context.stopped_result())
-	if not _panel_call_is_current(
-			plugin_id, tool_name, registered_entry, prepared):
-		return _terminal_failure(context, "Panel tool registration changed during output validation")
+	change = _panel_call_change(plugin_id, tool_name, registered_entry, prepared, context, "output validation")
+	if change != null:
+		return change
 	if not output_check.get("ok", false):
 		return _terminal_failure(context,
 			"Plugin result does not match its MCP outputSchema",

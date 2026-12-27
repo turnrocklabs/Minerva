@@ -230,10 +230,8 @@ func _revoke_document(closing: bool = false) -> void:
 	_panel_tool_ready = false
 	var retired := _pending_panel_tools.values()
 	_pending_panel_tools.clear()
-	var code := "panel_tool_closed" if closing else "panel_tool_reloaded"
-	var message := "The HTML panel closed." if closing else "The HTML panel reloaded."
 	for request: MCPExecutionContext.Completion in retired:
-		request.finish(_panel_tool_error(code, message))
+		request.finish(retired_panel_tool(closing))
 	_dictation_gesture_at = -DICTATION_GESTURE_MSEC - 1
 	if _dictation_owner != null:
 		var previous_dictation_owner := _dictation_owner
@@ -688,12 +686,23 @@ func panel_tool_generation(plugin_owner: String) -> int:
 	return -1
 
 
+func panel_tool_view_error(plugin_owner: String, generation: int) -> Dictionary:
+	if not is_inside_tree() or is_queued_for_deletion():
+		return retired_panel_tool(true)
+	if generation != _document_generation:
+		return retired_panel_tool(false)
+	if generation != panel_tool_generation(plugin_owner):
+		return _panel_tool_error("panel_tool_unavailable", "The HTML panel is no longer available.")
+	return {}
+
+
 func request_panel_tool(plugin_owner: String, tool: String, args: Dictionary, generation: int,
 		context: MCPExecutionContext) -> Dictionary:
 	if context.is_stopped():
 		return context.stopped_result()
-	if generation != panel_tool_generation(plugin_owner):
-		return _panel_tool_error("panel_tool_unavailable", "The HTML panel is no longer available.")
+	var error := panel_tool_view_error(plugin_owner, generation)
+	if not error.is_empty():
+		return error
 	var message := {"id": context.call_id, "tool": tool, "args": args}
 	var limit_error := PluginPayloadLimits.check(message, plugin_owner)
 	if not limit_error.is_empty():
@@ -725,6 +734,12 @@ func _finish_panel_tool(id: String, result: Dictionary) -> void:
 
 static func _panel_tool_error(code: String, message: String) -> Dictionary:
 	return {"success": false, "error_code": code, "error_message": message}
+
+
+static func retired_panel_tool(closing: bool) -> Dictionary:
+	if closing:
+		return _panel_tool_error("panel_tool_closed", "The HTML panel closed.")
+	return _panel_tool_error("panel_tool_reloaded", "The HTML panel reloaded.")
 
 
 func _receive_panel_tool_reply(id: String, payload: Dictionary, generation: int) -> void:

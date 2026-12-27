@@ -263,6 +263,8 @@ Choose the open HTML tab from `minerva_list_editors`. Supply its `view_id`
 or its unique tab title as `editor_name`, along with the tool's arguments.
 The same procedure works for standalone and paired HTML panels. A
 `document_id` also works when it identifies one HTML panel of that document.
+If a title also resolves to an existing native panel for this plugin, use
+the HTML tab's `view_id`.
 Minerva resolves handles to `editor_name` before validating the schema and
 calling the handler. The result is subject to the ordinary 64 KiB bridge
 limit, including the reply frame. A pending call gets up to five seconds to

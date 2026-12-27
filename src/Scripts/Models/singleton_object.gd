@@ -1078,30 +1078,21 @@ func _sync_plugin_editor_extensions(manager: PluginManager) -> void:
 func _open_plugin_panel_for_editor_item(plugin_id: String, panel_name: String, tab_title: String) -> void:
 	if plugin_manager == null or editor_pane == null:
 		return
-	var def = plugin_manager.get_db().get_by_id(plugin_id)
+	var def: PluginDefinition = plugin_manager.get_db().get_by_id(plugin_id)
 	if def == null:
 		return
 
-	# Fallback: html-kind panel (existing webview path).
-	var html_path: String = def.data_directory.path_join("ui/%s.html" % panel_name)
-	if not FileAccess.file_exists(html_path):
-		html_path = def.data_directory.path_join("ui/panel.html")
-	if not FileAccess.file_exists(html_path):
-		var global_path: String = ProjectSettings.globalize_path(html_path) if html_path.begins_with("res://") else html_path
-		if not FileAccess.file_exists(global_path):
-			push_warning("[Plugins] Panel HTML not found for editor_item '%s' in plugin '%s'" % [panel_name, plugin_id])
-			return
-		html_path = global_path
-
-	var html: String = FileAccess.get_file_as_string(html_path)
+	var panel := PluginWebviewBroker.read_standalone_html_panel(def, panel_name)
+	var html: String = panel.html
 	if html.is_empty():
-		push_warning("[Plugins] Panel HTML is empty: %s" % html_path)
+		push_warning("[Plugins] Panel HTML is unavailable or empty for '%s' in plugin '%s'" % [panel_name, plugin_id])
 		return
 
 	if plugin_webview_broker:
 		plugin_webview_broker.register_plugin_panel(plugin_id, panel_name)
 
-	editor_pane.add_plugin_panel_editor(plugin_id, panel_name, html, tab_title, plugin_webview_broker)
+	var declared: bool = panel.declared
+	editor_pane.add_plugin_panel_editor(plugin_id, panel_name, html, tab_title, plugin_webview_broker, null, declared)
 
 #endregion Plugins
 

@@ -1503,21 +1503,11 @@ func _on_open_panel_pressed() -> void:
 		_show_status("Opened panel for %s" % _selected_plugin_id)
 		return
 
-	# Find the panel HTML file in the plugin's directory
-	var html_path: String = def.data_directory.path_join("ui/%s.html" % panel_name)
-	if not FileAccess.file_exists(html_path):
-		html_path = def.data_directory.path_join("ui/panel.html")
-	if not FileAccess.file_exists(html_path):
-		# Try globalized path
-		var global_path: String = ProjectSettings.globalize_path(html_path) if html_path.begins_with("res://") else html_path
-		if not FileAccess.file_exists(global_path):
-			_show_status("Panel HTML not found: %s" % html_path)
-			return
-		html_path = global_path
-
-	var html: String = FileAccess.get_file_as_string(html_path)
+	var definition: PluginDefinition = def
+	var panel := PluginWebviewBroker.read_standalone_html_panel(definition, panel_name)
+	var html: String = panel.html
 	if html.is_empty():
-		_show_status("Panel HTML is empty: %s" % html_path)
+		_show_status("Panel HTML is unavailable or empty: %s" % panel_name)
 		return
 
 	# Open in editor pane
@@ -1530,7 +1520,9 @@ func _on_open_panel_pressed() -> void:
 		SingletonObject.plugin_webview_broker.register_plugin_panel(_selected_plugin_id, panel_name)
 
 	var tab_title: String = def.name + " Panel"
-	editor_pane.add_plugin_panel_editor(_selected_plugin_id, panel_name, html, tab_title, SingletonObject.plugin_webview_broker)
+	var declared: bool = panel.declared
+	editor_pane.add_plugin_panel_editor(_selected_plugin_id, panel_name, html, tab_title,
+		SingletonObject.plugin_webview_broker, null, declared)
 	_show_status("Opened panel for %s" % _selected_plugin_id)
 
 
