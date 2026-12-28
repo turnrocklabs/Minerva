@@ -208,12 +208,28 @@ func _save_project(file: String, save_as: bool) -> bool:
 
 func _write_project_file(destination: String, project_bytes: PackedByteArray) -> bool:
 	var canonical := PathResolver.resolve_canonical(destination)
-	var temporary_path := ""
 	if canonical.ok:
 		destination = canonical.path
+	var existing := FileAccess.file_exists(destination)
+	if existing:
+		# Replacing a file can succeed even when the file itself is read-only.
+		var writable := FileAccess.open(destination, FileAccess.READ_WRITE)
+		if writable == null:
+			SingletonObject.ErrorDisplay("Could not save project", "Minerva could not open the project file for writing.")
+			return false
+		writable.close()
+
+	var temporary_path := ""
+	if canonical.ok:
 		var nonce := Crypto.new().generate_random_bytes(8).hex_encode()
 		var pending_path := destination.get_base_dir().path_join(".minerva-save-%s.minproj" % nonce)
 		var pending := FileAccess.open(pending_path, FileAccess.WRITE)
+		if pending and existing and OS.get_name() in ["Linux", "macOS"]:
+			var permissions := FileAccess.get_unix_permissions(destination)
+			if FileAccess.set_unix_permissions(pending_path, permissions) != OK:
+				pending.close()
+				DirAccess.remove_absolute(pending_path)
+				pending = null
 		if pending:
 			if not DiskAccess.store_verified(pending, project_bytes):
 				DirAccess.remove_absolute(pending_path)
