@@ -10,6 +10,7 @@ const DOCUMENT_SNAPSHOT := "minerva.document.snapshot"
 const DOCUMENT_EDIT := "minerva.document.edit"
 const DOCUMENT_HISTORY := "minerva.document.history"
 const CLIPBOARD_SELECTION := "minerva.clipboard.selection"
+const PANEL_TOOL_CATALOG := "minerva.panelTool.catalog"
 const DICTATION_GESTURE_MSEC: int = 1000
 const PANEL_TOOL_TIMEOUT_SECONDS := 5.0
 const MAX_PANEL_TOOL_CALLS := 128
@@ -33,6 +34,8 @@ var _pending_ipc: Dictionary = {}
 var _plugin_html_source := ""
 var _panel_tool_definition: PluginDefinition
 var _panel_tool_ready := false
+var _panel_tool_catalog_revision := 0
+var _registered_panel_tools := PackedStringArray()
 var _pending_panel_tools: Dictionary[String, MCPExecutionContext.Completion] = {}
 static var _input_trace_sequence: int = 0
 static var _active_copy_panel: WeakRef
@@ -229,6 +232,8 @@ func _exit_tree() -> void:
 func _revoke_document(closing: bool = false) -> void:
 	_document_generation += 1
 	_panel_tool_ready = false
+	_panel_tool_catalog_revision = 0
+	_registered_panel_tools.clear()
 	var retired := _pending_panel_tools.values()
 	_pending_panel_tools.clear()
 	for request: MCPExecutionContext.Completion in retired:
@@ -690,6 +695,27 @@ func panel_tool_generation(plugin_owner: String) -> int:
 	return -1
 
 
+func has_registered_panel_tool(plugin_owner: String, tool: String) -> bool:
+	return panel_tool_generation(plugin_owner) >= 0 and _registered_panel_tools.has(tool)
+
+
+func _receive_panel_tool_catalog(payload: Dictionary) -> void:
+	var revision: Variant = payload.get("revision")
+	var tools: Variant = payload.get("tools")
+	if _document_plugin_id.is_empty() or not (revision is int or revision is float) or not tools is Array:
+		return
+	var catalog_revision := int(revision)
+	if catalog_revision <= _panel_tool_catalog_revision:
+		return
+	var names := PackedStringArray()
+	for tool: Variant in tools:
+		if not tool is String:
+			return
+		names.append(tool)
+	_panel_tool_catalog_revision = catalog_revision
+	_registered_panel_tools = names
+
+
 func panel_tool_view_error(plugin_owner: String, generation: int) -> Dictionary:
 	if not is_inside_tree() or is_queued_for_deletion():
 		return retired_panel_tool(true)
@@ -835,6 +861,9 @@ func _validate_and_dispatch_ipc(msg: String, generation: int, bulk_transport: bo
 		_send_ipc_reply(ipc_id, {"success": false, "error_message": "IPC payload must be an object"}, generation)
 		return
 	var payload: Dictionary = payload_value
+	if message_type == PANEL_TOOL_CATALOG:
+		_receive_panel_tool_catalog(payload)
+		return
 	if message_type == PluginWebviewBroker.PANEL_TOOL_REPLY:
 		_receive_panel_tool_reply(ipc_id, payload, generation)
 		return

@@ -211,10 +211,22 @@ func _run_happy_path() -> void:
 func _run_structured_errors() -> void:
 	print("\n-- structured errors hold for cad (a second plugin) --")
 
-	print("editor_name_required:")
+	print("a sole open panel is inferred:")
+	var editor_script = load("res://Scripts/UI/Controls/Editor.gd")
+	var editor: Editor = editor_script.new()
+	editor.type = Editor.Type.PLUGIN_SCENE
+	editor.plugin_id = CAD_PLUGIN_ID
+	editor.plugin_panel_key = EDITOR
+	editor.tab_title = EDITOR
+	editor.plugin_scene_root = panel
+	var editors: Array[Editor] = [editor]
+	var previous_open_editors: Callable = registry.open_editors
+	registry.open_editors = func() -> Array[Editor]: return editors
 	var e1: Dictionary = await d(TOOL_NAME, {})
-	check("missing editor_name -> editor_name_required",
-		e1.get("error_code", "") == "editor_name_required", str(e1))
+	check("omitting the locator reports the sole CAD panel's view state",
+		e1.get("success", false) == true and e1.get("active_viewport_id") == panel.get_view_state().get("active_viewport_id"), str(e1))
+	registry.open_editors = previous_open_editors
+	editor.free()
 
 	print("editor_not_found:")
 	var e2: Dictionary = await d(TOOL_NAME, {"editor_name": "NoSuchCadEditor"})

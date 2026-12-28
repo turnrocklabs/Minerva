@@ -427,12 +427,39 @@ func test_panel_tool_succeeds_without_subprocess() -> void:
 
 func test_editor_name_required() -> void:
 	print("test_editor_name_required:")
-	var result: Dictionary = await _registry.handle_tool_call(
-			"minerva_pxa_panel_echo", {"x": 1})
-	check("missing editor_name yields editor_name_required",
-			result.get("error_code", "") == "editor_name_required", str(result))
-	check("error names the tool",
-			result.get("tool_name", "") == "minerva_pxa_panel_echo", str(result))
+	var editor_script = load("res://Scripts/UI/Controls/Editor.gd")
+	var editors: Array[Editor] = []
+	for index: int in 2:
+		var editor: Editor = editor_script.new()
+		editor.type = Editor.Type.PLUGIN_SCENE
+		editor.plugin_id = "pxa"
+		editor.plugin_panel_key = ["PanelA", "PanelAsync"][index]
+		editor.tab_title = editor.plugin_panel_key
+		editor.plugin_scene_root = _panels[index]
+		editors.append(editor)
+	var previous_open_editors: Callable = _registry.open_editors
+	_registry.open_editors = func() -> Array[Editor]: return editors
+	var first_id := DocumentIdentity.handle(editors[0], "view")
+	var second_id := DocumentIdentity.handle(editors[1], "view")
+	var tool := "minerva_pxa_panel_echo"
+	_audit.events.clear()
+	var missing: Dictionary = await _registry.handle_tool_call(tool, {"x": 1})
+	check("an omitted locator lists the two eligible views and calls neither",
+			missing.get("error_code") == "editor_name_required" and missing.get("candidates") == [
+				{"name": "PanelA", "view_id": first_id}, {"name": "PanelAsync", "view_id": second_id}]
+				and _audit.find_events("tool_call_dispatched").is_empty(), str(missing))
+	_audit.events.clear()
+	var agreed: Dictionary = await _registry.handle_tool_call(tool, {"editor_name": "PanelA", "view_id": first_id})
+	check("matching name and view ID dispatch to PanelA exactly once",
+			agreed.get("editor_name") == "PanelA" and _audit.find_events("tool_call_dispatched").size() == 1, str(agreed))
+	_audit.events.clear()
+	var disagreed: Dictionary = await _registry.handle_tool_call(tool, {"editor_name": "PanelA", "view_id": second_id})
+	check("a mismatched name and view ID call neither panel",
+			disagreed.get("error_code") == "panel_locator_mismatch"
+				and _audit.find_events("tool_call_dispatched").is_empty(), str(disagreed))
+	_registry.open_editors = previous_open_editors
+	for editor: Editor in editors:
+		editor.free()
 
 
 func test_editor_not_found_lists_known_editors() -> void:

@@ -148,18 +148,19 @@ static func resolve_html_panel(args: Dictionary, editors: Array[Editor],
 	return {"editor": webviews[0]}
 
 
-## Panel tools keep their existing locator while gaining generic handles.
+## The host resolves an omitted locator before dispatch when one panel can run the tool.
 static func panel_schema(schema: Dictionary) -> Dictionary:
 	var result := schema.duplicate(true)
 	var properties: Dictionary = result.get("properties", {})
+	if not properties.has("editor_name"):
+		properties["editor_name"] = {"type": "string"}
+	if properties["editor_name"] is Dictionary:
+		properties["editor_name"]["description"] = "Open tab name. Omit all locators when exactly one panel can run the tool."
 	properties["document_id"] = {"type": "string", "description": "Live document handle from minerva_list_editors. Selects this plugin's unique view."}
 	properties["view_id"] = {"type": "string", "description": "Live view handle from minerva_list_editors; stable through tab rename."}
 	result["properties"] = properties
 	var required: Array = result.get("required", [])
-	if required.has("editor_name"):
-		required.erase("editor_name")
-		result["required"] = required
-		var clauses: Array = result.get("allOf", [])
-		clauses.append({"anyOf": [{"required": ["editor_name"]}, {"required": ["document_id"]}, {"required": ["view_id"]}]})
-		result["allOf"] = clauses
+	required.erase("editor_name")
+	required.erase("document_id")
+	required.erase("view_id")
 	return result

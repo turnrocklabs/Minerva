@@ -239,9 +239,15 @@ func register_plugin_tools(plugin_id: String, tools: Array) -> Dictionary:
 		elif executor == "panel":
 			# Panel identity augmentation is an explicit host schema adaptation.
 			mcp_definition["inputSchema"] = input_schema.duplicate(true)
+		var description := str(tool_entry.get("description", ""))
+		if executor == "panel":
+			description = str(mcp_definition.get("description", description))
+			description += "\n\nOmit the locator when exactly one panel can run this tool. Otherwise supply editor_name, view_id, or document_id."
+			description = description.strip_edges()
+			mcp_definition["description"] = description
 		var entry := {
 			"name": tool_name,
-			"description": str(tool_entry.get("description", "")),
+			"description": description,
 			"input_schema": input_schema,
 			"llm_input_schema": input_schema.duplicate(true),
 			"source": "plugin:%s" % plugin_id,
@@ -505,7 +511,7 @@ func _handle_tool_outcome_with_context(tool_name: String, args: Dictionary,
 	if _get_tool_executor(plugin_id, tool_name) == "panel":
 		if plugin_id == "graphics" and tool_name in ["minerva_graphics_generate", "minerva_graphics_generate_iterative"] \
 				and plugin_manager != null and not plugin_manager.get_plugin_status(plugin_id).get("ready", false):
-			var original := _prepare_panel_call(plugin_id, tool_name, args)
+			var original := _prepare_panel_target(plugin_id, tool_name, args)
 			if not original.get("ok", false):
 				var error_result: Dictionary = original.error_result
 				return ToolCallOutcome.from_error(error_result)
@@ -514,8 +520,10 @@ func _handle_tool_outcome_with_context(tool_name: String, args: Dictionary,
 				return ToolCallOutcome.from_error(context.stopped_result())
 			if not started.get("ok", false):
 				return ToolCallOutcome.failure(str(started.get("error", "Graphics could not start.")), "graphics_start_failed")
-			var current := _prepare_panel_call(plugin_id, tool_name, args)
-			if not current.get("ok", false) or not is_instance_valid(original.panel) or current.panel != original.panel:
+			var current := _prepare_panel_target(plugin_id, tool_name, args)
+			var target: Variant = original.get("panel", original.get("webview"))
+			if not current.get("ok", false) or not is_instance_valid(target) \
+					or not is_same(current.get("panel", current.get("webview")), target):
 				return ToolCallOutcome.failure("The Graphics tab changed during startup.", "graphics_tab_changed")
 			registered_entry = _find_registered_entry(plugin_id, tool_name)
 		return await _handle_panel_tool_outcome(plugin_id, tool_name, args, context,
@@ -731,6 +739,71 @@ func _annotation_host_registry():
 	return load(_ANNOTATION_HOST_REGISTRY_PATH)
 
 
+func _open_panel_editors() -> Array[Editor]:
+	if open_editors.is_valid():
+		var editors: Array[Editor] = open_editors.call()
+		return editors
+	var pane: EditorPane = SingletonObject.editor_pane
+	return pane.get_open_editors() if is_instance_valid(pane) else []
+
+
+func _eligible_panel_views(plugin_id: String, tool_name: String) -> Array[Dictionary]:
+	var candidates: Array[Dictionary] = []
+	var broker: Object = _resolve_scene_panel_broker()
+	for editor: Editor in _open_panel_editors():
+		if not is_instance_valid(editor) or editor.is_queued_for_deletion():
+			continue
+		if editor.type == Editor.Type.PLUGIN_SCENE:
+			var panel := editor.plugin_scene_root
+			if editor.plugin_id != plugin_id or not is_instance_valid(panel) \
+					or not (panel.has_method("handle_tool_with_context") or panel.has_method("handle_tool")):
+				continue
+			if plugin_id == "graphics" and not editor.has_live_graphics_panel():
+				continue
+			var resolved := PanelServices.resolve(editor.plugin_panel_key, broker, [], true)
+			if not resolved.ok or resolved.panel != panel or resolved.plugin_id != plugin_id:
+				continue
+		else:
+			var webview: CefWebViewEditor = editor.webview_editor
+			if not is_instance_valid(webview) or not webview.has_registered_panel_tool(plugin_id, tool_name):
+				continue
+		candidates.append({"name": editor.tab_title, "view_id": DocumentIdentity.handle(editor, "view")})
+	return candidates
+
+
+func _prepare_panel_target(plugin_id: String, tool_name: String, args: Dictionary) -> Dictionary:
+	var has_name := not str(args.get("editor_name", "")).is_empty()
+	var has_id := not str(args.get("view_id", "")).is_empty() or not str(args.get("document_id", "")).is_empty()
+	if not has_name and not has_id:
+		var candidates := _eligible_panel_views(plugin_id, tool_name)
+		if candidates.size() != 1:
+			return {"ok": false, "error_result": PluginErrors.editor_name_required(plugin_id, tool_name, candidates)}
+		var inferred := args.duplicate()
+		inferred.erase("editor_name")
+		inferred["view_id"] = candidates[0].view_id
+		return _prepare_located_panel_call(plugin_id, tool_name, inferred)
+	if not has_name or not has_id:
+		return _prepare_located_panel_call(plugin_id, tool_name, args)
+
+	var ids := args.duplicate()
+	ids.erase("editor_name")
+	var by_id := _prepare_located_panel_call(plugin_id, tool_name, ids)
+	if not by_id.get("ok", false):
+		return by_id
+	var named := args.duplicate()
+	named.erase("view_id")
+	named.erase("document_id")
+	var by_name := _prepare_located_panel_call(plugin_id, tool_name, named)
+	if not by_name.get("ok", false):
+		return by_name
+	var selected: Variant = by_id.get("webview", by_id.get("panel"))
+	var named_panel: Variant = by_name.get("webview", by_name.get("panel"))
+	if is_same(selected, named_panel):
+		return by_id
+	return {"ok": false, "error_result": {"success": false, "error_code": "panel_locator_mismatch",
+		"error": "The editor name and handle identify different tabs."}}
+
+
 ## Dispatch a panel-executed tool to the live scene panel named by
 ## args.editor_name. All failures are PluginErrors-structured dictionaries;
 ## a successful panel return Dictionary passes through VERBATIM.
@@ -759,10 +832,7 @@ func _prepare_panel_call(plugin_id: String, tool_name: String,
 		if not str(args.get("editor_name", "")).is_empty():
 			return {"ok": false, "error_result": {
 				"error": "use document_id/view_id or editor_name, not both"}}
-		var pane = SingletonObject.editor_pane
-		var views: Array = pane.get_open_editors() if pane != null else []
-		var located := DocumentIdentity.resolve(
-			arguments, views, _resolve_scene_panel_broker(), plugin_id)
+		var located := DocumentIdentity.resolve(arguments, _open_panel_editors(), _resolve_scene_panel_broker(), plugin_id)
 		if not located.ok:
 			return {"ok": false, "error_result": located}
 		args["editor_name"] = str(located.editor.plugin_panel_key)
@@ -880,9 +950,7 @@ static func _normalize_integer_arguments(schema: Variant, value: Variant) -> Var
 
 
 func _prepare_html_panel_call(plugin_id: String, args: Dictionary) -> Dictionary:
-	if not open_editors.is_valid():
-		return {}
-	var editors: Array[Editor] = open_editors.call()
+	var editors := _open_panel_editors()
 	var broker: Object = _resolve_scene_panel_broker()
 	var located := DocumentIdentity.resolve_html_panel(args, editors, broker)
 	if not located.has("editor"):
@@ -925,17 +993,22 @@ func _panel_call_change(plugin_id: String, tool_name: String, registered_entry: 
 	return _terminal_failure(context, "Panel tool registration changed during " + stage)
 
 
-func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dictionary,
-		context: ExecutionContext, registered_entry: Dictionary):
+func _prepare_located_panel_call(plugin_id: String, tool_name: String, args: Dictionary) -> Dictionary:
 	var prepared := _prepare_html_panel_call(plugin_id, args)
 	if prepared.is_empty():
-		prepared = _prepare_panel_call(plugin_id, tool_name, args)
+		return _prepare_panel_call(plugin_id, tool_name, args)
 	elif not str(args.get("editor_name", "")).is_empty():
 		# The scene resolver also accepts aliases such as a manifest name
 		# or file path. Keep an existing owned match ahead of an HTML title.
 		var scene := _prepare_panel_call(plugin_id, tool_name, args)
 		if scene.get("ok", false):
-			prepared = scene
+			return scene
+	return prepared
+
+
+func _handle_panel_tool_outcome(plugin_id: String, tool_name: String, args: Dictionary,
+		context: ExecutionContext, registered_entry: Dictionary):
+	var prepared := _prepare_panel_target(plugin_id, tool_name, args)
 	if not prepared.get("ok", false):
 		return ToolCallOutcome.from_error(prepared.error_result)
 	var native_definition: Dictionary = registered_entry.get("mcp_definition", {})

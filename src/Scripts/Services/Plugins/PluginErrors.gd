@@ -213,15 +213,15 @@ static func has_disambiguated_name(editor_names: Array) -> bool:
 	return false
 
 
-## A panel-executed tool (executor == "panel") was called without the
-## required args.editor_name.
-static func editor_name_required(plugin_id: String, tool_name: String) -> Dictionary:
+## An omitted locator did not select one eligible panel.
+static func editor_name_required(plugin_id: String, tool_name: String, candidates: Array = []) -> Dictionary:
 	return {
 		"success": false,
 		"error_code": CODE_EDITOR_NAME_REQUIRED,
-		"error_message": "Tool '%s' executes in a scene panel and requires 'editor_name' in its arguments" % tool_name,
+		"error_message": "Tool '%s' needs a tab name or view ID when there is no single eligible panel" % tool_name,
 		"plugin_id": plugin_id,
 		"tool_name": tool_name,
+		"candidates": candidates,
 	}
 
 

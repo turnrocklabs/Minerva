@@ -14,6 +14,8 @@ const BRIDGE_JS: String = """
 	const pending = new Map();
 	const documentListeners = new Set();
 	const panelToolHandlers = new Map();
+	let panelToolCatalogQueued = false;
+	let panelToolCatalogRevision = 0;
 	const MAX_PENDING = 128;
 	const TIMEOUT_MS = 15000;
 	const DICTATION_FINISH_TIMEOUT_MS = 155000;
@@ -56,6 +58,18 @@ const BRIDGE_JS: String = """
 		const size = new TextEncoder().encode(encoded).length;
 		sendNative(size > CONTROL_BYTES ? frame({status: 'oversize', size}) : encoded);
 	}
+	function publishPanelToolCatalog() {
+		if (panelToolCatalogQueued) return;
+		panelToolCatalogQueued = true;
+		queueMicrotask(() => {
+			panelToolCatalogQueued = false;
+			const revision = ++panelToolCatalogRevision;
+			const frame = tools => JSON.stringify({capability: CAPABILITY, id: '',
+				type: 'minerva.panelTool.catalog', payload: {revision, tools}});
+			const encoded = frame([...panelToolHandlers.keys()]);
+			sendNative(new TextEncoder().encode(encoded).length <= CONTROL_BYTES ? encoded : frame([]));
+		});
+	}
 	// Minerva Bridge -- allows webview panels to call MCP tools
 	window.minerva = {
 		document: {
@@ -89,8 +103,12 @@ const BRIDGE_JS: String = """
 				throw new TypeError('registerPanelTool needs a tool name and function');
 			}
 			panelToolHandlers.set(name, handler);
+			publishPanelToolCatalog();
 			return () => {
-				if (panelToolHandlers.get(name) === handler) panelToolHandlers.delete(name);
+				if (panelToolHandlers.get(name) === handler) {
+					panelToolHandlers.delete(name);
+					publishPanelToolCatalog();
+				}
 			};
 		},
 		_dispatchPanelTool: async function({id, tool, args}) {
