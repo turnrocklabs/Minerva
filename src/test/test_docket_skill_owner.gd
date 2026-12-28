@@ -61,10 +61,9 @@ const CREATE_DEP := "b10f_created_dep"
 
 ## The Docket plugin's backend over in-memory items. A call of `tool` whose
 ## number (1, 2, ... per tool) is in `holds` as "tool#n" waits until it is
-## taken out, and so does the policy read numbered `hold_policy_read` (1, 2,
-## ... over all policy queries) until that is set to 0; `reached` counts
-## calls per tool and `policy_reads` policy queries; `writes` lists the
-## create, update and transition calls received, in order.
+## taken out; `reached` counts calls per tool. `hold_bound_write` pauses a
+## skill write at the registry's host guard, before it reaches the backend.
+## `writes` lists the create, update and transition calls received, in order.
 const STORE_SRC := """
 extends RefCounted
 var tree: SceneTree = null
@@ -78,10 +77,13 @@ var reached := {}
 var writes := []
 var secrets := {}
 var next_id := 100
-var policy_reads := 0
-var hold_policy_read := 0
+var hold_bound_write := ""
+var bound_write_waiting := false
 func process_generation() -> int:
 	return generation
+func list_tools() -> Array:
+	return [{"name":"docket_project_bootstrap", "inputSchema":{"type":"object", "properties":{
+		"update_mode":{"type":"string", "enum":["replace_shipped"]}}}}]
 func _in_project(arguments: Dictionary) -> String:
 	var name := str(arguments.get("project", "master"))
 	return "work" if name in ["work", "Work"] else "master"
@@ -107,18 +109,14 @@ func call_tool(tool: String, arguments: Dictionary) -> Dictionary:
 	var number: int = reached[tool]
 	while holds.has("%s#%d" % [tool, number]):
 		await tree.process_frame
-	if tool == "docket_query" and _matches({}, arguments.get("filter", {}))[1] == "policy":
-		policy_reads += 1
-		var read := policy_reads
-		while hold_policy_read == read:
-			await tree.process_frame
 	var project := _in_project(arguments)
 	match tool:
 		"docket_schema_declare":
 			return {"version": arguments.version, "projects": []}
 		"docket_project_bootstrap":
 			master.path = str(arguments.path)
-			return {"status": "installed", "path": master.path, "project": master, "conflicts": [], "capability_gaps": []}
+			return {"status": "installed", "path": master.path, "project": master, "conflicts": [],
+				"capability_gaps": [], "update_mode": arguments.get("update_mode", "")}
 		"docket_secret_set":
 			writes.append([tool, arguments.duplicate(true)])
 			secrets[arguments.handle] = arguments.value
@@ -208,6 +206,15 @@ func get_plugin_status(_id: String) -> Dictionary:
 	return {"running": true, "ready": true, "state": PluginDefinition.State.RUNNING}
 func get_connection(_id: String) -> MCPServerConnection:
 	return connection
+func check_backend_tool(id: String, tool: String, arguments: Dictionary, caller: String = "agent",
+		write_binding: Dictionary = {}) -> String:
+	var store = connection.store
+	if not write_binding.is_empty() and tool == store.hold_bound_write:
+		store.bound_write_waiting = true
+		while tool == store.hold_bound_write:
+			await store.tree.process_frame
+		store.bound_write_waiting = false
+	return await super.check_backend_tool(id, tool, arguments, caller, write_binding)
 """
 
 ## The registry's connection to the plugin's backend: the store answers.
@@ -499,18 +506,19 @@ func _test_skill_contract() -> void:
 	_store.items[BLOCK_UPDATES] = {"id": BLOCK_UPDATES, "type": "policy", "status": "active", "_project": "master",
 		"title": "No Docket updates", "description": "---policy-rule---\n%s\n---end-rule---"
 			% JSON.stringify({"effect": "block", "priority": 10, "tool_pattern": "^minerva_docket_update$"})}
+	await _call("minerva_policy_reload", {})
 	var writes_before: int = _store.writes.size()
 	var refused := await _call("minerva_skill_update", {"id": made_id, "steps": "blocked steps"})
 	_store.items.erase(BLOCK_UPDATES)
+	await _call("minerva_policy_reload", {})
 	check("a write a policy refuses writes nothing and says so", refused.get("success") != true
 		and str(refused.get("error", "")).contains("Blocked by policy")
 		and _store.writes.size() == writes_before and _store.items[made_id].steps == "changed steps", str(refused))
 
 
 func _test_interleavings() -> void:
-	# A skill update on its way (held at its dispatch's policy read, after the
-	# skill was looked up) while its project, the plugin's process or the
-	# session changes: refused, unwritten.
+	# A skill update held at the host guard, after the skill was looked up,
+	# is refused when its project, the plugin's process or the session changes.
 	await _held_update("the work project is reopened", func() -> void: _store.work.open_generation = "2")
 	await _held_update("the plugin's process changes", func() -> void: _store.generation = 2,
 		func() -> void: _store.generation = 1)
@@ -518,12 +526,12 @@ func _test_interleavings() -> void:
 
 	# While a skill update is held there, an unrelated direct update of the
 	# same item runs as usual, and the held update then goes ahead.
-	_store.hold_policy_read = _store.policy_reads + 2
+	_store.hold_bound_write = "docket_update"
 	var held := []
 	(func(): held.append(await _call("minerva_skill_update", {"id": TWIN_WORK, "steps": "held steps"}))).call()
-	var reached := await _wait(func(): return _store.policy_reads >= _store.hold_policy_read)
+	var reached := await _wait(_held_reached)
 	var direct := await _call("minerva_docket_update", {"project": "work", "id": TWIN_WORK, "title": "Twin probe"})
-	_store.hold_policy_read = 0
+	_store.hold_bound_write = ""
 	var answered := await _wait(func(): return held.size() == 1)
 	check("an unrelated direct update of the same item is not held back by a skill update on its way, which then goes ahead",
 		reached and direct.get("success") == true and answered and held[0].get("success") == true
@@ -541,17 +549,16 @@ func _test_interleavings() -> void:
 		and written is Dictionary and int(written.get("max_tool_call_rounds", 0)) == 2, str(outcome.application))
 
 
-# A skill update of TWIN_WORK held at its dispatch's policy read (the
-# second after it starts: the first is its own admission) while `change`
-# happens: refused, nothing written. `undo`, when given, restores the store.
+# A skill update of TWIN_WORK held at its host guard while `change` happens:
+# refused, nothing written. `undo`, when given, restores the store.
 func _held_update(what: String, change: Callable, undo: Callable = Callable()) -> void:
-	_store.hold_policy_read = _store.policy_reads + 2
+	_store.hold_bound_write = "docket_update"
 	var writes_before: int = _store.writes.size()
 	var result := []
 	(func(): result.append(await _call("minerva_skill_update", {"id": TWIN_WORK, "steps": "should not land"}))).call()
-	var reached := await _wait(func(): return _store.policy_reads >= _store.hold_policy_read)
+	var reached := await _wait(_held_reached)
 	change.call()
-	_store.hold_policy_read = 0
+	_store.hold_bound_write = ""
 	var answered := await _wait(func(): return result.size() == 1)
 	if undo.is_valid():
 		undo.call()
@@ -568,8 +575,7 @@ func _settle() -> void:
 
 # minerva_skill_create stopped at each point of its way, through the public
 # context: what the caller is told at once, what was written, that nothing
-# is retried and no tools are activated. Its policy reads: 1 its own
-# admission, 2 its create's, 3 its activation's.
+# is retried and no tools are activated.
 func _stopped_creates() -> void:
 	var budget = _server().tool_budget_manager
 	budget.reset()
@@ -579,11 +585,11 @@ func _stopped_creates() -> void:
 		var items_before: Dictionary = _store.items.duplicate()
 		match point:
 			"before its create is sent":
-				_store.hold_policy_read = _store.policy_reads + 2
+				_store.hold_bound_write = "docket_create"
 			"while its create is sent":
 				_store.holds["docket_create#%d" % (_store.reached.get("docket_create", 0) + 1)] = true
 			"before its activation is sent":
-				_store.hold_policy_read = _store.policy_reads + 3
+				_store.hold_bound_write = "docket_transition"
 			"while its activation is sent":
 				_store.holds["docket_transition#%d" % (_store.reached.get("docket_transition", 0) + 1)] = true
 		var context = load(CONTEXT_PATH).create("test")
@@ -593,7 +599,7 @@ func _stopped_creates() -> void:
 		var reached := await _wait(_held_reached)
 		context.cancel()
 		var told := await _wait(func(): return result.size() == 1)
-		_store.hold_policy_read = 0
+		_store.hold_bound_write = ""
 		_store.holds.clear()
 		await _settle()
 		var recovery: Dictionary = result[0].get("recovery", {}) if told else {}
@@ -625,8 +631,8 @@ func _stopped_creates() -> void:
 
 # Whether the call the store holds has reached its hold.
 func _held_reached() -> bool:
-	if _store.hold_policy_read > 0:
-		return _store.policy_reads >= _store.hold_policy_read
+	if not _store.hold_bound_write.is_empty():
+		return _store.bound_write_waiting
 	for key: String in _store.holds:
 		if _store.reached.get(key.get_slice("#", 0), 0) >= int(key.get_slice("#", 1)):
 			return true
