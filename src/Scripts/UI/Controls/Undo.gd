@@ -16,9 +16,12 @@ var TimeForRemove = 180.0
 # of which a 180-second timer holding a live Control could give. store_deleted_tab
 # and store_deleted_tab_right retired with that change; editor tabs still use
 # store_deleted_tab_mid below.
-func store_deleted_tab_mid(tab: int, control_: Control, WhichWindow: String):
+func store_deleted_tab_mid(control_: Control, title: String, WhichWindow: String) -> void:
 	# Node names repeat once a tab is detached, so the entry is keyed by instance.
 	var key := str(control_.get_instance_id())
+	if deleted_tabs.has(key):
+		return
+	var editor := control_ as Editor
 
 	var timer := Timer.new()
 	add_child(timer)
@@ -28,7 +31,8 @@ func store_deleted_tab_mid(tab: int, control_: Control, WhichWindow: String):
 
 	deleted_tabs[key] = {
 		"WhichWindow": WhichWindow,
-		"tab": tab,
+		"title": title,
+		"state": editor.capture_closed_tab_state() if editor != null else {},
 		"control": control_,
 		"timer": timer
 	}
@@ -49,6 +53,8 @@ func _free_deleted_tab(key: String) -> void:
 	var timer: Timer = data["timer"]
 	timer.stop()
 	timer.queue_free()
+	var state: Dictionary = data["state"]
+	Editor.release_closed_tab_state(state)
 	if is_instance_valid(data["control"]):
 		var control_: Control = data["control"]
 		control_.queue_free()

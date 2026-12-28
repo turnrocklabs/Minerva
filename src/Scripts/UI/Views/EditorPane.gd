@@ -112,44 +112,52 @@ func _shortcut_input(event: InputEvent):
 
 	
 func _on_close_tab(tab: int, container: TabContainer):
-	var control = container.get_tab_control(tab)
+	var control := container.get_tab_control(tab)
 	if control is Editor:
 		var editor: Editor = control
 		if editor.is_paired_web_view():
 			editor.queue_free()
 			return
-		if not (editor.is_content_saved() or editor.is_content_saved(false)): # if its not saved in file nor a note
-			var should_close = await editor.prompt_close()
-			if should_close:
-				# Use call_deferred to avoid removing during input processing
-				container.call_deferred("remove_child", control)
-				SingletonObject.undo.store_deleted_tab_mid(tab,control,"middle")
-		else:
-			container.call_deferred("remove_child", control)
-			SingletonObject.undo.store_deleted_tab_mid(tab,control,"middle")
+		if not (editor.is_content_saved() or editor.is_content_saved(false)):
+			if not await editor.prompt_close():
+				return
 
-	else:
-		container.call_deferred("remove_child", control)
-		SingletonObject.undo.store_deleted_tab_mid(tab,control,"middle")
+	if not is_instance_valid(control) or control.get_parent() != container:
+		return
+	var index := container.get_tab_idx_from_control(control)
+	SingletonObject.undo.store_deleted_tab_mid(control, container.get_tab_title(index), "middle")
+	container.call_deferred("remove_child", control)
 
 	if Tabs.get_tab_count() < 1:
 		buffer_control_editor.call_deferred("show")
 
-func restore_deleted_tab(tab_name: String):
-	if tab_name in SingletonObject.undo.deleted_tabs:
-		var data = SingletonObject.undo.deleted_tabs[tab_name]
-		var tab = data["tab"]
-		var control: Control = data["control"]
-		data["timer"].stop()
-		# Add the control back to the TabContainer
-		self.Tabs.add_child(control)
-		var editor := control as Editor
-		if editor != null and editor.is_graphics_panel():
-			editor.reconnect_graphics_after_undo()
-		self.Tabs.current_tab = tab
 
-		# Remove the data from the deleted_tabs dictionary
-		SingletonObject.undo.deleted_tabs.erase(tab_name)
+func restore_deleted_tab(tab_name: String):
+	var data: Dictionary = SingletonObject.undo.deleted_tabs.get(tab_name, {})
+	if data.is_empty():
+		return
+	var control: Control = data["control"]
+	if not is_instance_valid(control) or control.get_parent() != null:
+		return
+
+	SingletonObject.undo.deleted_tabs.erase(tab_name)
+	var timer: Timer = data["timer"]
+	timer.queue_free()
+	var closed_title: String = data["title"]
+	var title := editor_name_to_use(closed_title)
+	var state: Dictionary = data["state"]
+	var editor: Editor = control if control is Editor else null
+	if editor != null:
+		adopt_editor(editor)
+		editor.tab_title = title
+		editor.restore_closed_tab(state)
+	else:
+		Tabs.add_child(control)
+		Tabs.set_tab_title(Tabs.get_tab_idx_from_control(control), title)
+	Tabs.current_tab = Tabs.get_tab_idx_from_control(control)
+	SingletonObject.UpdateUnsavedTabIcon.emit()
+	Editor.release_closed_tab_state(state)
+
 
 func _input(event: InputEvent) -> void:
 	if not event.is_action("reopen_closed_tab", true):

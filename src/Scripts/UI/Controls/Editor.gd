@@ -176,11 +176,12 @@ var tab_title: String = "":
 		var prev := tab_title
 		tab_title = value
 		# Re-key the annotation host registration whenever the visible tab name changes.
-		if annotation_host != null and prev != value:
+		var host := annotation_host as AnnotationHost
+		if host != null and prev != value:
 			if not prev.is_empty():
-				AnnotationHostRegistry.deregister(prev)
+				AnnotationHostRegistry.deregister(prev, host)
 			if not value.is_empty():
-				AnnotationHostRegistry.register(value, annotation_host)
+				AnnotationHostRegistry.register(value, host)
 
 		if not SingletonObject.editor_pane.Tabs.is_ancestor_of(self):
 			return
@@ -562,19 +563,107 @@ func has_live_graphics_panel() -> bool:
 		and plugin_scene_root.is_inside_tree() and plugin_scene_root.get_meta("_minerva_plugin_panel_load_ok", false) == true
 
 
-func reconnect_graphics_after_undo() -> void:
-	if not has_live_graphics_panel():
+func capture_closed_tab_state() -> Dictionary:
+	var state := {}
+	if type == Type.TEXT:
+		if file.is_empty() and _document_buffer != null:
+			# An untitled buffer has no disk path for a fresh open.
+			_document_buffer.attach()
+			state["buffer"] = _document_buffer
+		elif not file.is_empty() and not is_content_saved():
+			# Keep this edit with the closed tab, away from the registry used by fresh opens.
+			state["file_edit"] = code_edit.text
+	var panel_state: Variant = null
+	if type == Type.PLUGIN_SCENE and not is_graphics_panel() and is_instance_valid(plugin_scene_root):
+		if plugin_scene_root.has_method("_on_panel_capture_live_state") or plugin_scene_root.has_method("_on_panel_save_request"):
+			panel_state = PluginScenePanelHost.invoke_capture_live_state(plugin_scene_root)
+	state["panel_state"] = panel_state
+	return state
+
+
+static func release_closed_tab_state(state: Dictionary) -> void:
+	var buffer: DocumentBuffer = state.get("buffer")
+	if buffer != null and buffer.detach() == 0:
+		var registry := DocumentRegistry.get_instance()
+		if registry.get_buffer_by_id(buffer.document_id) == buffer:
+			registry.dispose_buffer(buffer.file_path)
+
+
+func restore_closed_tab(state: Dictionary) -> void:
+	_register_annotation_host()
+	if not file.is_empty():
+		var tabs := SingletonObject.editor_pane.Tabs
+		tabs.set_tab_tooltip(tabs.get_tab_idx_from_control(self), file)
+
+	if type == Type.TEXT:
+		_restore_closed_text(state)
+	elif type == Type.PLUGIN_SCENE:
+		_restore_closed_plugin_panel(state.get("panel_state"))
+
+
+func _restore_closed_text(state: Dictionary) -> void:
+	var untitled: DocumentBuffer = state.get("buffer")
+	if file.is_empty():
+		if untitled != null:
+			bind_to_buffer_path(untitled.file_path)
+			_set_code_edit_text_from_buffer(untitled.text)
+		return
+
+	var registry := DocumentRegistry.get_instance()
+	var shared := registry.has_buffer(file)
+	bind_to_buffer_path(file)
+	if _document_buffer == null:
+		if not state.has("file_edit"):
+			_load_text_file(file)
+		return
+	if _document_buffer.dirty:
+		var disk := DiskAccess.read(file)
+		if disk.ok:
+			code_edit.saved_content = disk.text
+	else:
+		code_edit.saved_content = _document_buffer.text
+	if not shared and state.has("file_edit"):
+		var file_edit: String = state["file_edit"]
+		_document_buffer.apply_edit(file_edit)
+	_set_code_edit_text_from_buffer(_document_buffer.text)
+
+
+func _restore_closed_plugin_panel(state: Variant) -> void:
+	var old := plugin_scene_root
+	if not is_instance_valid(old) or not pending_plugin_entry.is_empty() \
+			or not old.get_meta("_minerva_plugin_panel_load_ok", false):
 		return
 	var manager: PluginManager = _get_plugin_manager_safe()
-	var panel := plugin_scene_root
-	if not PluginScenePanelHost.reconnect_mounted_panel(panel, manager, plugin_id, panel_name, self, plugin_panel_key):
-		return
-	var container: Control = panel.get_parent()
-	manager.register_live_panel(plugin_id, panel_name, panel.scene_file_path, container, panel, self, plugin_panel_key)
+	if state == null or is_graphics_panel():
+		_reconnect_closed_plugin_panel(manager, old)
+	else:
+		var modified := _plugin_scene_modified
+		var file_behind := _plugin_file_behind
+		var parent := old.get_parent()
+		parent.remove_child(old)
+		remount_plugin_surface(null)
+		mount_plugin_scene(manager)
+		if is_instance_valid(plugin_scene_root) and plugin_scene_root.get_meta("_minerva_plugin_panel_load_ok", false) \
+				and PluginScenePanelHost.invoke_restore_live_state(plugin_scene_root, state):
+			old.queue_free()
+		else:
+			retire_plugin_surface()
+			parent.add_child(old)
+			remount_plugin_surface(old)
+			_reconnect_closed_plugin_panel(manager, old)
+		_plugin_scene_modified = modified
+		_plugin_file_behind = file_behind
+
 	refresh_plugin_surface_actions()
 	if _note_check_button.button_pressed:
 		_note_check_button.set_pressed_no_signal(false)
 		toggle(true)
+
+
+func _reconnect_closed_plugin_panel(manager: PluginManager, panel: Control) -> void:
+	if PluginScenePanelHost.reconnect_mounted_panel(panel, manager, plugin_id, panel_name, self, plugin_panel_key):
+		var container: Control = panel.get_parent()
+		manager.register_live_panel(plugin_id, panel_name, panel.scene_file_path, container, panel, self, plugin_panel_key)
 
 
 func can_export_graphics_area() -> bool:
@@ -775,8 +864,9 @@ func _exit_tree() -> void:
 	# Panel-owned dock ownership ends with the editor's life.
 	_annotation_dock_panel_owned = false
 	# Annotation host: drop registry entry so a stale RefCounted doesn't linger.
-	if annotation_host != null and not tab_title.is_empty():
-		AnnotationHostRegistry.deregister(tab_title)
+	var host := annotation_host as AnnotationHost
+	if host != null and not tab_title.is_empty():
+		AnnotationHostRegistry.deregister(tab_title, host)
 	# Buffer-canonical: detach from DocumentRegistry. If we were the last
 	# panel attached, the registry disposes the buffer.
 	_detach_document_buffer()
@@ -2758,9 +2848,10 @@ func initialize_as_text_editor() -> void:
 ## (minerva_annotations_list with editor_name=...) can query it.
 ## Idempotent — safe to call multiple times.
 func _register_annotation_host() -> void:
-	if annotation_host == null or tab_title.is_empty():
+	var host := annotation_host as AnnotationHost
+	if host == null or tab_title.is_empty():
 		return
-	AnnotationHostRegistry.register(tab_title, annotation_host)
+	AnnotationHostRegistry.register(tab_title, host)
 
 
 ## Set selection from flat character offsets. Used by smoke tests and the
