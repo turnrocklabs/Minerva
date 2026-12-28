@@ -1,6 +1,8 @@
 class_name ProjectMenu
 extends Control
 
+const AtomicFile := preload("res://Scripts/Services/Plugins/AtomicFile.gd")
+
 # Closing after Save depends on the write result, which can arrive after the dialog closes.
 signal save_as_dialog_exited(saved: bool)
 
@@ -154,13 +156,8 @@ func save_project() -> bool:
 	if _quitting or _project_open_in_progress() or destination != save_path:
 		return false
 
-	var file := FileAccess.open(destination, FileAccess.WRITE)
-	if file == null:
-		SingletonObject.ErrorDisplay("Could not save project", "Minerva could not open the project file for writing.")
-		return false
 	var project_bytes := (JSON.stringify(proj_data, "\t") + "\n").to_utf8_buffer()
-	if not DiskAccess.store_verified(file, project_bytes):
-		SingletonObject.ErrorDisplay("Could not save project", "Minerva could not write the project file.")
+	if not _write_project_file(destination, project_bytes):
 		return false
 	for saved: Dictionary in saved_panels:
 		var editor_ref: WeakRef = saved.editor
@@ -183,6 +180,36 @@ func save_project() -> bool:
 	SingletonObject.updated_save_state.emit(save_path.get_file(), true)
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 	return true
+
+func _write_project_file(destination: String, project_bytes: PackedByteArray) -> bool:
+	var canonical := PathResolver.resolve_canonical(destination)
+	var temporary_path := ""
+	if canonical.ok:
+		destination = canonical.path
+		var nonce := Crypto.new().generate_random_bytes(8).hex_encode()
+		var pending_path := destination.get_base_dir().path_join(".minerva-save-%s.minproj" % nonce)
+		var pending := FileAccess.open(pending_path, FileAccess.WRITE)
+		if pending:
+			if not DiskAccess.store_verified(pending, project_bytes):
+				DirAccess.remove_absolute(pending_path)
+				SingletonObject.ErrorDisplay("Could not save project", "Minerva could not finish writing the project. The previous file was preserved.")
+				return false
+			if AtomicFile.replace(pending_path, destination):
+				return true
+			temporary_path = pending_path
+
+	# Preserve Save in folders where creating or replacing a file is forbidden.
+	var file := FileAccess.open(destination, FileAccess.WRITE)
+	if file == null or not DiskAccess.store_verified(file, project_bytes):
+		var message := "Minerva could not write the project file."
+		if not temporary_path.is_empty():
+			message += "\nA verified recovery copy is available at:\n" + temporary_path
+		SingletonObject.ErrorDisplay("Could not save project", message)
+		return false
+	if not temporary_path.is_empty():
+		DirAccess.remove_absolute(temporary_path)
+	return true
+
 
 func save_editor_panes(skip_selecting_items: bool = false) -> bool:
 	var unsaved_editors = SingletonObject.editor_container.editor_pane.unsaved_editors()
