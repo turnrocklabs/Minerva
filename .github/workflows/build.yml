@@ -1850,7 +1850,7 @@ jobs:
       verify_debug: ${{ github.ref == 'refs/heads/development' }}
 
   create-release:
-    timeout-minutes: 3
+    timeout-minutes: 15
     needs: [secret-history, build-godot, export-macos, verify-packaged-native, tarball-smoke, platform-gate-windows]
     # Releases on every development push (auto-build-<timestamp> tags) so
     # the user always has a downloadable tagged release per commit, AND on
@@ -1858,17 +1858,64 @@ jobs:
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/development' && needs.secret-history.result == 'success' && needs.build-godot.result == 'success') || (always() && needs.secret-history.result == 'success' && needs.verify-packaged-native.result == 'success' && (needs.tarball-smoke.result == 'success' || (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform == 'windows' || github.event.inputs.platform == 'macos'))) && ((false && github.ref == 'refs/heads/development' && needs.build-godot.result == 'success' && needs.export-macos.result == 'success' && needs.platform-gate-windows.result == 'success') || (github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == 'true' && ((github.event.inputs.platform == 'all' && needs.build-godot.result == 'success' && needs.export-macos.result == 'success' && needs.platform-gate-windows.result == 'success') || (github.event.inputs.platform == 'macos' && needs.export-macos.result == 'success') || (github.event.inputs.platform == 'linux' && needs.build-godot.result == 'success') || (github.event.inputs.platform == 'windows' && needs.build-godot.result == 'success' && needs.platform-gate-windows.result == 'success'))))) }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v4
 
+      - name: Resolve development release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Use attempt 1 because the run's current start time changes on reruns.
+          started_at=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/1" |
+            jq -er '.run_started_at | strings | select(length > 0)')
+          timestamp=$(date -u -d "$started_at" +'%Y%m%d-%H%M%S')
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            tag="manual-build-$timestamp"
+          else
+            tag="auto-build-$timestamp"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+          # The by-tag REST endpoint only returns published releases.
+          release=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -ce --arg tag "$tag" '
+              [.[][] | select(.tag_name == $tag)] |
+              if length <= 1 then .[0] // {} else error("Multiple releases for " + $tag) end')
+          tag_sha=$(git ls-remote --refs origin "refs/tags/$tag" | cut -f1)
+          if [[ -n "$tag_sha" && "$tag_sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::Release tag $tag already points to a different commit."
+            exit 1
+          fi
+          if jq -e '.draft == false' <<< "$release" > /dev/null; then
+            if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+              echo "::error::Published release $tag has no tag at the built commit."
+              exit 1
+            fi
+            echo "$tag is already published."
+            exit 0
+          fi
+          if jq -e '.draft == true' <<< "$release" > /dev/null; then
+            if ! jq -e --arg sha "$GITHUB_SHA" '.target_commitish == $sha' <<< "$release" > /dev/null; then
+              echo "::error::Draft release $tag targets a different commit."
+              exit 1
+            fi
+            echo "draft_id=$(jq -er '.id' <<< "$release")" >> "$GITHUB_OUTPUT"
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
       - name: Download build artifacts
+        if: steps.release.outputs.publish == 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: Minerva-*-Build
           path: downloads
 
       - name: Create Release Archives
+        if: steps.release.outputs.publish == 'true'
         run: |
           mkdir -p release-assets
 
@@ -1900,29 +1947,18 @@ jobs:
           ls -la release-assets/
 
       - name: Generate release checksums
+        if: steps.release.outputs.publish == 'true'
         working-directory: release-assets
         run: sha256sum Minerva-* > SHA256SUMS
 
-      - name: Generate release tag
-        id: tag
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="manual-build-$(date +'%Y%m%d-%H%M%S')"
-          else
-            TAG="auto-build-$(date +'%Y%m%d-%H%M%S')"
-          fi
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-          echo "Generated tag: $TAG"
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3.0.3
-        with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          # Tag the commit that was built: without this a new tag points at the
-          # branch tip when the release step runs, which can be later commits.
-          target_commitish: ${{ github.sha }}
-          name: "Minerva Development Build ${{ steps.tag.outputs.tag }}"
-          body: |
+      - name: Create draft release
+        if: steps.release.outputs.publish == 'true' && steps.release.outputs.draft_id == ''
+        id: draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_BODY: |
             ## Minerva Development Build
 
             ⚠️ **This is a development build** - expect bugs and incomplete features!
@@ -1949,8 +1985,63 @@ jobs:
             - **Linux Debug**: Download `Minerva-Linux-Debug.tar.gz`, extract and run `./Minerva.x86_64`
 
             Built automatically from the development branch.
-          files: release-assets/*
-          draft: false
-          prerelease: true
+        run: |
+          draft_id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$RELEASE_TAG" -f target_commitish="$GITHUB_SHA" \
+            -f name="Minerva Development Build $RELEASE_TAG" -f body="$RELEASE_BODY" \
+            -F draft=true -F prerelease=true | jq -er '.id | numbers')
+          echo "id=$draft_id" >> "$GITHUB_OUTPUT"
+
+      - name: Upload and verify draft assets, then publish
+        if: steps.release.outputs.publish == 'true'
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_ID: ${{ steps.release.outputs.draft_id || steps.draft.outputs.id }}
+        run: |
+          release_api="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          gh api "$release_api" | jq -e --arg tag "$RELEASE_TAG" --arg sha "$GITHUB_SHA" '
+            .draft and .prerelease and .tag_name == $tag and .target_commitish == $sha
+          ' > /dev/null
+          gh release upload "$RELEASE_TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh api --paginate --slurp "$release_api/assets?per_page=100" > "$RUNNER_TEMP/minerva-release-assets.json"
+
+          python3 - "$RUNNER_TEMP/minerva-release-assets.json" <<'PY'
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          folder = Path("release-assets")
+          checksums = folder / "SHA256SUMS"
+          digests = {}
+          for line in checksums.read_text().splitlines():
+              digest, filename = line.split(maxsplit=1)
+              digests[filename] = digest
+          digests[checksums.name] = hashlib.sha256(checksums.read_bytes()).hexdigest()
+          prepared = {path.name for path in folder.iterdir() if path.is_file()}
+          if prepared != digests.keys():
+              raise SystemExit("Prepared release files differ from the checksum list")
+
+          pages = json.loads(Path(sys.argv[1]).read_text())
+          assets = [asset for page in pages for asset in page]
+          if len(assets) != len(prepared) or {asset["name"] for asset in assets} != prepared:
+              raise SystemExit(f"Draft has unexpected assets: {[asset['name'] for asset in assets]}")
+          for asset in assets:
+              name = asset["name"]
+              if asset["state"] != "uploaded" or asset["size"] != (folder / name).stat().st_size:
+                  raise SystemExit(f"Draft asset is incomplete: {name}")
+              digest = asset.get("digest")
+              if digest and digest != f"sha256:{digests[name]}":
+                  raise SystemExit(f"Draft asset checksum differs: {name}")
+          print(f"Verified {len(assets)} draft assets")
+          PY
+
+          gh api --method PATCH "$release_api" -F draft=false -F prerelease=true \
+            -f target_commitish="$GITHUB_SHA" --jq '.html_url'
+          tag_sha=$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG" | cut -f1)
+          if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::Published tag $RELEASE_TAG is not at the built commit."
+            exit 1
+          fi
