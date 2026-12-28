@@ -114,7 +114,9 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 	var request_body = {
 		"model": api_model_id,
 		"messages": _group_tool_result_messages(prompt, "content",
-			func(block: Variant) -> bool: return block is Dictionary and block.get("type") == "tool_result"),
+			func(block: Variant) -> bool:
+				var content: Dictionary = block if block is Dictionary else {}
+				return content.get("type") == "tool_result"),
 		"max_tokens": output_limit,
 		"system": system_payload,
 		"cache_control": {"type": "ephemeral"}

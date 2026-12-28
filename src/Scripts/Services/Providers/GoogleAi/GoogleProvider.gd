@@ -125,7 +125,9 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 	additional_params = reasoning_options.values
 	var request_body = {
 		"contents": _group_tool_result_messages(prompt, "parts",
-			func(part: Variant) -> bool: return part is Dictionary and part.has("functionResponse"))
+			func(part: Variant) -> bool:
+				var content: Dictionary = part if part is Dictionary else {}
+				return content.has("functionResponse"))
 	}
 
 	# Add system instruction if set (from SYSTEM role messages)

@@ -153,11 +153,11 @@ static func _group_tool_result_messages(prompt: Array[Variant], parts_key: Strin
 	for item: Variant in prompt:
 		var message: Dictionary = item if item is Dictionary else {}
 		var parts: Variant = message.get(parts_key) if message.get("role") == "user" else null
-		if not parts is Array or parts.is_empty() or not parts.all(is_tool_result):
+		var result_parts: Array = parts if parts is Array else []
+		if result_parts.is_empty() or not result_parts.all(is_tool_result):
 			round_parts = []
 			messages.append(item)
 			continue
-		var result_parts: Array = parts
 		if round_parts.is_empty():
 			var result_message := message.duplicate()
 			round_parts = result_parts.duplicate()

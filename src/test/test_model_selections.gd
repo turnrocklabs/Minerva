@@ -265,9 +265,9 @@ func check_controls_and_requests() -> void:
 	check("API send boundary applies accepted ChatGPT request effort", chatgpt.captured.get("reasoning", {}).get("effort") == "high")
 	check("API send boundary applies accepted OpenRouter request effort", router.captured.get("reasoning", {}).get("effort") == "high")
 	var history_item = load("res://Scripts/Models/ChatHistoryItem.gd")
-	var round = history_item.new(history_item.PartType.TEXT, history_item.ChatRole.MODEL, "")
-	round.IsToolCall = true
-	round.ToolCalls.assign([
+	var tool_call = history_item.new(history_item.PartType.TEXT, history_item.ChatRole.MODEL, "")
+	tool_call.IsToolCall = true
+	tool_call.ToolCalls.assign([
 		{"id": "call_first", "name": "first_fixture_tool", "arguments": {}},
 		{"id": "call_second", "name": "second_fixture_tool", "arguments": {}},
 	])
@@ -282,7 +282,7 @@ func check_controls_and_requests() -> void:
 	var note = history_item.new(history_item.PartType.TEXT, history_item.ChatRole.USER, "Context after the tool round")
 	for provider in [sonnet, google]:
 		var history = load("res://Scripts/Models/ChatHistory.gd").new(provider)
-		history.HistoryItemList.append_array([round, first, second, note])
+		history.HistoryItemList.append_array([tool_call, first, second, note])
 		var prompt: Array[Variant] = history.to_prompt()
 		await request_pane.generate_content_from_provider(history, prompt)
 		var body_key := "messages" if provider == sonnet else "contents"
