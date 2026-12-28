@@ -11,12 +11,15 @@ const MonotonicDeadline = preload("res://Scripts/Services/MCP/MCPMonotonicDeadli
 
 const MAX_PENDING := 32
 const DEADLINE_SECONDS := 2.0
+const MAX_CACHED_SCHEMAS := 64
+const MAX_CACHED_SCHEMA_CHARS := 64 * 1024
 
 class SchemaHandle extends RefCounted:
 	var native_id: int
 	var generation: int
 	var schema_raw: String
 	var registry: Dictionary
+	var cached_validations := 0
 
 class Pending extends RefCounted:
 	signal finished
@@ -42,6 +45,7 @@ var _generation := 0
 var _next_id := 0
 var _pending: Dictionary = {}
 var _handles: Array[SchemaHandle] = []
+var _cached_schemas: Dictionary[String, SchemaHandle] = {}
 var _starting: Pending
 var _exiting := false
 
@@ -81,6 +85,7 @@ func start() -> Error:
 	_process = process
 	_set_startup_stage("native_start")
 	_generation += 1
+	_cached_schemas.clear()
 	var process_generation := _generation
 	if process is Node and process.get_parent() == null:
 		add_child(process)
@@ -173,6 +178,52 @@ func validate_raw(handle: SchemaHandle, instance_raw: String) -> Dictionary:
 		return _failure("instance_too_large", "instance exceeds 32 MiB")
 	return await _request({"op": "validate", "handle": handle.native_id,
 		"instance_raw": instance_raw})
+
+
+## Validate repeated tool schemas against a handle in this helper generation.
+## Idle entries can be released. A concurrent miss or oversized schema still
+## gets a normal one-use handle if it cannot join the cache.
+func validate_cached_value(schema_raw: String, value: Variant) -> Dictionary:
+	var startup_status: Error = await start()
+	if startup_status != OK:
+		return _failure("validator_unavailable", last_failure_reason)
+	var handle: SchemaHandle = _cached_schemas.get(schema_raw)
+	var cached := handle != null
+	if cached:
+		_cached_schemas.erase(schema_raw)
+		_cached_schemas[schema_raw] = handle
+	else:
+		var cacheable := schema_raw.length() <= MAX_CACHED_SCHEMA_CHARS
+		if cacheable and _cached_schemas.size() >= MAX_CACHED_SCHEMAS:
+			var evicted := await _evict_idle_schema()
+			if not evicted.get("ok", false):
+				return evicted
+		var compiled := await compile(schema_raw)
+		if not compiled.get("ok", false):
+			return compiled
+		handle = compiled.handle
+		cached = cacheable and handle.generation == _generation \
+			and not _cached_schemas.has(schema_raw) and _cached_schemas.size() < MAX_CACHED_SCHEMAS
+		if cached:
+			_cached_schemas[schema_raw] = handle
+	handle.cached_validations += 1
+	var encoded := JsonSerialization.encode(value)
+	var result := await validate_raw(handle, encoded.raw) if encoded.ok else encoded
+	handle.cached_validations -= 1
+	if not cached:
+		var released := await release(handle)
+		if result.get("ok", false) and not released.get("ok", false):
+			return released
+	return result
+
+
+func _evict_idle_schema() -> Dictionary:
+	for schema_raw: String in _cached_schemas.keys():
+		var handle: SchemaHandle = _cached_schemas[schema_raw]
+		if handle.cached_validations == 0:
+			_cached_schemas.erase(schema_raw)
+			return await release(handle)
+	return {"ok": true}
 
 
 func validate_for_application(handle: SchemaHandle, instance_raw: String,
@@ -304,6 +355,7 @@ func _finish_start(startup: Pending, status: Error) -> void:
 
 func _fail_pending(reason: String) -> void:
 	_handles.clear()
+	_cached_schemas.clear()
 	for id in _pending.keys():
 		_resolve(id, _failure("process_lost", reason))
 

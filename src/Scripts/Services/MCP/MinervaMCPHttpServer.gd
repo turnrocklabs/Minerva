@@ -184,12 +184,7 @@ func _process_connections() -> void:
 		# Skip connections being handled asynchronously
 		if _inflight_connections.has(conn):
 			if not _inflight_connections[conn]:
-				var flush_error: Error = conn.flush_output()
-				if flush_error != OK or not conn.has_pending_output() \
-						or conn.absolute_deadline_expired():
-					_inflight_connections.erase(conn)
-					conn.close()
-					_connections.erase(conn)
+				_flush_response(conn)
 			continue
 
 		# Check for timeout or disconnection
@@ -296,10 +291,20 @@ func _cleanup_stale_sessions() -> void:
 ## Called fire-and-forget from _process_connections so other connections aren't blocked.
 func _handle_connection_async(conn, request: Dictionary) -> void:
 	await _handle_request(conn, request)
-	# The response is queued for bounded partial writes on the process loop.
-	# Marking the handler done transfers ownership to that flush path.
 	if _inflight_connections.has(conn):
 		_inflight_connections[conn] = false
+		if not _subscriptions.has(conn):
+			_flush_response(conn)
+
+
+## Try one bounded partial write immediately. The process loop retries if
+## the socket cannot take the entire response in this turn.
+func _flush_response(conn: MinervaMCPHttpConnection) -> void:
+	var flush_error := conn.flush_output()
+	if flush_error != OK or not conn.has_pending_output() or conn.absolute_deadline_expired():
+		_inflight_connections.erase(conn)
+		conn.close()
+		_connections.erase(conn)
 
 
 func _handle_request(conn, request: Dictionary) -> void:

@@ -3509,6 +3509,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 	# Execute each tool call and collect results
 	# Batch-level dedup: identical tool+args within the same round reuse cached result
 	var _batch_cache: Dictionary = {}
+	var frame := Engine.get_process_frames()
+	var frame_work_started := Time.get_ticks_usec()
 
 	for i in range(tool_calls.size()):
 		var tool_call = tool_calls[i]
@@ -3628,10 +3630,16 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			"last_tool_result_windowed": was_windowed,
 			"last_tool_result_shown_chars": shown_chars,
 		})
-		# Yield one frame so Godot can render/process input between tool calls.
-		# Most tool handlers are synchronous, so `await execute_tool()` completes
-		# instantly — without this, the entire for-loop runs in one frame and walls the CPU.
-		await get_tree().process_frame
+		# An asynchronous tool may already have given the scene several frames.
+		# Yield after a bounded run of work within the same frame.
+		var current_frame := Engine.get_process_frames()
+		if current_frame != frame:
+			frame = current_frame
+			frame_work_started = Time.get_ticks_usec()
+		elif Time.get_ticks_usec() - frame_work_started >= 8000:
+			await get_tree().process_frame
+			frame = Engine.get_process_frames()
+			frame_work_started = Time.get_ticks_usec()
 
 		if bool(result.get("terminate_tool_loop", false)):
 			if i + 1 < tool_calls.size():

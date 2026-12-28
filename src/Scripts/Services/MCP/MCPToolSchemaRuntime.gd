@@ -1,7 +1,7 @@
 class_name MCPToolSchemaRuntime
 extends RefCounted
-## Native MCP schemas are compiled for one bounded operation, then released.
-## This avoids retaining thousands of catalog handles or racing cache eviction.
+## Native MCP schema operations share a bounded validator process. Tool
+## validations reuse compiled schemas within the helper's current generation.
 
 const JsonSerialization = preload("res://Scripts/Services/MCP/MCPJsonSerialization.gd")
 const WireAdapter = preload("res://Scripts/Services/MCP/MCPWireAdapter.gd")
@@ -21,21 +21,19 @@ static func check_schema(schema: Variant) -> Dictionary:
 
 
 static func validate(schema: Variant, value: Variant) -> Dictionary:
-	var acquired: Dictionary = await _compile(schema)
-	if not acquired.get("ok", false):
-		return acquired
-	var encoded := JsonSerialization.encode(value)
-	var result: Dictionary
-	if encoded.get("ok", false):
-		result = await acquired.client.validate_raw(acquired.handle, encoded.raw)
-	else:
-		result = encoded
-	var released: Dictionary = await acquired.client.release(acquired.handle)
+	if _active >= MAX_ACTIVE:
+		return _failure("queue_full", "MCP schema validation queue is full")
+	var encoded := JsonSerialization.encode(schema)
+	if not encoded.get("ok", false):
+		return encoded
+	var client = WireAdapter.validator_client()
+	if client == null:
+		return _failure("validator_unavailable", "JSON Schema validator is unavailable")
+	_active += 1
+	var result: Dictionary = await client.validate_cached_value(encoded.raw, value)
 	_active -= 1
 	if not result.get("ok", false):
 		return result
-	if not released.get("ok", false):
-		return released
 	var valid_value: Variant = result.get("valid")
 	if not valid_value is bool:
 		return {"ok": false, "error": {"code": "invalid_validator_response",
