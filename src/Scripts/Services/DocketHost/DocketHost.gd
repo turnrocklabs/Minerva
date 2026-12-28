@@ -55,7 +55,8 @@ const PROJECT_TOOLS := ["docket_project_add", "docket_project_remove"]
 ## read: items, their types, and which projects are open.
 const CHANGING_TOOLS := ["docket_create", "docket_update", "docket_transition", "docket_delete",
 	"docket_move", "docket_type_define", "docket_type_evolve", "docket_type_activate", "docket_reload",
-	"docket_project_add", "docket_project_remove"]
+	"docket_append", "docket_mirror", "docket_promote", "docket_project_bootstrap",
+	"docket_project_add", "docket_project_remove", "docket_project_close"]
 
 ## "inactive" (not started), "unavailable"
 ## (the plugin is not running, or not ready), "starting" (its process is
@@ -119,6 +120,7 @@ var _seed_paths := PackedStringArray()
 # How many CHANGING_TOOLS calls by agents and panels have completed: a
 # policy or skill read that overlaps one is not trusted.
 var _changes := 0
+var _policy_health_revision := 0
 
 
 ## Takes up the Docket plugin through `plugin_manager`.
@@ -128,6 +130,8 @@ func start(plugin_manager) -> void:
 	_plugin_manager.plugin_stopped.connect(_on_plugin_gone)
 	_plugin_manager.plugin_crashed.connect(_on_plugin_gone)
 	_plugin_manager.backend_tool_called.connect(_on_backend_tool_called)
+	if _plugin_manager.has_signal("plugin_status_changed"):
+		_plugin_manager.plugin_status_changed.connect(_on_policy_connection_status)
 	_plugin_manager.set_backend_tool_guard(PLUGIN_ID, _guard)
 	_set_state("unavailable")
 	if _plugin_manager.get_plugin_status(PLUGIN_ID).get("running", false) \
@@ -343,6 +347,23 @@ func connection_problem() -> Dictionary:
 	if _plugin_manager.has_method("docket_connection_problem"):
 		return _plugin_manager.docket_connection_problem()
 	return {}
+
+
+## Identity of the complete policy source as last observed by this host.
+## This is local state only, so checking it does not ask Docket for any data.
+func policy_read_source() -> Array:
+	if not state in ["ready", "degraded"] or not connection_problem().is_empty() or _stale(_connection, _generation):
+		return []
+	var master := master_project()
+	if master.is_empty():
+		return []
+	return [self, _connection, _generation, master_path, str(master.get("open_generation", "")),
+		_changes, _policy_health_revision]
+
+
+func _on_policy_connection_status(id: String) -> void:
+	if id == PLUGIN_ID and not connection_problem().is_empty():
+		_policy_health_revision += 1
 
 
 ## The master's policies, read from the plugin afresh: {items} (its items

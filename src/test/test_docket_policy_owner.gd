@@ -345,6 +345,11 @@ func _test_policy_owner() -> void:
 		return
 	_connection = connection
 	_host = host
+	var server = _so.get_mcp_manager().minerva_server
+	var engine: PolicyEngine = server.policy_engine
+	var original_interval := engine.refresh_interval_seconds
+	var original_age := engine.cache_max_age_msec
+	engine.refresh_interval_seconds = 0.12
 
 	# The backend guard resolves defaults and checks a fresh opening before any write.
 	var own_master: Dictionary = connection.master.duplicate(true)
@@ -415,7 +420,6 @@ func _test_policy_owner() -> void:
 	check("once no policy is in force the call runs", _ran(allowed), str(allowed).left(200))
 	host.state = "starting"
 	var startup: Dictionary = await _governed_call()
-	var server = _so.get_mcp_manager().minerva_server
 	var status: Dictionary = await server.call_tool("minerva_policy_reload", {}, load(CONTEXT_PATH).create("test"))
 	check("startup allows ordinary calls without policy fields while readiness stays truthful",
 		_ran(startup) and status.get("error_code") == "docket_not_ready" and status.get("retryable", false), str(startup))
@@ -435,33 +439,50 @@ func _test_policy_owner() -> void:
 	status = await server.call_tool("minerva_policy_reload", {}, load(CONTEXT_PATH).create("test"))
 	check("the ungoverned readiness probe succeeds once Docket is ready", status.get("success", false), str(status))
 
-	# A policy that cannot be read permits the ordinary call, with an internal indicator.
+	# When the last complete read expires, an unreadable policy permits the ordinary call.
+	engine.cache_max_age_msec = 80
+	connection.items["POL-1"] = _policy("POL-1", "active")
+	status = await server.call_tool("minerva_policy_reload", {}, load(CONTEXT_PATH).create("test"))
+	var cached_refusal := await _governed_call()
 	connection.query_fails = true
+	await get_tree().create_timer(0.1).timeout
 	var unread := await _governed_call()
 	connection.query_fails = false
 	check("unreadable rules permit ordinary calls without policy fields",
-		_ran(unread) and not host.policy_unenforced_reason.is_empty()
+		status.get("success", false) and _refused_by(cached_refusal, "POL-1")
+		and _ran(unread) and not host.policy_unenforced_reason.is_empty()
 		and str(host.problems).contains("policy unenforced"), str(unread))
+	connection.items.erase("POL-1")
+	engine.cache_max_age_msec = original_age
 	status = await server.call_tool("minerva_policy_reload", {}, load(CONTEXT_PATH).create("test"))
 	check("a successful policy refresh clears the internal indicator", status.get("success", false)
 		and host.policy_unenforced_reason.is_empty() and not str(host.problems).contains("policy unenforced"))
 
-	# A read overtaken by a newer one cannot allow what the newer one blocks:
-	# the first call's read (no policy) is held while a blocking policy
-	# arrives and a second call reads and is refused by it; released, the
-	# first call is refused too.
-	var first_query: int = connection.queries
-	connection.held[first_query] = true
-	var older: Array = []
-	(func(): older.append(await _governed_call())).call()
-	var asked := await _wait(func(): return connection.queries > first_query)
+	# A policy added outside Minerva is picked up without a call, so the
+	# next admission can use the copy without asking Docket.
 	connection.items["POL-2"] = _policy("POL-2", "active")
+	var refreshed := await _wait(func(): return engine.rule_count() == 1)
+	var reads_before_admission: int = connection.queries
+	var from_cache := await _governed_call()
+	check("a background refresh applies a new policy without a query during admission",
+		refreshed and _refused_by(from_cache, "POL-2") and connection.queries == reads_before_admission,
+		str(from_cache))
+
+	# A held background answer cannot restore a copy that was invalidated.
+	var held_query: int = connection.queries
+	connection.held[held_query] = true
+	var asked := await _wait(func(): return connection.queries > held_query)
+	connection.items.erase("POL-2")
+	connection.items["POL-3"] = _policy("POL-3", "active")
+	manager.backend_tool_called.emit("docket", "docket_update")
+	connection.held.erase(held_query)
+	await process_frame
+	var reads_before_recheck: int = connection.queries
 	var newer := await _governed_call()
-	connection.held.erase(first_query)
-	var answered := await _wait(func(): return older.size() == 1)
-	check("a call whose older read was overtaken is refused by the newer policy",
-		asked and answered and _refused_by(newer, "POL-2") and _refused_by(older[0], "POL-2"),
-		"newer=%s older=%s" % [newer, older])
+	check("a background answer for a dropped copy cannot undo a newer policy",
+		asked and _refused_by(newer, "POL-3") and connection.queries == reads_before_recheck + 1,
+		str(newer))
+	engine.refresh_interval_seconds = original_interval
 
 	check("DocketHost wrote no session file for this owner",
 		not USER_FILES.any(func(path): return FileAccess.file_exists(path)))

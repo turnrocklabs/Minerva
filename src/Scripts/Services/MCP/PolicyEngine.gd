@@ -9,8 +9,8 @@ extends RefCounted
 ##   if not result["allowed"]:
 ##       print(result["error"])
 ##
-## The master's policies are read through DocketHost for each admission. A
-## governed call proceeds unenforced when rules cannot be read. In-app agents
+## Admission uses the most recent complete read of the current Docket source.
+## A governed call proceeds unenforced when rules cannot be read. In-app agents
 ## require a reachable Docket endpoint. Policy queries report availability.
 
 # ── Dependencies ───────────────────────────────────────────────────────────────
@@ -38,6 +38,15 @@ var _read_taken := 0
 ## How many times refresh() reads again when a read overlapped a change to
 ## Docket or a newer read.
 const READ_ATTEMPTS := 3
+const REFRESH_ACTIVITY_MSEC := 60000
+
+var cache_max_age_msec: int = 5000
+var refresh_interval_seconds: float = 2.0
+var _cache_source: Array = []
+var _cache_read_started_msec := 0
+var _last_admission_msec := 0
+var _invalidation := 0
+var _background_scheduled := false
 
 ## Rule IDs bypassed for the current session.
 var _session_overrides: Dictionary = {}   # rule_id -> true
@@ -57,6 +66,8 @@ func _init() -> void:
 func reload() -> void:
 	_rules.clear()
 	_compiled_from = ""
+	_cache_source = []
+	_invalidation += 1
 
 
 ## Brings the rules up to date with their owner: "" when they are, else why
@@ -69,28 +80,67 @@ func refresh() -> String:
 	return str(result.error)
 
 
-func _refresh_rules() -> Dictionary:
-	var host = _get_docket_host()
-	if host == null:
-		return _report_availability(host, "no Docket owns Minerva's projects", true)
+func _refresh_rules(background: bool = false) -> Dictionary:
 	for attempt in READ_ATTEMPTS:
+		var host: Variant = _get_docket_host()
+		if host == null:
+			return _report_availability(host, "no Docket owns Minerva's projects", true)
+		var source := _read_source(host)
+		var invalidation := _invalidation
 		_reads_started += 1
 		var started := _reads_started
+		var read_started_msec := Time.get_ticks_msec()
 		var read: Dictionary = await host.policy_items()
-		if read.get("changed", false) or started < _read_taken:
+		if invalidation != _invalidation or host != _get_docket_host() or source != _read_source(host) \
+				or read.get("changed", false) or started < _read_taken:
+			if background:
+				return {}
 			continue
 		if read.has("error"):
 			return _report_availability(host, str(read.error), read.get("unreachable", false))
+		if Time.get_ticks_msec() - read_started_msec > cache_max_age_msec:
+			return _report_availability(host, "Docket took too long to return current policies")
 		_read_taken = started
 		var fingerprint := JSON.stringify(read.items)
 		if fingerprint != _compiled_from:
 			_rules = _compile_all(read.items)
 			_compiled_from = fingerprint
+		_cache_source = source
+		_cache_read_started_msec = read_started_msec
 		return _report_availability(host, "")
-	return _report_availability(host, "Docket kept changing while the policies were read")
+	return _report_availability(_get_docket_host(), "Docket kept changing while the policies were read")
+
+
+static func _read_source(host: Variant) -> Array:
+	if not is_instance_valid(host):
+		return []
+	var owner: Object = host
+	return owner.call("policy_read_source") if owner.has_method("policy_read_source") else []
+
+
+func _schedule_background_refresh(host: Variant, delay: float) -> void:
+	if _background_scheduled or Time.get_ticks_msec() - _last_admission_msec >= REFRESH_ACTIVITY_MSEC \
+			or not host is Node or not host.is_inside_tree() or not host.has_method("policy_read_source"):
+		return
+	_background_scheduled = true
+	var tree: SceneTree = host.get_tree()
+	tree.create_timer(delay).timeout.connect(_refresh_while_active)
+
+
+func _refresh_while_active() -> void:
+	var started := Time.get_ticks_msec()
+	if started - _last_admission_msec >= REFRESH_ACTIVITY_MSEC:
+		_background_scheduled = false
+		return
+	await _refresh_rules(true)
+	_background_scheduled = false
+	var elapsed_seconds := (Time.get_ticks_msec() - started) / 1000.0
+	_schedule_background_refresh(_get_docket_host(), maxf(0.0, refresh_interval_seconds - elapsed_seconds))
 
 
 func _report_availability(host: Variant, reason: String, unreachable: bool = false) -> Dictionary:
+	if not reason.is_empty():
+		_cache_source = []
 	_docket_unreachable = unreachable
 	var notice := reason
 	if unreachable:
@@ -110,6 +160,16 @@ func _report_availability(host: Variant, reason: String, unreachable: bool = fal
 ## The policy decision for a governed call, taken on the rules as they stand
 ## now (see refresh()). Only the in-app agent needs a reachable endpoint.
 func admit(tool_name: String, arguments: Dictionary, caller_id: String = "", origin: String = "module") -> Dictionary:
+	var previously_active := _last_admission_msec
+	_last_admission_msec = Time.get_ticks_msec()
+	if _last_admission_msec - previously_active >= REFRESH_ACTIVITY_MSEC:
+		_cache_source = []
+		_invalidation += 1
+	var host: Variant = _get_docket_host()
+	_schedule_background_refresh(host, refresh_interval_seconds)
+	if not _cache_source.is_empty() and _last_admission_msec - _cache_read_started_msec <= cache_max_age_msec \
+			and _cache_source == _read_source(host):
+		return evaluate(tool_name, arguments, caller_id)
 	var availability := await _refresh_rules()
 	var why: String = availability.error
 	if not why.is_empty():
