@@ -207,6 +207,7 @@ const BRIDGE_JS: String = """
 			}
 		}
 	};
+	if (window.__MINERVA_PANEL?.plugin_id) publishPanelToolCatalog();
 	window.addEventListener?.('keydown', function(event) {
 		if (!window.__MINERVA_PANEL?.paired_document || event.altKey || !(event.ctrlKey || event.metaKey)) return;
 		const key = event.key.toLowerCase();

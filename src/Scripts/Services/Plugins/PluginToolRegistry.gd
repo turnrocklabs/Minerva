@@ -6,6 +6,7 @@ const Profile = preload("res://Scripts/Services/MCP/MCPProfile.gd")
 const ToolCallOutcome = preload("res://Scripts/Services/MCP/MCPToolCallOutcome.gd")
 const ToolSchemaRuntime = preload("res://Scripts/Services/MCP/MCPToolSchemaRuntime.gd")
 const NativeWireAdapter = preload("res://Scripts/Services/MCP/MCPNativeWireAdapter.gd")
+const PANEL_LOCATOR_GUIDANCE := "Omit the locator when exactly one panel can run this tool. Otherwise supply editor_name, view_id, or document_id."
 ## The Docket plugin, whose own tools keep the names Minerva's policies,
 ## skills and prompts use for them (see _apply_prefix).
 const DOCKET_PLUGIN_ID := "docket"
@@ -242,8 +243,8 @@ func register_plugin_tools(plugin_id: String, tools: Array) -> Dictionary:
 		var description := str(tool_entry.get("description", ""))
 		if executor == "panel":
 			description = str(mcp_definition.get("description", description))
-			description += "\n\nOmit the locator when exactly one panel can run this tool. Otherwise supply editor_name, view_id, or document_id."
-			description = description.strip_edges()
+			if not description.contains(PANEL_LOCATOR_GUIDANCE):
+				description = (description + "\n\n" + PANEL_LOCATOR_GUIDANCE).strip_edges()
 			mcp_definition["description"] = description
 		var entry := {
 			"name": tool_name,
@@ -768,7 +769,7 @@ func _eligible_panel_views(plugin_id: String, tool_name: String) -> Array[Dictio
 				continue
 		else:
 			var webview: CefWebViewEditor = editor.webview_editor
-			if not is_instance_valid(webview) or not webview.has_registered_panel_tool(plugin_id, tool_name):
+			if not is_instance_valid(webview) or not webview.can_target_panel_tool(plugin_id, tool_name):
 				continue
 		candidates.append({"name": editor.tab_title, "view_id": DocumentIdentity.handle(editor, "view")})
 	return candidates
@@ -792,6 +793,8 @@ func _prepare_panel_target(plugin_id: String, tool_name: String, args: Dictionar
 	ids.erase("editor_name")
 	var by_id := _prepare_located_panel_call(plugin_id, tool_name, ids)
 	if not by_id.get("ok", false):
+		return by_id
+	if str(args["editor_name"]) == by_id.get("tab_title", ""):
 		return by_id
 	var named := args.duplicate()
 	named.erase("view_id")
@@ -824,6 +827,7 @@ func _prepare_panel_target(plugin_id: String, tool_name: String, args: Dictionar
 func _prepare_panel_call(plugin_id: String, tool_name: String,
 		arguments: Dictionary) -> Dictionary:
 	var args := arguments
+	var tab_title := ""
 	var by_handle := not str(arguments.get("document_id", "")).is_empty() \
 		or not str(arguments.get("view_id", "")).is_empty()
 	if arguments.has("document_id") or arguments.has("view_id"):
@@ -839,6 +843,7 @@ func _prepare_panel_call(plugin_id: String, tool_name: String,
 		if not located.ok:
 			return {"ok": false, "error_result": located}
 		args["editor_name"] = str(located.editor.plugin_panel_key)
+		tab_title = str(located.editor.tab_title)
 	var editor_name := str(args.get("editor_name", ""))
 	if editor_name.is_empty():
 		return {"ok": false, "error_result":
@@ -873,7 +878,7 @@ func _prepare_panel_call(plugin_id: String, tool_name: String,
 	if owner_id != plugin_id:
 		return {"ok": false, "error_result":
 			PluginErrors.panel_not_owned(plugin_id, editor_name, owner_id)}
-	var prepared := {"ok": true, "args": args, "editor_name": editor_name,
+	var prepared := {"ok": true, "args": args, "editor_name": editor_name, "tab_title": tab_title,
 		"broker": broker, "broker_bound": broker_bound, "panel": panel}
 	if plugin_id != "graphics":
 		return prepared
@@ -970,7 +975,8 @@ func _prepare_html_panel_call(plugin_id: String, args: Dictionary) -> Dictionary
 	dispatch_args.erase("document_id")
 	dispatch_args.erase("view_id")
 	dispatch_args["editor_name"] = editor.tab_title
-	return {"ok": true, "args": dispatch_args, "webview": webview, "generation": generation}
+	return {"ok": true, "args": dispatch_args, "webview": webview, "generation": generation,
+		"tab_title": editor.tab_title}
 
 
 func _html_panel_view_error(plugin_id: String, prepared: Dictionary) -> Dictionary:

@@ -565,7 +565,7 @@ func _clear_copy_menu_text() -> void:
 
 
 func _inject_bridge(source: String) -> String:
-	var markup: String = CefBridge.BRIDGE_JS + _panel_context_js() + _input_trace_js()
+	var markup: String = _panel_context_js() + CefBridge.BRIDGE_JS + _input_trace_js()
 	if not plugin_id.is_empty() and not plugin_panel_name.is_empty():
 		markup += "<style id=\"%s\">%s</style>" % [CefBridge.THEME_STYLE_ID,
 			CefBridge.plugin_theme_css(get_parent_control())]
@@ -695,8 +695,11 @@ func panel_tool_generation(plugin_owner: String) -> int:
 	return -1
 
 
-func has_registered_panel_tool(plugin_owner: String, tool: String) -> bool:
-	return panel_tool_generation(plugin_owner) >= 0 and _registered_panel_tools.has(tool)
+func can_target_panel_tool(plugin_owner: String, tool: String) -> bool:
+	if plugin_owner != plugin_id or _panel_broker == null:
+		return false
+	# A page with an unknown catalog could handle the call.
+	return _panel_tool_catalog_revision == 0 or _registered_panel_tools.has(tool)
 
 
 func _receive_panel_tool_catalog(payload: Dictionary) -> void:

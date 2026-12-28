@@ -342,7 +342,7 @@ def run_measurements(args, root, host, support, profile, docket_port, process, s
     in_app = json.loads(await_file("in-app.json").read_text())
     for tool in ("minerva_clock", PLUGIN_TOOL):
         rows = [row for row in in_app if row["tool"] == tool]
-        if len(rows) != args.samples or not all(row["valid"] and row["tool_usec"] > 0
+        if len(rows) != args.samples or not all(row["valid"] and row["tool_usec"] > 0 and row["prompt_usec"] > 0
                                                 and 0 <= row["docket_usec"] <= row["prompt_usec"] for row in rows):
             raise RuntimeError(f"In-app timings incomplete for {tool}: {rows[:1]}")
         if any(json.loads(row["reply"]).get("error") for row in rows):
