@@ -1506,7 +1506,7 @@ func _on_open_panel_pressed() -> void:
 	else:
 		var opened := SingletonObject.open_standalone_plugin_panel(_selected_plugin_id, panel_name, tab_title)
 		if not opened.get("success", false):
-			_show_status(opened.error)
+			_show_status(str(opened.error))
 			return
 	_show_status("Opened panel for %s" % _selected_plugin_id)
 

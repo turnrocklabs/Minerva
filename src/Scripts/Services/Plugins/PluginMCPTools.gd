@@ -581,7 +581,7 @@ func _handle_plugin_marketplace_detail(args: Dictionary) -> Dictionary:
 	var fetched := await _fetch_marketplace_registry(args)
 	if fetched.has("error"):
 		return fetched
-	for entry in fetched.plugins:
+	for entry: Dictionary in fetched.plugins:
 		if str(entry.get("id", "")) != id:
 			continue
 		var detail := MarketplaceClient.describe_entry(entry, _installed_version(id))

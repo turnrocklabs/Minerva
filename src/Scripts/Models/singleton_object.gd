@@ -1018,7 +1018,7 @@ func _register_plugin_editor_items(id: String) -> void:
 			else:
 				var opened := open_standalone_plugin_panel(plugin_id_copy, panel_name_copy, item_name_copy)
 				if not opened.get("success", false):
-					_notify_plugin_refusal(opened.error)
+					_notify_plugin_refusal(str(opened.error))
 		var item = CreatableItemRegistry.CreatableItem.create(
 			item_id, item_name, callback, null, 100, "plugin", id
 		)
@@ -1094,10 +1094,11 @@ func open_standalone_plugin_panel(plugin_id: String, panel_name: String, tab_tit
 		plugin_webview_broker.register_plugin_panel(plugin_id, panel_name)
 
 	var editor: Editor = editor_pane.add_plugin_panel_editor(plugin_id, panel_name, html, tab_title,
-		plugin_webview_broker, null, panel.declared)
+		plugin_webview_broker, null, bool(panel.declared))
 	if editor == null:
 		return {"error": "Could not create an editor tab for panel '%s'" % panel_name}
-	if editor.webview_editor == null or not editor.webview_editor.has_loaded_document():
+	var webview: CefWebViewEditor = editor.webview_editor
+	if webview == null or not webview.has_loaded_document():
 		editor.queue_free()
 		return {"error": "Could not initialize the HTML document for panel '%s'" % panel_name}
 	return {"success": true, "tab_title": editor.tab_title}
