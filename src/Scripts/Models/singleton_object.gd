@@ -1016,7 +1016,9 @@ func _register_plugin_editor_items(id: String) -> void:
 				if not created.get("success", false):
 					_notify_plugin_refusal(str(created.get("error", "Editor creation refused")))
 			else:
-				_open_plugin_panel_for_editor_item(plugin_id_copy, panel_name_copy, item_name_copy)
+				var opened := open_standalone_plugin_panel(plugin_id_copy, panel_name_copy, item_name_copy)
+				if not opened.get("success", false):
+					_notify_plugin_refusal(opened.error)
 		var item = CreatableItemRegistry.CreatableItem.create(
 			item_id, item_name, callback, null, 100, "plugin", id
 		)
@@ -1073,26 +1075,32 @@ func _sync_plugin_editor_extensions(manager: PluginManager) -> void:
 	_plugin_editor_notices = notices
 
 
-## Open a plugin panel for an editor_item's declared panel name.
-## HTML editor items use this adapter; native items use create_plugin_editor().
-func _open_plugin_panel_for_editor_item(plugin_id: String, panel_name: String, tab_title: String) -> void:
+## Open a standalone HTML panel for both the plugin menus and MCP.
+func open_standalone_plugin_panel(plugin_id: String, panel_name: String, tab_title: String) -> Dictionary:
 	if plugin_manager == null or editor_pane == null:
-		return
-	var def: PluginDefinition = plugin_manager.get_db().get_by_id(plugin_id)
-	if def == null:
-		return
+		return {"error": "Plugin manager or editor pane unavailable"}
+	var definition: PluginDefinition = plugin_manager.get_db().get_by_id(plugin_id)
+	if definition == null:
+		return {"error": "Unknown plugin: %s" % plugin_id}
 
-	var panel := PluginWebviewBroker.read_standalone_html_panel(def, panel_name)
+	var panel := PluginWebviewBroker.read_standalone_html_panel(definition, panel_name)
 	var html: String = panel.html
 	if html.is_empty():
-		push_warning("[Plugins] Panel HTML is unavailable or empty for '%s' in plugin '%s'" % [panel_name, plugin_id])
-		return
+		return {"error": "Panel HTML is missing, unreadable or empty for '%s' in plugin '%s'" % [panel_name, plugin_id]}
+	if not ClassDB.class_exists("CefTexture"):
+		return {"error": "The CEF browser extension is unavailable for panel '%s'" % panel_name}
 
 	if plugin_webview_broker:
 		plugin_webview_broker.register_plugin_panel(plugin_id, panel_name)
 
-	var declared: bool = panel.declared
-	editor_pane.add_plugin_panel_editor(plugin_id, panel_name, html, tab_title, plugin_webview_broker, null, declared)
+	var editor: Editor = editor_pane.add_plugin_panel_editor(plugin_id, panel_name, html, tab_title,
+		plugin_webview_broker, null, panel.declared)
+	if editor == null:
+		return {"error": "Could not create an editor tab for panel '%s'" % panel_name}
+	if editor.webview_editor == null or not editor.webview_editor.has_loaded_document():
+		editor.queue_free()
+		return {"error": "Could not initialize the HTML document for panel '%s'" % panel_name}
+	return {"success": true, "tab_title": editor.tab_title}
 
 #endregion Plugins
 

@@ -990,13 +990,10 @@ func _handle_plugin_open_panel(args: Dictionary) -> Dictionary:
 			if editor == null:
 				return {"error": "add_plugin_scene_editor returned null"}
 		"html":
-			# Route html (CEF) panels through the same path the UI uses
-			# (File→New → _open_plugin_panel_for_editor_item): resolves the html
-			# source, registers the webview broker, injects __MINERVA_PANEL.
-			# Bug 019e9e351353.
-			if not SingletonObject.has_method("_open_plugin_panel_for_editor_item"):
-				return {"error": "html panel open path unavailable"}
-			SingletonObject._open_plugin_panel_for_editor_item(plugin_id, panel_name, tab_title)
+			var opened := SingletonObject.open_standalone_plugin_panel(plugin_id, panel_name, tab_title)
+			if not opened.get("success", false):
+				return opened
+			tab_title = opened.tab_title
 		_:
 			return {"error": "Panel '%s' on plugin '%s' has unsupported kind '%s'" % [panel_name, plugin_id, panel_kind]}
 

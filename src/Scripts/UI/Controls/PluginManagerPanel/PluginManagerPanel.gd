@@ -1497,32 +1497,17 @@ func _on_open_panel_pressed() -> void:
 		return
 
 	var panel_kind: String = panel_entry.get("kind", "html")
-	if panel_kind == "godot_scene":
-		var scene_tab_title: String = def.name + " Panel"
-		SingletonObject.editor_pane.add_plugin_scene_editor(_selected_plugin_id, panel_name, null, scene_tab_title)
-		_show_status("Opened panel for %s" % _selected_plugin_id)
-		return
-
-	var definition: PluginDefinition = def
-	var panel := PluginWebviewBroker.read_standalone_html_panel(definition, panel_name)
-	var html: String = panel.html
-	if html.is_empty():
-		_show_status("Panel HTML is unavailable or empty: %s" % panel_name)
-		return
-
-	# Open in editor pane
-	var editor_pane = SingletonObject.editor_pane
-	if editor_pane == null:
-		return
-
-	# Register panel with the webview broker
-	if SingletonObject.plugin_webview_broker:
-		SingletonObject.plugin_webview_broker.register_plugin_panel(_selected_plugin_id, panel_name)
-
 	var tab_title: String = def.name + " Panel"
-	var declared: bool = panel.declared
-	editor_pane.add_plugin_panel_editor(_selected_plugin_id, panel_name, html, tab_title,
-		SingletonObject.plugin_webview_broker, null, declared)
+	if panel_kind == "godot_scene":
+		var editor_pane = SingletonObject.editor_pane
+		if editor_pane == null or editor_pane.add_plugin_scene_editor(_selected_plugin_id, panel_name, null, tab_title) == null:
+			_show_status("Could not open panel '%s' for %s" % [panel_name, _selected_plugin_id])
+			return
+	else:
+		var opened := SingletonObject.open_standalone_plugin_panel(_selected_plugin_id, panel_name, tab_title)
+		if not opened.get("success", false):
+			_show_status(opened.error)
+			return
 	_show_status("Opened panel for %s" % _selected_plugin_id)
 
 
