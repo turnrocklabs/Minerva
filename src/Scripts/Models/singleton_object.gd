@@ -2699,7 +2699,6 @@ signal PackageProject
 @warning_ignore("unused_signal")
 signal UnpackageProject
 @warning_ignore("unused_signal")
-signal CloseProject
 @warning_ignore("unused_signal")
 signal RedrawAll
 @warning_ignore("unused_signal")

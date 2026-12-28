@@ -3,13 +3,13 @@ extends Control
 
 const AtomicFile := preload("res://Scripts/Services/Plugins/AtomicFile.gd")
 
-# Closing after Save depends on the write result, which can arrive after the dialog closes.
-signal save_as_dialog_exited(saved: bool)
+signal save_as_path_selected(path: String)
 
 var save_path: String
 var last_save_path: String
 var _opening_project := false
 var _quitting := false
+var _saving_project := false
 var _saving_before_quit := false
 var _exit_during_save_dialog: ConfirmationDialog
 
@@ -20,7 +20,7 @@ func _project_open_in_progress() -> bool:
 	return _opening_project
 
 func _project_change_blocked() -> bool:
-	if _saving_before_quit:
+	if _saving_project or _saving_before_quit:
 		SingletonObject.create_toast_notification("Wait for the project to finish saving.", ToastNotification.Type.WARNING)
 		return true
 	return _project_open_in_progress()
@@ -89,15 +89,14 @@ func open_project(path: = ""):
 	open_project_given_path(path)
 
 func save_project_as(file: String = "") -> bool:
-	if _project_open_in_progress():
-		return false
-	if file == "":
-		if SingletonObject.last_saved_path != "":
-			%fdgSaveAs.current_path = SingletonObject.last_saved_path
-		%fdgSaveAs.popup_centered(Vector2i(800, 600))
-		return (await save_as_dialog_exited) == true
-	save_path = file
-	return await save_project()
+	return await save_project(file, true)
+
+
+func _choose_project_save_path() -> String:
+	if not SingletonObject.last_saved_path.is_empty():
+		%fdgSaveAs.current_path = SingletonObject.last_saved_path
+	%fdgSaveAs.popup_centered(Vector2i(800, 600))
+	return await save_as_path_selected
 
 func package_project():
 	if _project_open_in_progress():
@@ -139,16 +138,31 @@ func save_unsaved_editors() -> void:
 	
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
-func save_project() -> bool:
-	if _project_open_in_progress():
+func save_project(file: String = "", save_as: bool = false) -> bool:
+	if _saving_project or _quitting or _project_open_in_progress():
 		return false
-	await save_unsaved_editors()
-	if _project_open_in_progress():
-		return false
+	_saving_project = true
+	var saved := await _save_project(file, save_as)
+	_saving_project = false
+	return saved
 
-	if save_path == null or save_path == "":
-		return await save_project_as()
-	
+
+func _save_project(file: String, save_as: bool) -> bool:
+	if save_as:
+		if file.is_empty():
+			file = await _choose_project_save_path()
+		if file.is_empty() or _quitting:
+			return false
+		save_path = file
+
+	await save_unsaved_editors()
+	if _quitting or _project_open_in_progress():
+		return false
+	if save_path.is_empty():
+		save_path = await _choose_project_save_path()
+		if save_path.is_empty() or _quitting:
+			return false
+
 	var destination := save_path
 	var saved_panels: Array[Dictionary] = []
 	var proj_data := await serialize_project(saved_panels)
@@ -480,12 +494,6 @@ func _initialize_notes_pane():
 
 #endregion Serialize/Deserialize Project
 
-func close_project():
-	if _project_change_blocked():
-		return
-	save_project()
-	_new_project()
-
 # Called when the node enters the scene tree for the first time.
 func _ready() -> void:
 	get_tree().set_auto_accept_quit(false)
@@ -499,7 +507,7 @@ func _ready() -> void:
 	_exit_during_save_dialog.confirmed.connect(_quit)
 	add_child(_exit_during_save_dialog)
 	
-	(%fdgSaveAs as FileDialog).canceled.connect(func() -> void: save_as_dialog_exited.emit(false))
+	(%fdgSaveAs as FileDialog).canceled.connect(func() -> void: save_as_path_selected.emit(""))
 	var hbox_save_as: HBoxContainer = %fdgSaveAs.get_vbox().get_child(0)
 	hbox_save_as.set("theme_override_constants/separation", 14)
 	
@@ -512,7 +520,6 @@ func _ready() -> void:
 	SingletonObject.SaveProjectAs.connect(self.save_project_as)
 	SingletonObject.PackageProject.connect(self.package_project)
 	SingletonObject.UnpackageProject.connect(self.unpackage_project)
-	SingletonObject.CloseProject.connect(self.close_project)
 	SingletonObject.OpenProject.connect(self.open_project)
 	SingletonObject.OpenRecentProject.connect(self._on_open_recent_project_selected)
 	SingletonObject.SaveOpenEditorTabs.connect(save_editor_panes.bind(true))
@@ -521,10 +528,7 @@ func _ready() -> void:
 #region FDG Dialog
 
 func _on_fdg_save_as_file_selected(path: String) -> void:
-	var saved := false
-	if not path.is_empty():
-		saved = await save_project_as(path)
-	save_as_dialog_exited.emit(saved)
+	save_as_path_selected.emit(path)
 
 func _on_fdg_open_project_file_selected(path):
 	open_project_given_path(path)
@@ -587,7 +591,7 @@ func open_project_given_path(project_path: String) -> int:
 
 func _notification(what):
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _quitting:
-		if _saving_before_quit:
+		if _saving_project or _saving_before_quit:
 			_exit_during_save_dialog.popup_centered()
 			_exit_during_save_dialog.get_cancel_button().grab_focus()
 		elif await save_editor_panes():
