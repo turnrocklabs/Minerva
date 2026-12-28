@@ -200,21 +200,22 @@ func _on_image_note_file_dialog_canceled() -> void:
 
 #method for loading image file to note preview textureRect
 func set_image_preview(path: String) -> void:
-	var image = Image.new()
-	image.load(path)
+	_show_image_preview(Image.load_from_file(path))
+
+
+func _show_image_preview(image: Image) -> void:
+	if image == null or image.is_empty():
+		return
 	image_original_res = image
-	var image_size = image.get_size()
-	if image_size.y > 200:
-		var image_ratio = image_size.y/ 200.0
-		image_size.y = image_size.y / image_ratio
-		image_size.x = image_size.x / image_ratio
-		image.resize(image_size.x, image_size.y, Image.INTERPOLATE_LANCZOS)
-	# Reuse existing texture if possible
+	var preview := image
+	var dimensions := image.get_size()
+	if dimensions.y > 200:
+		preview = image.duplicate()
+		preview.resize(maxi(1, roundi(dimensions.x * 200.0 / dimensions.y)), 200, Image.INTERPOLATE_LANCZOS)
 	if _image_texture:
-		_image_texture.set_image(image)
+		_image_texture.set_image(preview)
 	else:
-		_image_texture = ImageTexture.new()
-		_image_texture.set_image(image)
+		_image_texture = ImageTexture.create_from_image(preview)
 	%ImagePreview.texture = _image_texture
 	%ImageDropPanel.visible = false
 	%ImagePreview.visible = true
@@ -286,17 +287,7 @@ func get_image_file_from_clipboard():
 	should_add_note_be_disabled()
 
 func get_image_from_clipboard():
-	var image = DisplayServer.clipboard_get_image()
-	image_original_res = image
-	# Reuse existing texture if possible
-	if _image_texture:
-		_image_texture.set_image(image)
-	else:
-		_image_texture = ImageTexture.new()
-		_image_texture.set_image(image)
-	%ImagePreview.texture = _image_texture
-	%ImageDropPanel.visible = false
-	%ImagePreview.visible = true
+	_show_image_preview(DisplayServer.clipboard_get_image())
 	should_add_note_be_disabled()
 
 #endregion Image Note region

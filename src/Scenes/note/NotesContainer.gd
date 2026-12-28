@@ -375,10 +375,19 @@ static func wrap_notes(provider: BaseProvider, notes: Array[Note]) -> Array[Vari
 
 ## A plugin_data note already carries its own summary - alt text plus a preview image -
 ## but no provider knows that kind, so it stands in as a text note followed by an image
-## note. Either half is dropped when the note doesn't carry it. All other kinds pass
-## through untouched.
+## note. Either half is dropped when the note doesn't carry it. Image notes
+## use a bounded image for the prompt and keep the original in the note.
 static func _expand_for_wrapping(note: Note) -> Array[Note]:
 	var wrappables: Array[Note] = []
+
+	if note.type == Note.Type.IMAGE:
+		var image_controls := note.get_controls_container() as NoteImageControls
+		if image_controls != null:
+			var original := image_controls.image
+			var bounded := _bounded_prompt_image(original)
+			if bounded != original:
+				wrappables.append(Note.create_image_note(note.title, bounded, image_controls.caption, "", false))
+				return wrappables
 
 	if note.type != Note.Type.PLUGIN_DATA:
 		wrappables.append(note)
@@ -393,11 +402,24 @@ static func _expand_for_wrapping(note: Note) -> Array[Note]:
 	if not alt_text.is_empty():
 		wrappables.append(Note.create_text_note(note.title, alt_text, "", false))
 
-	var preview: Image = controls.image
+	var preview := _bounded_prompt_image(controls.image)
 	if preview != null and not preview.is_empty():
 		wrappables.append(Note.create_image_note(note.title, preview, alt_text, "", false))
 
 	return wrappables
+
+
+static func _bounded_prompt_image(image: Image) -> Image:
+	if image == null:
+		return null
+	var dimensions := image.get_size()
+	var longest := maxi(dimensions.x, dimensions.y)
+	if longest <= 2048:
+		return image
+	var fit := 2048.0 / longest
+	var scaled: Image = image.duplicate()
+	scaled.resize(maxi(1, roundi(dimensions.x * fit)), maxi(1, roundi(dimensions.y * fit)), Image.INTERPOLATE_LANCZOS)
+	return scaled
 
 
 ## Stand-in notes never enter the scene tree, so their controls are orphans as well

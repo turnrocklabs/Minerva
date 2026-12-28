@@ -1142,8 +1142,9 @@ func _dispatch_graphics_iteration(args: Dictionary, context: ExecutionContext,
 	if turn == null or turn.tool_loop_tracker != context.loop_tracker:
 		return result
 	var note := Note.create_image_note("Graphics iteration", picture, "", "", false)
-	var wrapped: Variant = history.provider.wrap_memory(note)
-	note.free()
+	var wrapped_notes := NotesContainer.wrap_notes(history.provider, [note])
+	NotesContainer._free_stand_in(note)
+	var wrapped: Variant = wrapped_notes.front() if not wrapped_notes.is_empty() else null
 	var wrapped_fields: Dictionary = wrapped if wrapped is Dictionary else {}
 	if wrapped is Image or not wrapped_fields.is_empty():
 		turn.graphics_pictures.append(wrapped)
