@@ -115,7 +115,10 @@ func _save_and_reopen(path: String) -> void:
 	var deleted: Dictionary = _singleton.undo.deleted_tabs
 	if not _check(editor.get_parent() == null and not deleted.is_empty(), "close the first text tab"):
 		return
-	_pane.restore_deleted_tab(str(deleted.keys().back()))
+	var reopen := InputEventAction.new()
+	reopen.action = &"reopen_closed_tab"
+	reopen.pressed = true
+	Input.parse_input_event(reopen)
 	await process_frame
 	var restored_index: int = _pane.Tabs.get_tab_idx_from_control(editor)
 	_check(restored_index >= 0 and _pane.Tabs.get_tab_title(restored_index) == TEXT_TITLE
@@ -173,9 +176,14 @@ func _refused_log_save(path: String) -> void:
 		if child.get_script() == toast_script and str(child.content).contains(LOG_TITLE):
 			named = true
 	_check(named, "failed save names the log tab")
-	_check(logs.is_inside_tree() and not logs.logs_viewer.is_saved() and logs.logs_viewer.export_text() == entry,
+	_check(logs.is_inside_tree() and not logs.is_queued_for_deletion()
+		and not logs.logs_viewer.is_saved() and logs.logs_viewer.export_text() == entry,
 		"log entry stays open and unsaved")
-	_check(FileAccess.get_file_as_string(path).contains(text.code_edit.text), "the other edit reached the saved project")
+	var project: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var editors: Array = project.get("Editors", []) if project is Dictionary else []
+	var expected: String = text.code_edit.text
+	_check(editors.any(func(tab: Dictionary) -> bool: return tab.get("content") == expected),
+		"the other edit reached the saved project")
 	# Override the baseline's pending quit(0) before it gets another frame.
 
 
