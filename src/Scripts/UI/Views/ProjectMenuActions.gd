@@ -135,6 +135,9 @@ func _save_selected_editors(editors: Array[Editor]) -> bool:
 	for editor: Editor in editors:
 		if not is_instance_valid(editor) or editor.is_queued_for_deletion() or not editor.is_inside_tree():
 			continue
+		# These panels persist through project serialization without a separate file.
+		if editor.type == Editor.Type.PLUGIN_SCENE and editor.plugin_save_mode == "none":
+			continue
 		var title := editor.tab_title
 		if not await editor.prompt_close(true, editor.file.is_empty(), SingletonObject.last_saved_path):
 			failed.append(title)

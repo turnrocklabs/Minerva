@@ -1696,7 +1696,7 @@ func get_saved_state() -> int:
 			if logs_viewer and logs_viewer.is_saved():
 				state |= FILE_SAVED | ASSOCIATED_OBJECT_SAVED
 
-		Type.KANBAN:
+		Type.KANBAN, Type.PACKAGE, Type.VIDEO:
 			state |= FILE_SAVED | ASSOCIATED_OBJECT_SAVED
 
 		Type.VIDEO_EDITOR:
