@@ -2832,7 +2832,7 @@ func _drain_outgoing_queue(history: ChatHistory) -> void:
 	current_tab = tab_index
 	match entry.mode:
 		ChatOutgoingQueue.Mode.PARALLEL:
-			execute_parallel_chat(entry.text, _begin_chat_turn(history, entry.origin))
+			execute_parallel_chat(entry.text, _begin_chat_turn(history, entry.origin), true)
 		ChatOutgoingQueue.Mode.SEQUENTIAL:
 			execute_sequential_chat(entry.text, _begin_chat_turn(history, entry.origin), true)
 		_:
@@ -2892,7 +2892,9 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 		_settle_box_send(_history, send_id, "empty_input")
 		return
 
-	ensure_chat_open()
+	# A promoted send already has a destination even when its tab is hidden.
+	if not promoted:
+		ensure_chat_open()
 
 	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 
@@ -3870,7 +3872,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 ## trailing-USER decision (see _blocked_by_trailing_user).
 func execute_sequential_chat(text_input: String, turn_token: int, promoted: bool = false) -> void:
 	if text_input.is_empty(): return
-	ensure_chat_open()
+	if not promoted:
+		ensure_chat_open()
 	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 	var last_msg = history.HistoryItemList.back() if not history.HistoryItemList.is_empty() else null
 	# Check if we need to do chain of messages
@@ -3951,9 +3954,10 @@ var _inputs: Array[String] = []
 var _parallel_run: ChatParallelRun = null
 
 
-func execute_parallel_chat(text_input: String, turn_token: int) -> void:
+func execute_parallel_chat(text_input: String, turn_token: int, promoted: bool = false) -> void:
 	if text_input.is_empty(): return
-	ensure_chat_open()
+	if not promoted:
+		ensure_chat_open()
 	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 	var run: = ChatParallelRun.new()
 	run.history = history
