@@ -582,6 +582,7 @@ func open_project_given_path(project_path: String) -> int:
 		return ERR_FILE_NOT_FOUND
 	
 	var json: Variant = JSON.parse_string(proj_file.get_as_text())
+	proj_file.close()
 	
 	if not json is Dictionary:
 		push_error("Couldn't parse the project file at %s" % project_path)
