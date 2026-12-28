@@ -132,7 +132,9 @@ func _run() -> void:
 	check("schema contention begins from a stable quiescent helper",
 		contention_quiescent)
 	var generation_before: int = validator_client._generation if validator_client else -1
-	var handles_before: int = validator_client._handles.size() if validator_client else -1
+	var temporary_handles_before: int = -1
+	if validator_client != null:
+		temporary_handles_before = validator_client._handles.size() - validator_client._cached_schemas.size()
 	for wave in range(9):
 		var wave_results: Array = []
 		for index in range(40):
@@ -165,26 +167,32 @@ func _run() -> void:
 	var after_contention: Dictionary = await SchemaRuntime.validate(
 		{"type": "object"}, {"still": "usable"})
 	await process_frame
+	var kept_handles: Array = validator_client._cached_schemas.values() if validator_client else []
+	var temporary_handles_after: int = -1
+	if validator_client != null:
+		temporary_handles_after = validator_client._handles.size() - kept_handles.size()
 	var lifecycle_restored: bool = validator_client != null \
 		and validator_client._pending.is_empty() \
 		and SchemaRuntime._active == 0 and WireAdapter._active_validations == 0 \
 		and validator_client._generation == generation_before \
-		and validator_client._handles.size() == handles_before
+		and kept_handles.size() <= 64 \
+		and kept_handles.all(func(handle: Variant) -> bool: return handle in validator_client._handles) \
+		and temporary_handles_after == temporary_handles_before
 	var contention_ok: bool = schema_results.size() == 360 and queue_rejections == 72 \
 		and unexpected_schema_failures == 0 and after_contention.get("ok", false) \
 		and lifecycle_restored
 	if not contention_ok:
 		print(("SCHEMA_CONTENTION_DIAGNOSTIC results=%d queue_rejections=%d " \
 			+ "unexpected=%d schema_active=%d wire_active=%d generation=%d->%d " \
-			+ "handles=%d->%d pending=%d waves=%s failures=%s final=%s") % [
+			+ "temporary_handles=%d->%d kept=%d pending=%d waves=%s failures=%s final=%s") % [
 			schema_results.size(), queue_rejections, unexpected_schema_failures,
 			SchemaRuntime._active, WireAdapter._active_validations, generation_before,
 			validator_client._generation if validator_client else -1,
-			handles_before, validator_client._handles.size() if validator_client else -1,
+			temporary_handles_before, temporary_handles_after, kept_handles.size(),
 			validator_client._pending.size() if validator_client else -1,
 			JSON.stringify(schema_wave_counts), JSON.stringify(schema_failure_histogram),
 			JSON.stringify(after_contention)])
-	check("concurrent schema operations stay bounded and release every native handle",
+	check("concurrent schema operations stay bounded and release temporary native handles",
 		contention_ok)
 	var valid_output = await registry.handle_tool_call_outcome("minerva_probe_valid_output", {})
 	var valid_array_output = await registry.handle_tool_call_outcome(

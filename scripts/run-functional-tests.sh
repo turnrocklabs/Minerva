@@ -136,6 +136,7 @@ HERMETIC_TESTS=(
 	test/test_docket_attach_lifecycle.gd
 	test/test_docket_attach_health_recovery.gd
 	test/test_docket_policy_unreachable.gd
+	test/test_docket_policy_owner.gd
 	test/test_session_handover.gd
 	test/test_terminal_session.gd
 	test/test_agent_container_foreground.gd
@@ -293,8 +294,19 @@ for t in "${tests[@]}"; do
 		rc=$?
 	else
 		log_file=$(mktemp)
-		{ "$GODOT" --headless --path "$REPO_ROOT/src" --script "$t" --check-only &&
-			"$GODOT" "${GODOT_DISPLAY_MODE[@]}" --path "$REPO_ROOT/src" --script "$t"; } 2>&1 | tee "$log_file"
+		{
+			if [[ "$t" == test/test_docket_policy_owner.gd ]]; then
+				(
+					MINERVA_TEST_PROFILE_ROOT=$(mktemp -d "$MINERVA_FUNCTIONAL_PROFILE_ROOT/policy-owner.XXXXXX") &&
+					seed_test_profile "$MINERVA_TEST_PROFILE_ROOT" &&
+					"$GODOT" "${GODOT_DISPLAY_MODE[@]}" --path "$REPO_ROOT/src" \
+						res://test/helpers/docket_owner_scene.tscn -- policy_owner
+				)
+			else
+				"$GODOT" --headless --path "$REPO_ROOT/src" --script "$t" --check-only &&
+					"$GODOT" "${GODOT_DISPLAY_MODE[@]}" --path "$REPO_ROOT/src" --script "$t"
+			fi
+		} 2>&1 | tee "$log_file"
 		rc=${PIPESTATUS[0]}
 		if grep -q 'SCRIPT ERROR:' "$log_file"; then rc=1; fi
 		# Windows output may end lines in CR.
