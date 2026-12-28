@@ -715,8 +715,8 @@ func _receive_panel_tool_catalog(payload: Dictionary) -> void:
 	for tool: Variant in tools:
 		if not tool is String:
 			return
-		var name: String = tool
-		names.append(name)
+		var tool_name: String = tool
+		names.append(tool_name)
 	_panel_tool_catalog_revision = catalog_revision
 	_registered_panel_tools = names
 
