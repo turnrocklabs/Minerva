@@ -617,8 +617,8 @@ func _doc_write(args: Dictionary) -> Dictionary:
 			#  2. Plain text → wrapped as {"source": text}, the convention used
 			#     by paired-DSL plugins (e.g. cad). Lets the LLM pass raw DSL
 			#     without having to JSON-stringify it.
-			var editor2 = t.editor
-			if editor2.plugin_scene_root == null:
+			var editor2 := t.editor as Editor
+			if editor2 == null or editor2.plugin_scene_root == null:
 				return _err("plugin_scene_root_missing: editor '%s' has no mounted plugin scene" % t.editor_name)
 			var doc: Dictionary = {}
 			var trimmed := text.strip_edges()
@@ -635,6 +635,7 @@ func _doc_write(args: Dictionary) -> Dictionary:
 			var ok2: bool = PluginScenePanelHost.invoke_load(editor2.plugin_scene_root, doc)
 			if not ok2:
 				return _err("plugin_scene_load_request_failed: scene did not implement _on_panel_load_request")
+			editor2.mark_plugin_scene_changed()
 			return _ok({
 				"version": 0,
 				"dirty": true,
