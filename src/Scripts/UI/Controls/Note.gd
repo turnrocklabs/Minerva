@@ -211,6 +211,16 @@ func _ready() -> void:
 	_link_button.get_popup().id_pressed.connect(_on_link_menu_id_pressed)
 	_link_button.about_to_popup.connect(_rebuild_link_menu)
 	_update_link_button_label()
+	changed.connect(_mark_project_note_edited)
+
+
+func _mark_project_note_edited(property: StringName = &"") -> void:
+	if property != &"title" and property != &"content":
+		return
+	for container: NotesContainer in [SingletonObject.notes_container, SingletonObject.agent_notes_container]:
+		if is_instance_valid(container) and container.is_ancestor_of(self):
+			SingletonObject.save_state(false)
+			return
 
 
 static func create_text_note(note_title: String, content: String, note_uuid: String = "", register: = true) -> Note:
