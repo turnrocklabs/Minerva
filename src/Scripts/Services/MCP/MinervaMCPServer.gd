@@ -448,6 +448,9 @@ func _execute_canonical_tool(tool_name: String, arguments: Dictionary, context: 
 
 	# Policy reload tool — handled before policy check
 	if tool_name == "minerva_policy_reload":
+		var host: DocketHost = SingletonObject.docket_host
+		if host != null:
+			host.clear_skill_catalog()
 		policy_engine.reload()
 		var unread := await policy_engine.refresh()
 		if not unread.is_empty():

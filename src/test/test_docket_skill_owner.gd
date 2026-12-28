@@ -467,6 +467,7 @@ func _test_skill_contract() -> void:
 	check("a local skill is served by SkillManager", local_got.get("success") == true
 		and local_got.get("instructions", "") == "local instructions", str(local_got))
 
+	await _call("minerva_policy_reload", {})
 	_store.failing_types = ["skill"]
 	var unlisted := await _call("minerva_list_skills", {})
 	var unread := await _call("minerva_get_skill", {"skill_id": FULL})

@@ -44,6 +44,7 @@ const SESSION_PATH := "user://docket_host_session.json"
 const SESSION_VERSION := 1
 const PROMPT_SETTLE_TIMEOUT_MSEC: int = 5000
 const PROMPT_REVALIDATIONS: int = 3
+const SKILL_CATALOG_MAX_AGE_MSEC := 60000
 const PROMPT_SESSION_CHANGED_ERROR: String = "Docket's projects changed while the prompt was read; send again"
 ## Where the embedded Docket kept it; read (once, when there is no session
 ## file yet), never written, as it holds a person's other preferences too.
@@ -121,6 +122,10 @@ var _seed_paths := PackedStringArray()
 # policy or skill read that overlaps one is not trusted.
 var _changes := 0
 var _policy_health_revision := 0
+var _skill_catalog_result: Dictionary = {}
+var _skill_catalog_source: Array = []
+var _skill_catalog_started_msec := 0
+var _skill_catalog_read := 0
 
 
 ## Takes up the Docket plugin through `plugin_manager`.
@@ -180,6 +185,8 @@ static func secrets_refusal(detail: String = "") -> String:
 
 ## Policy status is internal UI state; it never changes Docket's lifecycle.
 func set_policy_unenforced_reason(reason: String) -> void:
+	if not reason.is_empty():
+		clear_skill_catalog()
 	var changed: bool = policy_unenforced_reason != reason
 	policy_unenforced_reason = reason
 	_render_problems()
@@ -474,18 +481,46 @@ func write_policy_observation(rule_id: String, text: String) -> String:
 	return str(written.error) if written.has("error") else ""
 
 
-## The active skills of every open project (the master, personal.dct and the
-## session's), read afresh in full: {status: "ok", skills: [skill records,
-## see skill_record]} (none is a successful empty read) or {status: "error",
-## code, message, project?}.
+## The active skills of every open project. Reuse a complete catalog for up
+## to 60 seconds while the Docket source still matches. Individual lookups
+## always read afresh.
 func skill_catalog() -> Dictionary:
+	var source := _current_skill_catalog_source()
+	var started_msec := Time.get_ticks_msec()
+	if not _skill_catalog_result.is_empty() and source == _skill_catalog_source \
+			and started_msec - _skill_catalog_started_msec < SKILL_CATALOG_MAX_AGE_MSEC:
+		return _skill_catalog_result.duplicate(true)
+	clear_skill_catalog()
+	var read_number := _skill_catalog_read
 	var read := await _read_skills(true)
 	if read.status != "ok":
 		return read
 	var skills := []
 	for found in read.found:
 		skills.append_array(found.skills)
-	return {"status": "ok", "skills": skills}
+	var result := {"status": "ok", "skills": skills}
+	if read_number == _skill_catalog_read and not source.is_empty() \
+			and source == _current_skill_catalog_source() \
+			and Time.get_ticks_msec() - started_msec < SKILL_CATALOG_MAX_AGE_MSEC:
+		_skill_catalog_result = result.duplicate(true)
+		_skill_catalog_source = source
+		_skill_catalog_started_msec = started_msec
+	return result
+
+
+func clear_skill_catalog() -> void:
+	_skill_catalog_result = {}
+	_skill_catalog_source = []
+	_skill_catalog_read += 1
+
+
+func _current_skill_catalog_source() -> Array:
+	var source := policy_read_source()
+	if _changing or source.is_empty():
+		return []
+	var openings := _layer_openings(projects)
+	openings.sort()
+	return [source, _session_changes, openings]
 
 
 ## The one skill `selector` names, read afresh in full, in any status:
