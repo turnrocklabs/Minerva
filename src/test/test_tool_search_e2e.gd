@@ -25,7 +25,7 @@ func generate_content(_prompt: Array[Variant], _params: Dictionary = {}) -> BotR
 		2:
 			response.tool_calls.assign([
 				_search("browse-names", {"names": ["minerva_create_note_tab"], "activate": false}),
-				_search("ranking", {"query": "create_note", "category": "notes", "activate": false}),
+				_search("ranking", {"query": "create_note", "names": [], "category": "notes", "activate": false}),
 				_search("wake", {"query": "wake", "activate": false}),
 				_search("invalid", {"category": "e2e_missing_category"}),
 				_search("explicit-categories", {"category": "notes", "include_categories": true, "activate": false}),

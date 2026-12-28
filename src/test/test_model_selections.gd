@@ -216,6 +216,21 @@ func check_controls_and_requests() -> void:
 	gen.save_model(chatgpt, {})
 	await chatgpt.generate_content([])
 	check("untouched unconfigured ChatGPT request has no reasoning effort", not chatgpt.captured.get("reasoning", {}).has("effort"))
+	var fixture_tools: Array[Dictionary] = [
+		{"name": "first_fixture_tool", "input_schema": {"type": "object", "properties": {"note": {"type": "string"}}}},
+		{"name": "second_fixture_tool", "input_schema": {"type": "object", "properties": {}}},
+	]
+	chatgpt.set_tools(fixture_tools)
+	await chatgpt.generate_content([])
+	var function_modes: Dictionary = {}
+	for tool: Dictionary in chatgpt.captured.get("tools", []):
+		if tool.get("type", "") == "function":
+			function_modes[tool.get("name", "")] = tool.get("strict")
+	check("every ChatGPT function tool opts out of strict mode", function_modes.size() == 2
+		and is_same(function_modes.get("first_fixture_tool"), false)
+		and is_same(function_modes.get("second_fixture_tool"), false))
+	var no_tools: Array[Dictionary] = []
+	chatgpt.set_tools(no_tools)
 	chatgpt.reasoning_effort = "medium"
 	await chatgpt.generate_content([])
 	check("configured ChatGPT default may reach the native request", chatgpt.captured.get("reasoning", {}).get("effort") == "medium")

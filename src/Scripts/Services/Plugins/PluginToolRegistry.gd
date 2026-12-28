@@ -748,21 +748,23 @@ func _annotation_host_registry():
 func _prepare_panel_call(plugin_id: String, tool_name: String,
 		arguments: Dictionary) -> Dictionary:
 	var args := arguments
-	if args.has("document_id") or args.has("view_id"):
+	var by_handle := not str(arguments.get("document_id", "")).is_empty() \
+		or not str(arguments.get("view_id", "")).is_empty()
+	if arguments.has("document_id") or arguments.has("view_id"):
+		# The native schema and handler receive the canonical editor name only.
+		args = arguments.duplicate(true)
+		args.erase("document_id")
+		args.erase("view_id")
+	if by_handle:
 		if not str(args.get("editor_name", "")).is_empty():
 			return {"ok": false, "error_result": {
 				"error": "use document_id/view_id or editor_name, not both"}}
 		var pane = SingletonObject.editor_pane
 		var views: Array = pane.get_open_editors() if pane != null else []
 		var located := DocumentIdentity.resolve(
-			args, views, _resolve_scene_panel_broker(), plugin_id)
+			arguments, views, _resolve_scene_panel_broker(), plugin_id)
 		if not located.ok:
 			return {"ok": false, "error_result": located}
-		args = args.duplicate(true)
-		# Routing aliases have been consumed into the canonical panel identity;
-		# native schemas and handlers receive one locator form.
-		args.erase("document_id")
-		args.erase("view_id")
 		args["editor_name"] = str(located.editor.plugin_panel_key)
 	var editor_name := str(args.get("editor_name", ""))
 	if editor_name.is_empty():

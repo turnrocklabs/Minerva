@@ -117,8 +117,8 @@ static func resolve_html_panel(args: Dictionary, editors: Array[Editor],
 	var title := str(args.get("editor_name", ""))
 	var view_id := str(args.get("view_id", ""))
 	var document_id := str(args.get("document_id", ""))
-	var by_handle := args.has("view_id") or args.has("document_id")
-	if by_handle and (not title.is_empty() or (view_id.is_empty() and document_id.is_empty())):
+	var by_handle := not view_id.is_empty() or not document_id.is_empty()
+	if by_handle and not title.is_empty():
 		return {}
 	if not by_handle and title.is_empty():
 		return {}

@@ -82,6 +82,7 @@ func format_tools_for_request() -> Array:
 	for tool in available_tools:
 		formatted.append({
 			"type": "function",
+			"strict": false,
 			"name": tool.get("name", ""),
 			"description": tool.get("description", ""),
 			"parameters": tool.get("input_schema", {"type": "object", "properties": {}})

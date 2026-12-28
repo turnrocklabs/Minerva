@@ -829,7 +829,8 @@ func _tool_search(arguments: Dictionary, context: ExecutionContext = null) -> Di
 		if matches.size() != 1:
 			return {"success": false, "error": "Plugin must match one installed id or display name", "plugins": plugins}
 		plugin_id = str(matches[0].id)
-	var named: bool = arguments.has("names")
+	var names: Variant = arguments.get("names", [])
+	var named: bool = not (names is Array and names.is_empty())
 	var include_categories: bool = arguments.get("include_categories", false) or (
 		not named and (query.is_empty() or query == "*") and category.is_empty() and plugin_query.is_empty())
 	if named:
