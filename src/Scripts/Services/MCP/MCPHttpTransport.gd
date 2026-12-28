@@ -46,10 +46,12 @@ func configure_custom(url: String) -> void:
 	profile = Profile.custom(generation)
 	profile.protocol_version = "2025-06-18"
 
-func cancel_active() -> void:
-	var previous := _active.values()
-	_active.clear()
-	for request in previous:
+func cancel_active(history_id: String = "") -> void:
+	for request: Request in _active.values():
+		var owner := request.caller_chat_id
+		if not history_id.is_empty() and not owner.is_empty() and owner != history_id:
+			continue
+		_active.erase(request.get_instance_id())
 		request.cancel()
 
 
@@ -298,6 +300,8 @@ func _send(message: Dictionary, version: String, schema: Variant, timeout: float
 	var owner := generation
 	var expires := Time.get_ticks_msec() + int(ceil(timeout * 1000.0))
 	var request = Request.new()
+	if context != null:
+		request.caller_chat_id = context.caller_chat_id
 	request.threaded_docket = threaded_docket
 	_active[request.get_instance_id()] = request
 	request.request_notification.connect(_on_request_notification.bind(owner, request.get_instance_id()))

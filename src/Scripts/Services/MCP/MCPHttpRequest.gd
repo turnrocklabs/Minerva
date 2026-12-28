@@ -18,6 +18,7 @@ var submitted := false
 var status := 0
 var response_headers := PackedStringArray()
 var threaded_docket := false
+var caller_chat_id := ""
 var _docket_post: DocketPost
 var _context: MCPExecutionContext = null
 var _subscription_mode := false

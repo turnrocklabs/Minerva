@@ -144,16 +144,15 @@ func _init(name: String = "", url: String = "", type: TransportType = TransportT
 	server_name = name
 	base_url = url
 	transport = type
-	# Connect to global stop signal - MCP connections are shared, so cancel on any stop
+	# Shared MCP connections listen for chat Stop signals.
 	if SingletonObject:
 		SingletonObject.stop_all_requests.connect(_on_stop_all_requests)
 	_catalog_watch.refresh_requested.connect(_on_catalog_watch_refresh)
 	_catalog_watch.stopped.connect(_on_catalog_watch_protocol_stopped)
 
 
-## Handle stop signal - MCP connections cancel on any stop request
-func _on_stop_all_requests(_history_id: String) -> void:
-	cancel_active_requests()
+func _on_stop_all_requests(history_id: String) -> void:
+	cancel_active_requests(history_id)
 
 
 ## Configure STDIO transport with command and arguments
@@ -301,15 +300,18 @@ func disconnect_from_server() -> Dictionary:
 	return {"ok": true}
 
 
-## Cancel all active HTTP requests (called when user presses stop)
-func cancel_active_requests() -> void:
+## Keep other chats' requests active when a chat stops. Unowned calls still stop.
+func cancel_active_requests(history_id: String = "") -> void:
 	if _http_transport != null:
-		_http_transport.cancel_active()
+		_http_transport.cancel_active(history_id)
 	if transport == TransportType.STDIO:
 		var pending_requests: Array = _pending.values()
 		for pending_value: Variant in pending_requests:
 			var pending: _PendingRequest = pending_value
 			if pending.context != null:
+				var owner := pending.context.caller_chat_id
+				if not history_id.is_empty() and not owner.is_empty() and owner != history_id:
+					continue
 				pending.context.cancel()
 			elif _pending.has(Protocol.request_id_key(pending.request_id)):
 				if protocol_profile.era == Profile.Era.MODERN_2026_07_28:
