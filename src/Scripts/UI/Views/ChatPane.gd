@@ -89,10 +89,17 @@ const PROMPT_REFUSAL_KEY := "docket_prompt_refusal"
 ## not be read. Loads "agentic-base" from Docket (the master's, overridden by
 ## the session's projects'), falls back to hardcoded when Docket defines none.
 ## Skills provide all domain-specific guidance — the base prompt just bootstraps.
-func _build_agent_system_prompt(history = null) -> Dictionary:
-	var base := await _docket_base_prompt()
-	if base.has("error"):
-		return base
+func _build_agent_system_prompt(history = null, turn_token: int = -1) -> Dictionary:
+	var report: ChatEventPayloads.TurnReport
+	if history != null and turn_token >= 0:
+		report = _turn_report(history, turn_token)
+	var base: Dictionary = report.docket_base_prompt if report != null else {}
+	if base.is_empty():
+		base = await _docket_base_prompt()
+		if base.has("error"):
+			return base
+		if report != null and _turn_report(history, turn_token) == report:
+			report.docket_base_prompt = base
 	var prompt: String = base.prompt if not str(base.prompt).is_empty() else AGENT_SYSTEM_PROMPT_FALLBACK
 
 	# Inject skill instructions from active Minerva skills (note-based)
@@ -1958,7 +1965,7 @@ func create_prompt(append_item: ChatHistoryItem = null, refresh_detached: = true
 				if not history.AgenticSystemPrompt.is_empty():
 					effective_system_prompt = history.AgenticSystemPrompt
 				else:
-					var built := await _build_agent_system_prompt(history)
+					var built := await _build_agent_system_prompt(history, turn_token)
 					if turn_token >= 0 and _turn_stopped(history, turn_token):
 						return []
 					if built.has("error"):

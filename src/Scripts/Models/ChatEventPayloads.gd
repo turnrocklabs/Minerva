@@ -27,6 +27,8 @@ static var _tool_block_marker := RegEx.create_from_string(r"\{\{TOOL_BLOCK:\d+\}
 class TurnReport:
 	var token: int
 	var tool_loop_tracker := preload("res://Scripts/Services/MCP/MCPLoopTracker.gd").new()
+	## A complete Docket prompt read for this turn, including a successful empty prompt.
+	var docket_base_prompt: Dictionary = {}
 	## Provider-wrapped pictures from Graphics, for this turn's next continuation.
 	var graphics_pictures: Array[Variant] = []
 	## The assistant reply this turn produced; null when it produced none.
