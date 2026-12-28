@@ -189,10 +189,11 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 		request_body["tools"] = format_tools_for_request()
 
 	request_body.merge(additional_params)
-	if supports_parallel_tool_calls:
+	request_body.erase("parallel_tool_calls")
+	var raw_tools: Variant = request_body.get("tools")
+	var request_tools: Array = raw_tools if raw_tools is Array else []
+	if supports_parallel_tool_calls and not request_tools.is_empty():
 		request_body["parallel_tool_calls"] = true
-	else:
-		request_body.erase("parallel_tool_calls")
 
 	var body_str := JSON.stringify(request_body)
 	var url := "%s%s" % [CHATGPT_BASE_URL, CODEX_ENDPOINT]

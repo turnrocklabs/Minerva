@@ -74,7 +74,7 @@ const AGENT_TOOL_WINDOW_LENGTH: int = 4000
 const AGENT_NOTE_READER: String = "minerva_read_agent_note"
 const AGENT_NOTE_RECOVERY_TOOLS: Array[String] = [AGENT_NOTE_READER]
 const AGENT_FLOATING_SUMMARY_PROMPT_LENGTH: int = 1200
-const AGENT_TOOL_CALL_ORDER := "Send independent tool calls in one reply, and keep calls that depend on each other or change the same thing in order."
+const AGENT_TOOL_CALL_ORDER := "Send independent tool calls in one reply. Wait for a call's result before you send another call that depends on it or changes the same thing."
 
 ## Base agent system prompt - tool-specific sections added dynamically
 ## Built-in fallback — used when Docket defines no "agentic-base" prompt.
