@@ -58,6 +58,10 @@ func register_tools() -> void:
 				"group": {
 					"type": "string",
 					"description": "Chat group to create this chat in — a group id or an exact group name from minerva_list_chat_groups. Omit to inherit the chats pane's currently selected group."
+				},
+				"show": {
+					"type": "boolean",
+					"description": "Show and select the newly created chat. Defaults to false. The reply reports whether the chat was shown."
 				}
 			},
 			"required": ["name"]
@@ -575,7 +579,7 @@ func _create_chat(args: Dictionary, context: ExecutionContext = null) -> Diction
 				return {"success": true, "already_existed": true, "chat_id": existing.HistoryId, "name": existing.HistoryName}
 
 	# Get the chat pane
-	var chat_pane = SingletonObject.Chats
+	var chat_pane := SingletonObject.Chats
 	if not chat_pane:
 		return MCPToolUtils.error("Chat pane not available")
 
@@ -600,17 +604,16 @@ func _create_chat(args: Dictionary, context: ExecutionContext = null) -> Diction
 			return MCPToolUtils.error("Unknown chat group: %s (use minerva_list_chat_groups)" % requested_group)
 		history.ChatGroupId = resolved_group
 
-	# Add to chat list and render
+	var show_chat: bool = args.get("show", false) == true
+	if show_chat and chat_pane.get_active_group_id() == ChatGroupRegistry.VIEW_DELETED:
+		chat_pane.set_active_group(ChatGroupRegistry.VIEW_ALL)
 	SingletonObject.ChatList.append(history)
 	chat_pane.render_history(history)
-
-	# Don't switch tabs - keep focus on the requesting chat to avoid breaking agent loops
-	# The user can manually switch if they want to see the new chat
 
 	var provider_display = provider_obj.model_name if "model_name" in provider_obj else "unknown"
 	print("[MCPChatTools] Created chat '%s' with id: %s (model: %s)" % [history.HistoryName, history.HistoryId, provider_display])
 
-	return {
+	var result := {
 		"success": true,
 		"chat_id": history.HistoryId,
 		"name": history.HistoryName,
@@ -619,6 +622,9 @@ func _create_chat(args: Dictionary, context: ExecutionContext = null) -> Diction
 		"group": SingletonObject.chat_groups.get_name(history.ChatGroupId),
 		"message": "Chat created. Use the chat_id value (not the name) for subsequent operations."
 	}
+	if show_chat:
+		result["shown"] = chat_pane.show_new_chat(history)
+	return result
 
 
 func _set_chat_model(args: Dictionary) -> Dictionary:

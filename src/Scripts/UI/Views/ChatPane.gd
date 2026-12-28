@@ -1926,6 +1926,25 @@ func _create_visible_chat() -> void:
 	_on_new_chat()
 	_apply_tab_filters()
 
+
+func show_new_chat(history: ChatHistory) -> bool:
+	var tab_index := SingletonObject.ChatList.find(history)
+	if tab_index < 0 or tab_index >= get_tab_count():
+		return false
+	if not _tab_should_be_visible(history):
+		set_active_group(ChatGroupRegistry.VIEW_ALL)
+	var main_ui := SingletonObject.main_ui
+	if main_ui == null or SingletonObject.chat == null:
+		return false
+	main_ui.set_chat_pane_visible(true)
+	if SingletonObject.chat.get_current_service_type() != ServiceHistory.ServiceType.CHAT:
+		SingletonObject.chat._switch_to_service_type(ServiceHistory.ServiceType.CHAT)
+	_apply_tab_filters()
+	if is_tab_hidden(tab_index) or not is_visible_in_tree():
+		return false
+	current_tab = tab_index
+	return current_tab == tab_index
+
 ## Generates the full turn prompt using the history of the active chat and the selected provider.
 ## `append_item` will be present in the prompt, but WON'T be added to chat history inside this function.[br]
 ## If [param refresh_detached] is `true`, [method NotesContainer.to_prompt] will regenerate the editor notes.[br]

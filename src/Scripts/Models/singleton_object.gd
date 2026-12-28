@@ -2087,7 +2087,8 @@ func _editor_type_to_string(t: int) -> String:
 
 #region Common UI Tasks
 
-@onready var main_ui = $"/root/RootControl/VBoxRoot/VSplitContainer/MainUI"
+const MainUIScript = preload("res://Scripts/UI/Controls/MainUI.gd")
+@onready var main_ui := get_node_or_null("/root/RootControl/VBoxRoot/VSplitContainer/MainUI") as MainUIScript
 
 ###
 # Create a common error display system that will popup an error and show
