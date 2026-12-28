@@ -587,7 +587,8 @@ func _handle_plugin_marketplace_detail(args: Dictionary) -> Dictionary:
 		var detail := MarketplaceClient.describe_entry(entry, _installed_version(id))
 		detail["ok"] = true
 		if detail.available_here:
-			detail["download_url"] = entry.downloads[detail.this_platform]
+			var downloads: Dictionary = entry.get("downloads", {})
+			detail["download_url"] = downloads[MarketplaceClient.download_target(downloads)]
 		var queue = _get_plugin_manager().install_queue if _get_plugin_manager() != null else null
 		var job = queue.job_for(id) if queue != null else null
 		if job != null:
