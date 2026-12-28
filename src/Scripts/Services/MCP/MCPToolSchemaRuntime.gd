@@ -26,11 +26,12 @@ static func validate(schema: Variant, value: Variant) -> Dictionary:
 	var encoded := JsonSerialization.encode(schema)
 	if not encoded.get("ok", false):
 		return encoded
-	var client := WireAdapter.validator_client() as JSONSchemaValidatorClient
-	if client == null:
+	var candidate: Variant = WireAdapter.validator_client()
+	if not candidate is JSONSchemaValidatorClient:
 		return _failure("validator_unavailable", "JSON Schema validator is unavailable")
+	var client: JSONSchemaValidatorClient = candidate
 	_active += 1
-	var result: Dictionary = await client.validate_cached_value(encoded.raw, value)
+	var result := await client.validate_cached_value(str(encoded.raw), value)
 	_active -= 1
 	if not result.get("ok", false):
 		return result

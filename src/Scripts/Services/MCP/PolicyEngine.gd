@@ -118,9 +118,11 @@ static func _read_source(host: Variant) -> Array:
 
 
 func _schedule_background_refresh(host: Variant, delay: float) -> void:
-	var owner := host as Node
 	if _background_scheduled or Time.get_ticks_msec() - _last_admission_msec >= REFRESH_ACTIVITY_MSEC \
-			or not is_instance_valid(owner) or not owner.is_inside_tree() or not owner.has_method("policy_read_source"):
+			or not is_instance_valid(host) or not host is Node:
+		return
+	var owner: Node = host
+	if not owner.is_inside_tree() or not owner.has_method("policy_read_source"):
 		return
 	_background_scheduled = true
 	var tree := owner.get_tree()
