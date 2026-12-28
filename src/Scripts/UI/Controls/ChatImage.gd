@@ -20,16 +20,17 @@ var _image_texture: ImageTexture
 	set(value):
 		image = value
 
-		# Example dimensions to fit the image within, modify these based on your editor window
-		var max_width = 1000  # Example max width
-		var max_height = 800  # Example max height
-		_resize_image_to_fit(max_width, max_height)
+		var display_image := image
+		var dimensions := image.get_size()
+		if dimensions.x > 1000 or dimensions.y > 800:
+			var fit := minf(1000.0 / dimensions.x, 800.0 / dimensions.y)
+			display_image = image.duplicate()
+			display_image.resize(maxi(1, int(dimensions.x * fit)), maxi(1, int(dimensions.y * fit)))
 
-		# Reuse existing texture if possible
 		if _image_texture:
-			_image_texture.set_image(image)
+			_image_texture.set_image(display_image)
 		else:
-			_image_texture = ImageTexture.create_from_image(image)
+			_image_texture = ImageTexture.create_from_image(display_image)
 		%TextureRect.texture = _image_texture
 
 		# Show the caption of the image as a tooltip
@@ -54,33 +55,12 @@ func _exit_tree() -> void:
 		%TextureRect.texture = null
 
 
-
-func _resize_image_to_fit(max_width: int, max_height: int):
-	# Get the original size of the image
-	var original_size = Vector2(image.get_width(), image.get_height())
-	
-	# Calculate the scaling factor to fit within the max dimensions
-	var scale_factor = min(max_width / original_size.x, max_height / original_size.y)
-	
-	# Resize only if the image is larger than the max dimensions
-	if scale_factor < 1.0:
-		var new_size = original_size * scale_factor
-		image.resize(new_size.x, new_size.y)
-		# Update the texture (reuse existing)
-		if _image_texture:
-			_image_texture.set_image(image)
-		else:
-			_image_texture = ImageTexture.create_from_image(image)
-		%TextureRect.texture = _image_texture
-
-
 static func create(image_: Image, image_index: int = 0, memory_item_UUID: String = "") -> ChatImage:
 	var node: ChatImage = _scene.instantiate()
 	node.image = image_
 	if memory_item_UUID != "":
 		node.linked_memory_item = memory_item_UUID
 		node.dict_index = str(image_index)
-	node._resize_image_to_fit(1000, 800)  # Use the same dimensions here
 	return node
 
 func _on_save_button_pressed():
