@@ -68,6 +68,9 @@ func reload() -> void:
 	_compiled_from = ""
 	_cache_source = []
 	_invalidation += 1
+	var host: Variant = _get_docket_host()
+	if host is DocketHost:
+		host.clear_skill_catalog()
 
 
 ## Brings the rules up to date with their owner: "" when they are, else why
