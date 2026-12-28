@@ -1093,8 +1093,9 @@ func open_standalone_plugin_panel(plugin_id: String, panel_name: String, tab_tit
 	if plugin_webview_broker:
 		plugin_webview_broker.register_plugin_panel(plugin_id, panel_name)
 
+	var declared: bool = panel.declared
 	var editor: Editor = editor_pane.add_plugin_panel_editor(plugin_id, panel_name, html, tab_title,
-		plugin_webview_broker, null, bool(panel.declared))
+		plugin_webview_broker, null, declared)
 	if editor == null:
 		return {"error": "Could not create an editor tab for panel '%s'" % panel_name}
 	var webview: CefWebViewEditor = editor.webview_editor
