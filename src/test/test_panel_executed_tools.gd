@@ -452,9 +452,31 @@ func test_editor_not_found_lists_known_editors() -> void:
 
 func test_panel_not_owned() -> void:
 	print("test_panel_not_owned:")
-	# Plugin B's panel tool aimed at plugin A's panel.
+	# This HTML tab is visible to the registry but absent from the scene broker.
+	var editor_script = load("res://Scripts/UI/Controls/Editor.gd")
+	var editor = editor_script.new()
+	editor.type = editor_script.Type.WEBVIEW
+	var host = root.get_node("SingletonObject")
+	var previous_pane = host.editor_pane
+	var pane = load("res://Scripts/UI/Views/EditorPane.gd").new()
+	var tabs := TabContainer.new()
+	pane.Tabs = tabs
+	pane.add_child(tabs)
+	tabs.add_child(editor)
+	host.editor_pane = pane
+	editor.tab_title = "PanelA HTML"
+	host.editor_pane = previous_pane
+	var webview = load("res://Scripts/UI/Controls/WebViewEditor/CefWebViewEditor.gd").new()
+	webview.plugin_id = "pxa"
+	editor.add_child(webview)
+	editor.webview_editor = webview
+	var editors := Array([editor], TYPE_OBJECT, &"Control", editor_script)
+	_registry.open_editors = func() -> Array: return editors
+	# Plugin B's panel tool aimed at plugin A's HTML tab.
 	var result: Dictionary = await _registry.handle_tool_call(
-			"minerva_pxb_panel_probe", {"editor_name": "PanelA"})
+			"minerva_pxb_panel_probe", {"editor_name": editor.tab_title, "view_id": "", "document_id": ""})
+	_registry.open_editors = Callable()
+	pane.free()
 	check("cross-plugin panel access yields panel_not_owned",
 			result.get("error_code", "") == "panel_not_owned", str(result))
 	check("error reports the actual owner",

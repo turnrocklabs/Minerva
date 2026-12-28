@@ -69,10 +69,9 @@ func _init() -> void:
 	# schema validator: the routing oracle must not depend on that baseline gap.
 	var registry = load("res://Scripts/Services/Plugins/PluginToolRegistry.gd").new()
 	registry.scene_panel_broker = broker
-	var call: Dictionary = registry._prepare_panel_call("probe", "echo",
-		{"editor_name": "Probe", "view_id": "", "document_id": ""})
+	var call: Dictionary = registry._prepare_panel_call("probe", "echo", {"editor_name": "Probe"})
 	check(call.ok and call.panel == panel, "panel dispatcher uses shared resolution")
-	var reply: Dictionary = call.panel.handle_tool("echo", call.args) if call.ok else {}
+	var reply: Dictionary = call.panel.handle_tool("echo", call.args)
 	check(reply == {"tool": "echo", "editor_name": "Probe"}, "routed fixture executes")
 	check(not registry._prepare_panel_call("other", "echo", {"editor_name": "Probe"}).ok,
 		"cross-plugin panel access fails closed")
