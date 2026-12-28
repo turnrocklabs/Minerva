@@ -89,7 +89,7 @@ const PROMPT_REFUSAL_KEY := "docket_prompt_refusal"
 ## not be read. Loads "agentic-base" from Docket (the master's, overridden by
 ## the session's projects'), falls back to hardcoded when Docket defines none.
 ## Skills provide all domain-specific guidance — the base prompt just bootstraps.
-func _build_agent_system_prompt(history = null, turn_token: int = -1) -> Dictionary:
+func _build_agent_system_prompt(history: ChatHistory = null, turn_token: int = -1) -> Dictionary:
 	var report: ChatEventPayloads.TurnReport
 	if history != null and turn_token >= 0:
 		report = _turn_report(history, turn_token)

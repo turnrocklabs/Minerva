@@ -165,7 +165,7 @@ func _accept_new_connections() -> void:
 
 
 func _process_connections() -> void:
-	for conn in _connections.duplicate():
+	for conn: MinervaMCPHttpConnection in _connections.duplicate():
 		if not _connections.has(conn):
 			continue
 		if _subscriptions.has(conn):
@@ -289,7 +289,7 @@ func _cleanup_stale_sessions() -> void:
 
 ## Handle a connection's request asynchronously and clean up when done.
 ## Called fire-and-forget from _process_connections so other connections aren't blocked.
-func _handle_connection_async(conn, request: Dictionary) -> void:
+func _handle_connection_async(conn: MinervaMCPHttpConnection, request: Dictionary) -> void:
 	await _handle_request(conn, request)
 	if _inflight_connections.has(conn):
 		_inflight_connections[conn] = false

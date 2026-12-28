@@ -98,13 +98,12 @@ func _refresh_rules(background: bool = false) -> Dictionary:
 			continue
 		if read.has("error"):
 			return _report_availability(host, str(read.error), read.get("unreachable", false))
-		if Time.get_ticks_msec() - read_started_msec > cache_max_age_msec:
-			return _report_availability(host, "Docket took too long to return current policies")
 		_read_taken = started
 		var fingerprint := JSON.stringify(read.items)
 		if fingerprint != _compiled_from:
 			_rules = _compile_all(read.items)
 			_compiled_from = fingerprint
+		# The read can decide the caller that awaited it even if it is too old to reuse.
 		_cache_source = source
 		_cache_read_started_msec = read_started_msec
 		return _report_availability(host, "")
@@ -119,11 +118,12 @@ static func _read_source(host: Variant) -> Array:
 
 
 func _schedule_background_refresh(host: Variant, delay: float) -> void:
+	var owner := host as Node
 	if _background_scheduled or Time.get_ticks_msec() - _last_admission_msec >= REFRESH_ACTIVITY_MSEC \
-			or not host is Node or not host.is_inside_tree() or not host.has_method("policy_read_source"):
+			or not is_instance_valid(owner) or not owner.is_inside_tree() or not owner.has_method("policy_read_source"):
 		return
 	_background_scheduled = true
-	var tree: SceneTree = host.get_tree()
+	var tree := owner.get_tree()
 	tree.create_timer(delay).timeout.connect(_refresh_while_active)
 
 

@@ -130,8 +130,9 @@ func start(plugin_manager) -> void:
 	_plugin_manager.plugin_stopped.connect(_on_plugin_gone)
 	_plugin_manager.plugin_crashed.connect(_on_plugin_gone)
 	_plugin_manager.backend_tool_called.connect(_on_backend_tool_called)
-	if _plugin_manager.has_signal("plugin_status_changed"):
-		_plugin_manager.plugin_status_changed.connect(_on_policy_connection_status)
+	var manager: Object = plugin_manager
+	if manager.has_signal("plugin_status_changed"):
+		manager.connect("plugin_status_changed", _on_policy_connection_status)
 	_plugin_manager.set_backend_tool_guard(PLUGIN_ID, _guard)
 	_set_state("unavailable")
 	if _plugin_manager.get_plugin_status(PLUGIN_ID).get("running", false) \

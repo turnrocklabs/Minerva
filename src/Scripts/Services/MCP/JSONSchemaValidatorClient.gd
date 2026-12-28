@@ -85,6 +85,7 @@ func start() -> Error:
 	_process = process
 	_set_startup_stage("native_start")
 	_generation += 1
+	_handles.clear()
 	_cached_schemas.clear()
 	var process_generation := _generation
 	if process is Node and process.get_parent() == null:
@@ -208,7 +209,7 @@ func validate_cached_value(schema_raw: String, value: Variant) -> Dictionary:
 			_cached_schemas[schema_raw] = handle
 	handle.cached_validations += 1
 	var encoded := JsonSerialization.encode(value)
-	var result := await validate_raw(handle, encoded.raw) if encoded.ok else encoded
+	var result := await validate_raw(handle, str(encoded.raw)) if encoded.ok else encoded
 	handle.cached_validations -= 1
 	if not cached:
 		var released := await release(handle)

@@ -13,7 +13,7 @@ var result: Dictionary = {}
 # HTTPClient owns header/trailer parsing. These receive postparse limits below;
 # the engine does not expose a preallocation cap for that parsing.
 var client := HTTPClient.new()
-var deadline = Deadline.new()
+var deadline := Deadline.new()
 var submitted := false
 var status := 0
 var response_headers := PackedStringArray()
@@ -134,13 +134,14 @@ func _execute_docket_post(host: String, port: int, path: String, headers: Packed
 	status = reply.status
 	response_headers = reply.headers
 	var content_type: String = reply.content_type
+	var response_body: PackedByteArray = reply.body
 	if not request.has("id") and status == 202:
 		_finish({"result": {}, "status": status})
 	elif content_type == "application/json":
-		await _frame(reply.body, request, false)
+		await _frame(response_body, request, false)
 	elif content_type == "text/event-stream":
-		var decoder = Decoder.new(false)
-		var frames: Array[PackedByteArray] = decoder.feed(reply.body)
+		var decoder := Decoder.new(false)
+		var frames := decoder.feed(response_body)
 		if not decoder.error.is_empty():
 			_finish({"error": decoder.error, "status": status})
 		for frame: PackedByteArray in frames:

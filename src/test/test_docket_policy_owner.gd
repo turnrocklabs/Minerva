@@ -349,7 +349,8 @@ func _test_policy_owner() -> void:
 	var engine: PolicyEngine = server.policy_engine
 	var original_interval := engine.refresh_interval_seconds
 	var original_age := engine.cache_max_age_msec
-	engine.refresh_interval_seconds = 0.12
+	# Expiry and overlapping admissions must be decided by their own reads.
+	engine.refresh_interval_seconds = 60.0
 
 	# The backend guard resolves defaults and checks a fresh opening before any write.
 	var own_master: Dictionary = connection.master.duplicate(true)
@@ -445,11 +446,13 @@ func _test_policy_owner() -> void:
 	status = await server.call_tool("minerva_policy_reload", {}, load(CONTEXT_PATH).create("test"))
 	var cached_refusal := await _governed_call()
 	connection.query_fails = true
+	var reads_before_expiry: int = connection.queries
 	await get_tree().create_timer(0.1).timeout
 	var unread := await _governed_call()
 	connection.query_fails = false
 	check("unreadable rules permit ordinary calls without policy fields",
 		status.get("success", false) and _refused_by(cached_refusal, "POL-1")
+		and connection.queries == reads_before_expiry + 1
 		and _ran(unread) and not host.policy_unenforced_reason.is_empty()
 		and str(host.problems).contains("policy unenforced"), str(unread))
 	connection.items.erase("POL-1")
@@ -458,10 +461,30 @@ func _test_policy_owner() -> void:
 	check("a successful policy refresh clears the internal indicator", status.get("success", false)
 		and host.policy_unenforced_reason.is_empty() and not str(host.problems).contains("policy unenforced"))
 
+	# A read overtaken by a newer one cannot allow what the newer one blocks.
+	engine.reload()
+	var first_query: int = connection.queries
+	connection.held[first_query] = true
+	var older: Array = []
+	(func(): older.append(await _governed_call())).call()
+	var first_asked := await _wait(func(): return connection.queries > first_query)
+	connection.items["POL-2"] = _policy("POL-2", "active")
+	var overtaking := await _governed_call()
+	connection.held.erase(first_query)
+	var older_answered := await _wait(func(): return older.size() == 1)
+	check("a call whose older read was overtaken is refused by the newer policy",
+		first_asked and older_answered and _refused_by(overtaking, "POL-2") and _refused_by(older[0], "POL-2"),
+		"newer=%s older=%s" % [overtaking, older])
+
 	# A policy added outside Minerva is picked up without a call, so the
 	# next admission can use the copy without asking Docket.
+	connection.items.erase("POL-2")
+	var background_engine := PolicyEngine.new()
+	background_engine.refresh_interval_seconds = 0.12
+	server.policy_engine = background_engine
+	await _governed_call()
 	connection.items["POL-2"] = _policy("POL-2", "active")
-	var refreshed := await _wait(func(): return engine.rule_count() == 1)
+	var refreshed := await _wait(func(): return background_engine.rule_count() == 1)
 	var reads_before_admission: int = connection.queries
 	var from_cache := await _governed_call()
 	check("a background refresh applies a new policy without a query during admission",
@@ -482,6 +505,7 @@ func _test_policy_owner() -> void:
 	check("a background answer for a dropped copy cannot undo a newer policy",
 		asked and _refused_by(newer, "POL-3") and connection.queries == reads_before_recheck + 1,
 		str(newer))
+	server.policy_engine = engine
 	engine.refresh_interval_seconds = original_interval
 
 	check("DocketHost wrote no session file for this owner",
