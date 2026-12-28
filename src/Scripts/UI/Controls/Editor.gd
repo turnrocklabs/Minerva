@@ -578,9 +578,6 @@ func capture_closed_tab_state() -> Dictionary:
 	if type == Type.PLUGIN_SCENE and not is_graphics_panel() and is_instance_valid(plugin_scene_root):
 		if plugin_scene_root.has_method("_on_panel_capture_live_state") or plugin_scene_root.has_method("_on_panel_save_request"):
 			panel_state = PluginScenePanelHost.invoke_capture_live_state(plugin_scene_root)
-		var paired := DocumentIdentity.buffer_for(self, SingletonObject.plugin_scene_panel_broker)
-		if paired != null:
-			state["paired_document_id"] = paired.document_id
 	state["panel_state"] = panel_state
 	return state
 
@@ -603,9 +600,6 @@ func restore_closed_tab(state: Dictionary) -> void:
 		_restore_closed_text(state)
 	elif type == Type.PLUGIN_SCENE:
 		_restore_closed_plugin_panel(state.get("panel_state"))
-		var paired_document_id: String = state.get("paired_document_id", "")
-		if not paired_document_id.is_empty():
-			_reattach_open_plugin_source(paired_document_id)
 
 
 func _restore_closed_text(state: Dictionary) -> void:
@@ -632,19 +626,6 @@ func _restore_closed_text(state: Dictionary) -> void:
 		var file_edit: String = state["file_edit"]
 		_document_buffer.apply_edit(file_edit)
 	_set_code_edit_text_from_buffer(_document_buffer.text)
-
-
-func _reattach_open_plugin_source(document_id: String) -> void:
-	var broker: PluginScenePanelBroker = SingletonObject.plugin_scene_panel_broker
-	if broker == null:
-		return
-	for editor: Editor in SingletonObject.editor_pane.get_open_editors():
-		if editor.type != Type.TEXT or editor.is_queued_for_deletion():
-			continue
-		var source := editor.get_document_buffer()
-		if source != null and source.document_id == document_id:
-			broker.attach_buffer_to_panel(plugin_id, plugin_panel_key, source)
-			return
 
 
 func _restore_closed_plugin_panel(state: Variant) -> void:

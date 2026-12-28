@@ -220,7 +220,8 @@ func _save_project(file: String, save_as: bool) -> bool:
 	if SingletonObject.project_identity:
 		SingletonObject.project_identity.mark_explicit()
 
-	SingletonObject.updated_save_state.emit(save_path.get_file(), bool(SingletonObject.saved_state))
+	var project_saved: bool = SingletonObject.saved_state
+	SingletonObject.updated_save_state.emit(save_path.get_file(), project_saved)
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 	return tabs_saved
 
