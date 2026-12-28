@@ -213,20 +213,29 @@ func _run_structured_errors() -> void:
 
 	print("a sole open panel is inferred:")
 	var editor_script = load("res://Scripts/UI/Controls/Editor.gd")
-	var editor: Editor = editor_script.new()
-	editor.type = Editor.Type.PLUGIN_SCENE
+	var editor = editor_script.new()
+	var host = root.get_node("SingletonObject")
+	var previous_pane = host.editor_pane
+	var pane = load("res://Scripts/UI/Views/EditorPane.gd").new()
+	var tabs := TabContainer.new()
+	pane.Tabs = tabs
+	pane.add_child(tabs)
+	tabs.add_child(editor)
+	host.editor_pane = pane
+	editor.type = editor_script.Type.PLUGIN_SCENE
 	editor.plugin_id = CAD_PLUGIN_ID
 	editor.plugin_panel_key = EDITOR
 	editor.tab_title = EDITOR
+	host.editor_pane = previous_pane
 	editor.plugin_scene_root = panel
-	var editors: Array[Editor] = [editor]
+	var editors := Array([editor], TYPE_OBJECT, "Control", editor_script)
 	var previous_open_editors: Callable = registry.open_editors
-	registry.open_editors = func() -> Array[Editor]: return editors
+	registry.open_editors = func() -> Array: return editors
 	var e1: Dictionary = await d(TOOL_NAME, {})
 	check("omitting the locator reports the sole CAD panel's view state",
 		e1.get("success", false) == true and e1.get("active_viewport_id") == panel.get_view_state().get("active_viewport_id"), str(e1))
 	registry.open_editors = previous_open_editors
-	editor.free()
+	pane.free()
 
 	print("editor_not_found:")
 	var e2: Dictionary = await d(TOOL_NAME, {"editor_name": "NoSuchCadEditor"})

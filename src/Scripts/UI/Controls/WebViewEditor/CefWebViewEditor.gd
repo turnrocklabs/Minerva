@@ -704,14 +704,16 @@ func _receive_panel_tool_catalog(payload: Dictionary) -> void:
 	var tools: Variant = payload.get("tools")
 	if _document_plugin_id.is_empty() or not (revision is int or revision is float) or not tools is Array:
 		return
-	var catalog_revision := int(revision)
+	var revision_number: float = revision
+	var catalog_revision := int(revision_number)
 	if catalog_revision <= _panel_tool_catalog_revision:
 		return
 	var names := PackedStringArray()
 	for tool: Variant in tools:
 		if not tool is String:
 			return
-		names.append(tool)
+		var name: String = tool
+		names.append(name)
 	_panel_tool_catalog_revision = catalog_revision
 	_registered_panel_tools = names
 

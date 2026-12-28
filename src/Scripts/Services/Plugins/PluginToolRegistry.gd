@@ -744,7 +744,10 @@ func _open_panel_editors() -> Array[Editor]:
 		var editors: Array[Editor] = open_editors.call()
 		return editors
 	var pane: EditorPane = SingletonObject.editor_pane
-	return pane.get_open_editors() if is_instance_valid(pane) else []
+	if is_instance_valid(pane):
+		return pane.get_open_editors()
+	var empty: Array[Editor] = []
+	return empty
 
 
 func _eligible_panel_views(plugin_id: String, tool_name: String) -> Array[Dictionary]:
