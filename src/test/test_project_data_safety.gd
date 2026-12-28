@@ -1,0 +1,232 @@
+extends SceneTree
+
+const TEXT_TITLE := "Release notes"
+const PLUGIN_TITLE := "Project panel"
+const LOG_TITLE := "Blocked session log"
+const PLUGIN_ID := "projectsafetyfixture"
+const TOOL_EDIT := "Changed through the document tool"
+const PANEL_EDIT := "Edited by the assistant"
+const CHAT_SIZE := Vector2i(2048, 2048)
+const PANEL_SCRIPT := """extends Label
+
+@warning_ignore("unused_signal")
+signal request(channel: String, payload: Dictionary)
+
+func _on_panel_load_request(document: Dictionary) -> void:
+	text = document.get("source", "")
+
+func _on_panel_save_request() -> Dictionary:
+	return {"source": text}
+"""
+const PANEL_SCENE := """[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="panel.gd" id="1"]
+
+[node name="ProjectSafetyPanel" type="Label"]
+script = ExtResource("1")
+"""
+var _singleton: Node
+var _menu: Node
+var _pane: Node
+var _editor_script: GDScript
+var _passed := 0
+var _failed := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var profile := OS.get_environment("MINERVA_TEST_PROFILE_ROOT").simplify_path()
+	if not _check(profile.is_absolute_path() and OS.get_user_data_dir().simplify_path().begins_with(profile + "/"),
+			"isolated test profile"):
+		quit(1)
+		return
+	await process_frame
+	_singleton = root.get_node("SingletonObject")
+	# The standalone runner initializes the autoload before the main scene exists.
+	var main: Node = load("res://Scenes/MainScene.tscn").instantiate()
+	_pane = main.get_node("%EditorPane")
+	_singleton.editor_pane = _pane
+	_singleton.editor_container = _pane.get_parent()
+	_singleton.preferences_popup = main.get_node("PreferencesPopup")
+	_singleton.main_ui = main.get_node("VBoxRoot/VSplitContainer/MainUI")
+	_singleton.main_scene = main
+	root.add_child(main)
+	current_scene = main
+	await process_frame
+	_menu = current_scene.find_child("ProjectManagement", true, false)
+	_editor_script = load("res://Scripts/UI/Controls/Editor.gd")
+
+	await _save_and_reopen(profile.path_join("project.minproj"))
+	await _menu._new_project()
+	await _refused_log_save(profile.path_join("log-project.minproj"))
+	print("=== Results: %d passed, %d failed ===" % [_passed, _failed])
+	quit(1 if _failed else 0)
+
+
+func _save_and_reopen(path: String) -> void:
+	var linked := ProjectSettings.globalize_path("user://release-notes.txt")
+	if not _check(_write(linked, "Initial linked content") and _register_panel(), "create text and panel fixtures"):
+		return
+	var editor: Control = _editor_script.create(_editor_script.Type.TEXT, linked, TEXT_TITLE, null, false)
+	_pane.adopt_editor(editor)
+	editor.tab_title = TEXT_TITLE
+	var panel: Control = _editor_script.create_plugin_scene(PLUGIN_ID, "notes", null, PLUGIN_TITLE)
+	_pane.adopt_editor(panel)
+	panel.tab_title = PLUGIN_TITLE
+
+	# Write the fixture without showing the picture. Opening it exercises the normal chat renderer.
+	var history = load("res://Scripts/Models/ChatHistory.gd").new(_singleton.API_MODEL_PROVIDER_SCRIPTS[0].new())
+	history.HistoryName = "Project pictures"
+	var item_script: GDScript = load("res://Scripts/Models/ChatHistoryItem.gd")
+	var item = item_script.new(item_script.PartType.TEXT, item_script.ChatRole.MODEL, "Picture fixture", true)
+	var picture := Image.create(CHAT_SIZE.x, CHAT_SIZE.y, false, Image.FORMAT_RGB8)
+	picture.fill(Color.CORNFLOWER_BLUE)
+	item.Images.assign([picture])
+	history.HistoryItemList.assign([item])
+	_singleton.ChatList.append(history)
+	if not _check(await _menu.save_project_as(path), "save fixture project") or not await _open(path):
+		return
+
+	editor = _editor_named(TEXT_TITLE)
+	panel = _editor_named(PLUGIN_TITLE)
+	if not _check(editor != null and panel != null and _pane.get_open_editors().size() == 2, "open both named tabs"):
+		return
+	var displayed = _displayed_picture()
+	_check(displayed != null and displayed.is_visible_in_tree(), "chat picture is displayed")
+	_check(displayed != null and displayed.image.get_size() == CHAT_SIZE, "display preserves the original picture")
+	_check(_pane.Tabs.get_tab_icon(_pane.Tabs.get_tab_idx_from_control(panel)) == null, "panel starts clean")
+
+	var server: RefCounted = _singleton.mcp_manager.minerva_server
+	await server.call_tool("minerva_doc_write", {"editor_name": PLUGIN_TITLE, "text": PANEL_EDIT})
+	_check(panel.plugin_scene_root is Label and panel.plugin_scene_root.text == PANEL_EDIT,
+		"assistant edit appears in the panel")
+	_check(_pane.Tabs.get_tab_icon(_pane.Tabs.get_tab_idx_from_control(panel)) != null, "panel edit marks the tab unsaved")
+
+	editor.code_edit.text = "Unsaved linked text"
+	_pane.Tabs.get_tab_bar().tab_close_pressed.emit(_pane.Tabs.get_tab_idx_from_control(editor))
+	var close_dialog: ConfirmationDialog = editor.get_node("CloseDialog")
+	if close_dialog.visible:
+		close_dialog.custom_action.emit("close")
+	await process_frame
+	await process_frame
+	var deleted: Dictionary = _singleton.undo.deleted_tabs
+	if not _check(editor.get_parent() == null and not deleted.is_empty(), "close the first text tab"):
+		return
+	_pane.restore_deleted_tab(str(deleted.keys().back()))
+	await process_frame
+	var restored_index: int = _pane.Tabs.get_tab_idx_from_control(editor)
+	_check(restored_index >= 0 and _pane.Tabs.get_tab_title(restored_index) == TEXT_TITLE
+		and _pane.Tabs.current_tab == restored_index, "reopen the text tab under its name and select it")
+	_check(editor.code_edit.text == "Unsaved linked text", "reopened text keeps the unsaved edit")
+	await server.call_tool("minerva_doc_write", {"editor_name": TEXT_TITLE, "text": TOOL_EDIT})
+	_check(editor.code_edit.text == TOOL_EDIT, "tool write by the reopened name reaches the text control")
+
+	if not _check(await _menu.save_project(), "save the edited project") or not await _open(path):
+		return
+	panel = _editor_named(PLUGIN_TITLE)
+	_check(_editor_named(TEXT_TITLE) != null and panel != null, "both names survive saving and reopening")
+	_check(panel != null and panel.plugin_scene_root is Label and panel.plugin_scene_root.text == PANEL_EDIT,
+		"panel change survives saving and reopening")
+	displayed = _displayed_picture()
+	_check(displayed != null and displayed.image.get_size() == CHAT_SIZE, "reopened chat picture retains its original dimensions")
+
+
+func _refused_log_save(path: String) -> void:
+	var text: Control = _editor_script.create(_editor_script.Type.TEXT, "", "Other project work", null, false)
+	var blocked_path := path.get_base_dir().path_join("blocked.log")
+	var logs: Control = _editor_script.create(_editor_script.Type.LOGS, "", LOG_TITLE, null, false)
+	_pane.adopt_editor(text)
+	_pane.adopt_editor(logs)
+	logs.tab_title = LOG_TITLE
+	logs.file = blocked_path
+	logs.logs_viewer.mark_saved_snapshot()
+	if not _check(DirAccess.make_dir_absolute(blocked_path) == OK and await _menu.save_project_as(path), "prepare a log whose destination is a directory"):
+		return
+
+	logs.logs_viewer.add_action_entry("action", {"action_id": "pending-entry", "action_type": "fixture", "status": "completed"})
+	var entry: String = logs.logs_viewer.export_text()
+	text.code_edit.text = "Other project change saved despite the refused log write"
+	_menu.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	var dialog: ConfirmationDialog = _menu.get_node("%ExitConfirmationDialog")
+	var tabs: ItemList = dialog.get_node("v/ItemList")
+	var selected := -1
+	for index in tabs.item_count:
+		if tabs.get_item_metadata(index) == logs:
+			selected = index
+	if not _check(dialog.visible and selected >= 0 and entry.contains("pending-entry"), "quit lists the log with its new entry"):
+		return
+	tabs.deselect_all()
+	tabs.select(selected)
+	dialog.confirmed.emit()
+	for frame in range(90):
+		if bool(_menu.get("_quitting")) or not bool(_menu.get("_saving_before_quit")):
+			break
+		await process_frame
+	var stayed_open := not bool(_menu.get("_quitting"))
+	_check(stayed_open and not bool(_menu.get("_saving_before_quit")), "quit with a failed log save leaves Minerva open")
+	var toast_script: GDScript = load("res://Scenes/toast/toast_notification.gd")
+	var named := false
+	for child in current_scene.get_children():
+		if child.get_script() == toast_script and str(child.content).contains(LOG_TITLE):
+			named = true
+	_check(named, "failed save names the log tab")
+	_check(logs.is_inside_tree() and not logs.logs_viewer.is_saved() and logs.logs_viewer.export_text() == entry,
+		"log entry stays open and unsaved")
+	_check(FileAccess.get_file_as_string(path).contains(text.code_edit.text), "the other edit reached the saved project")
+	# Override the baseline's pending quit(0) before it gets another frame.
+
+
+func _register_panel() -> bool:
+	var directory := ProjectSettings.globalize_path("user://project-safety-panel")
+	if DirAccess.make_dir_recursive_absolute(directory) != OK:
+		return false
+	if not _write(directory.path_join("panel.gd"), PANEL_SCRIPT) or not _write(directory.path_join("panel.tscn"), PANEL_SCENE):
+		return false
+	var definition = load("res://Scripts/Services/Plugins/PluginDefinition.gd").from_dict({
+		"id": PLUGIN_ID, "name": "Project Safety Fixture", "version": "1.0.0", "host_api_version": "2",
+		"backend": {"transport": "stdio", "entrypoint": "python3",
+			"args": [ProjectSettings.globalize_path("res://test/fixtures/paired_document_roundtrip/backend.py")]},
+		"ui": {"panels": [{"name": "notes", "kind": "godot_scene", "entry_scene": "panel.tscn", "scripts": ["panel.gd"]}]},
+		"data_directory": directory, "autostart": false
+	})
+	return definition != null and _singleton.plugin_manager.get_db().restore(definition)
+
+
+func _open(path: String) -> bool:
+	var status: int = await _menu.open_project_given_path(path)
+	await process_frame
+	return _check(status == OK, "open the saved project")
+
+
+func _editor_named(title: String) -> Control:
+	for editor: Control in _pane.get_open_editors():
+		if _pane.Tabs.get_tab_title(_pane.Tabs.get_tab_idx_from_control(editor)) == title:
+			return editor
+	return null
+
+
+func _displayed_picture() -> Node:
+	if _singleton.ChatList.size() != 1 or _singleton.ChatList[0].HistoryItemList.size() != 1:
+		return null
+	var item = _singleton.ChatList[0].HistoryItemList[0]
+	if item.Images.size() != 1:
+		return null
+	return item.Images[0].get_meta("rendered_node", null)
+
+
+func _write(path: String, content: String) -> bool:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	return file != null and file.store_string(content)
+
+
+func _check(condition: bool, description: String) -> bool:
+	if condition:
+		_passed += 1
+		print("PASS: " + description)
+	else:
+		_failed += 1
+		printerr("FAIL: " + description)
+	return condition

@@ -116,6 +116,7 @@ HERMETIC_TESTS=(
 	test/test_buffer_sync_undo_caret.gd
 	test/test_doc_version_guard.gd
 	test/test_document_identity.gd
+	test/test_project_data_safety.gd
 	test/test_host_capability_terminal.gd
 	test/test_host_capability_editors.gd
 	test/test_plugin_editor_integration.gd
