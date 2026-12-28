@@ -53,6 +53,7 @@ func set_activity_status(message: String) -> void:
 ## Emitted when the hosted plugin panel is swapped (reload), so the ribbon can
 ## re-read supports_undo() for the current tab.
 signal undo_capability_changed()
+signal file_dialog_save_finished(saved: bool)
 signal save_dialog(dialog_result: DialogResult)
 signal note_ready_for_chat(note: Note)  ## Emitted when "Send to LLM" note is created and ready
 enum DialogResult { SAVE, CANCEL, CLOSE }
@@ -101,7 +102,7 @@ var plugin_panel_key: String = ""
 var plugin_save_mode: String = "host_owned"
 var plugin_write_guidance: String = ""
 var plugin_native_save_extensions: Array[String] = []
-var _plugin_save_prompt_busy: bool = false
+var _save_prompt_busy: bool = false
 ## Chrome actions the plugin manifest asks Minerva to hide on this PLUGIN_SCENE tab.
 ## Each entry is one of "save_all" | "save" | "create_note" | "inject_toggle".
 ## Populated from manifest panel.chrome.suppress in create_plugin_scene().
@@ -221,7 +222,6 @@ func replace_attachment() -> void:
 
 #var file_path: String
 var type: Type
-var _file_saved := false
 
 ## Annotation v2 host for annotation-capable editors. RefCounted-typed to keep
 ## Editor.gd independent of concrete host class_name load order.
@@ -598,6 +598,7 @@ func update_code_hightlighter(lang: String) -> CodeHighlighter:
 func _ready():
 	SingletonObject.injection_consumed.connect(_on_injection_consumed)
 	($CloseDialog as ConfirmationDialog).add_button("Close", true, "close")
+	($FileDialog as FileDialog).canceled.connect(func() -> void: file_dialog_save_finished.emit(false))
 	# Annotation host must exist before _load_text_file so the sidecar load path
 	# can attach to it. Type-gated: non-TEXT editors leave annotation_host null.
 	if self.type == Type.TEXT:
@@ -1307,7 +1308,6 @@ func _on_shared_buffer_saved() -> void:
 		return
 	file = buffer.file_path
 	tab_title = file.get_file()
-	_file_saved = true
 	file_saved_in_disc = true
 	if type == Type.TEXT and code_edit != null:
 		code_edit.tag_saved_version()
@@ -1543,12 +1543,9 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 			return false
 		return await source.prompt_close(show_save_file_dialog, new_entry, open_in_this_path)
 	var untitled_extension := source_extension() if type == Type.TEXT and file.is_empty() and _document_buffer != null else ""
-	var guarded_save := type in [Type.PLUGIN_SCENE, Type.IMAGE_VIEWER] or not untitled_extension.is_empty()
-	if guarded_save:
-		if _plugin_save_prompt_busy:
-			return false
-		_plugin_save_prompt_busy = true
-		_file_saved = false
+	if _save_prompt_busy:
+		return false
+	_save_prompt_busy = true
 	var plugin_image := PluginScenePanelHost.can_export_image(plugin_scene_root)
 	if plugin_image and not file.is_empty() and not ImageViewer.can_write(file):
 		new_entry = true
@@ -1603,35 +1600,15 @@ func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_thi
 			line_edit.text = tab_title if ImageViewer.can_write(tab_title) else tab_title.get_basename() + ".png"
 		elif type != Type.PLUGIN_SCENE or plugin_native_save_extensions.is_empty():
 			line_edit.text = tab_title
-		$FileDialog.popup_centered(Vector2i(700, 500))
-
-		await ($FileDialog as FileDialog).visibility_changed
-		
+	elif not new_entry:
+		var saved_existing_file := await save_file_to_disc(file)
+		return _finish_save_prompt(saved_existing_file)
 	else:
-		if new_entry:# this is used for the save as.. feature
-			($FileDialog as FileDialog).title = "Save \"%s\" editor" % tab_title
-			
-			
-			$FileDialog.popup_centered(Vector2i(700, 500))
-			
-			await ($FileDialog as FileDialog).visibility_changed
-			
-		else:
-			_on_file_dialog_file_selected(file)
-	
-	# FileDialog hides before emitting file_selected; let its synchronous host-owned
-	# save finish before reading the result. Keep overlapping prompts refused.
-	if guarded_save:
-		await get_tree().process_frame
+		($FileDialog as FileDialog).title = "Save \"%s\" editor" % tab_title
 
-	# _file_saved is set when user select a save file in `_on_file_dialog_file_selected`
-	# if we saved the file close the editor, and revert the _file_saved
-	if _file_saved:
-		_file_saved = false
-		return _finish_save_prompt(true)
-	# if user canceled the file select dialog, just return to the editor
-	else:
-		return _finish_save_prompt(false)
+	$FileDialog.popup_centered(Vector2i(700, 500))
+	var saved: bool = await file_dialog_save_finished
+	return _finish_save_prompt(saved)
 
 
 func _set_image_save_filters(new_entry: bool) -> void:
@@ -1650,7 +1627,7 @@ func _show_plugin_save_error(message: String) -> void:
 
 
 func _finish_save_prompt(saved: bool) -> bool:
-	_plugin_save_prompt_busy = false
+	_save_prompt_busy = false
 	return saved
 
 ## Calls the save implementation that could be altered by [method override_save],[br]
@@ -1801,8 +1778,8 @@ func _hide_dialog_if_live(dialog: Window) -> void:
 	dialog.hide()
 
 
-func _on_file_dialog_file_selected(path: String):
-	save_file_to_disc(path)
+func _on_file_dialog_file_selected(path: String) -> void:
+	file_dialog_save_finished.emit(await save_file_to_disc(path))
 
 
 func save_file_to_disc(path: String) -> bool:
@@ -1831,7 +1808,6 @@ func save_file_to_disc(path: String) -> bool:
 
 		Type.IMAGE_VIEWER:
 			if path == file:
-				_file_saved = true
 				return true
 			var image_save_error: Error = ImageViewer.write_image(image_viewer.image, path)
 			if image_save_error != OK:
@@ -1839,46 +1815,27 @@ func save_file_to_disc(path: String) -> bool:
 				return false
 
 		Type.VIDEO:
-			# Handle video file saving if needed
 			push_warning("Video saving not implemented")
+			return false
+
 		Type.LOGS:
-			if logs_viewer == null:
+			if logs_viewer == null or not _write_editor_text(path, str(logs_viewer.export_text())):
 				return false
-			var serialized_text: String = logs_viewer.export_text()
-			var save_file = FileAccess.open(path, FileAccess.WRITE)
-			if save_file == null:
-				var error_log := error_string(FileAccess.get_open_error())
-				push_warning(error_log)
-				SingletonObject.ErrorDisplay("Couldn't save file", error_log)
-				return false
-			save_file.store_string(serialized_text)
 			logs_viewer.mark_saved_snapshot()
 
 		Type.KANBAN:
-			if kanban_board and kanban_board.task_store:
-				var dict = kanban_board.task_store.serialize()
-				var json_string = JSON.stringify(dict, "\t")
-				var save_file = FileAccess.open(path, FileAccess.WRITE)
-				if save_file == null:
-					var error := error_string(FileAccess.get_open_error())
-					push_warning(error)
-					SingletonObject.ErrorDisplay("Couldn't save Kanban file", error)
-					return false
-				save_file.store_string(json_string)
+			if not kanban_board or not kanban_board.task_store:
+				return false
+			var json_string := JSON.stringify(kanban_board.task_store.serialize(), "\t")
+			if not _write_editor_text(path, json_string):
+				return false
 
 		Type.WEBVIEW:
-			if webview_editor:
-				var save_file = FileAccess.open(path, FileAccess.WRITE)
-				if save_file == null:
-					var error := error_string(FileAccess.get_open_error())
-					push_warning(error)
-					SingletonObject.ErrorDisplay("Couldn't save HTML file", error)
-					return false
-				save_file.store_string(webview_editor.get_html())
-				webview_editor.mark_saved()
-
-				if associated_object is Note:
-					_update_note(associated_object)
+			if not webview_editor or not _write_editor_text(path, str(webview_editor.get_html())):
+				return false
+			webview_editor.mark_saved()
+			if associated_object is Note:
+				_update_note(associated_object)
 
 		Type.PLUGIN_SCENE:
 			if not PluginScenePanelHost.can_export_image(plugin_scene_root) \
@@ -1908,6 +1865,9 @@ func save_file_to_disc(path: String) -> bool:
 				else:
 					_remember_plugin_file_state(FileAccess.get_file_as_string(path), path)
 
+		_:
+			return false
+
 	if associated_object is Note:
 		var note: Note = associated_object
 		if (note.file.is_empty() or note.matches_linked_content_path(path)) \
@@ -1917,7 +1877,6 @@ func save_file_to_disc(path: String) -> bool:
 
 	# Update editor state only after a successful write.
 	file = path
-	_file_saved = true
 	file_saved_in_disc = true
 	SingletonObject.UpdateLastSavePath.emit(path.get_base_dir())
 	
@@ -1937,6 +1896,15 @@ func save_file_to_disc(path: String) -> bool:
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 	content_changed.emit()
 	return true
+
+
+func _write_editor_text(path: String, text: String) -> bool:
+	var output := FileAccess.open(path, FileAccess.WRITE)
+	if output and DiskAccess.store_verified(output, text.to_utf8_buffer()):
+		return true
+	SingletonObject.ErrorDisplay("Couldn't save file", "Minerva could not write %s." % path)
+	return false
+
 #region bottom of the pane buttons
 
 func _on_save_button_pressed():
@@ -2286,7 +2254,6 @@ func _on_editor_changed(text: String = ""):
 		# this line gets the max number cf chars for the line edit e.g.: "12345" = 5
 		jump_to_line_edit.max_length = str(code_edit.get_line_count()).length()
 		# SingletonObject.UpdateUnsavedTabIcon.emit()
-		# _file_saved = false
 		# file_saved_in_disc = false
 
 	if type == Type.PLUGIN_SCENE:

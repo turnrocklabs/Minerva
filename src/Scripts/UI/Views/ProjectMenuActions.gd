@@ -99,19 +99,18 @@ func _choose_project_save_path() -> String:
 	return await save_as_path_selected
 
 func package_project():
-	if _project_open_in_progress():
+	if _project_change_blocked():
 		return
-	var item_list: ItemList = %ExitConfirmationDialog.get_node("v/ItemList")
-	for item_idx in item_list.get_selected_items():
-		var editor = item_list.get_item_metadata(item_idx)
-		await editor.prompt_close(true)
-		editor.queue_free()
+	var editors := _take_selected_editors()
+	if not await _save_selected_editors(editors) or _project_open_in_progress():
+		return
 
-	if _project_open_in_progress():
-		return
 	var data := await serialize_project()
 	if _project_open_in_progress():
 		return
+	for editor: Editor in editors:
+		if is_instance_valid(editor) and editor.is_inside_tree():
+			editor.queue_free()
 	var ppw: PackageProjectWindow = %PackageProjectWindow
 	ppw.data = data
 	ppw.popup_centered()
@@ -120,7 +119,7 @@ func unpackage_project():
 	var upw: UnpackageProjectWindow = %UnpackageProjectWindow
 	upw.popup_centered()
 
-func save_unsaved_editors() -> void:
+func _take_selected_editors() -> Array[Editor]:
 	var item_list: ItemList = %ExitConfirmationDialog.get_node("v/ItemList")
 	var editors: Array[Editor] = []
 	for item_idx in item_list.get_selected_items():
@@ -128,15 +127,24 @@ func save_unsaved_editors() -> void:
 		if selected is Editor and is_instance_valid(selected):
 			editors.append(selected)
 	item_list.clear()
+	return editors
+
+
+func _save_selected_editors(editors: Array[Editor]) -> bool:
+	var failed := PackedStringArray()
 	for editor: Editor in editors:
 		if not is_instance_valid(editor) or editor.is_queued_for_deletion() or not editor.is_inside_tree():
 			continue
-		if editor.file:
-			await editor.prompt_close(true, false, SingletonObject.last_saved_path)
-		else:
-			await editor.prompt_close(true, true, SingletonObject.last_saved_path)
-	
+		var title := editor.tab_title
+		if not await editor.prompt_close(true, editor.file.is_empty(), SingletonObject.last_saved_path):
+			failed.append(title)
+
 	SingletonObject.UpdateUnsavedTabIcon.emit()
+	if not failed.is_empty():
+		SingletonObject.create_toast_notification(
+			"Could not save selected tabs: %s" % ", ".join(failed), ToastNotification.Type.WARNING)
+	return failed.is_empty()
+
 
 func save_project(file: String = "", save_as: bool = false) -> bool:
 	if _saving_project or _quitting or _project_open_in_progress():
@@ -155,7 +163,7 @@ func _save_project(file: String, save_as: bool) -> bool:
 			return false
 		save_path = file
 
-	await save_unsaved_editors()
+	var tabs_saved := await _save_selected_editors(_take_selected_editors())
 	if _quitting or _project_open_in_progress():
 		return false
 	if save_path.is_empty():
@@ -193,7 +201,7 @@ func _save_project(file: String, save_as: bool) -> bool:
 	SingletonObject.save_state(true)
 	SingletonObject.updated_save_state.emit(save_path.get_file(), true)
 	SingletonObject.UpdateUnsavedTabIcon.emit()
-	return true
+	return tabs_saved
 
 func _write_project_file(destination: String, project_bytes: PackedByteArray) -> bool:
 	var canonical := PathResolver.resolve_canonical(destination)
@@ -244,7 +252,7 @@ func save_editor_panes(skip_selecting_items: bool = false) -> bool:
 				item_list.select(counter, false)
 				counter += 1
 			%ExitConfirmationDialog.get_node("v").visible = item_list.item_count > 0
-			await save_unsaved_editors()
+			await _save_selected_editors(_take_selected_editors())
 		else:
 			%ExitConfirmationDialog.get_node("v").visible = item_list.item_count > 0
 			%ExitConfirmationDialog.popup_centered(Vector2i(400, 150))
