@@ -99,14 +99,20 @@ func _choose_project_save_path() -> String:
 	return await save_as_path_selected
 
 func package_project():
-	if _project_change_blocked():
+	if _quitting or _project_change_blocked():
 		return
+	_saving_project = true
+	await _package_project()
+	_finish_saving()
+
+
+func _package_project() -> void:
 	var editors := _take_selected_editors()
-	if not await _save_selected_editors(editors) or _project_open_in_progress():
+	if not await _save_selected_editors(editors) or _quitting or _project_open_in_progress():
 		return
 
 	var data := await serialize_project()
-	if _project_open_in_progress():
+	if _quitting or _project_open_in_progress():
 		return
 	for editor: Editor in editors:
 		if is_instance_valid(editor) and editor.is_inside_tree():
@@ -150,12 +156,21 @@ func _save_selected_editors(editors: Array[Editor]) -> bool:
 
 
 func save_project(file: String = "", save_as: bool = false) -> bool:
-	if _saving_project or _quitting or _project_open_in_progress():
+	if _saving_project:
+		SingletonObject.create_toast_notification("Wait for the project to finish saving.", ToastNotification.Type.WARNING)
+		return false
+	if _quitting or _project_open_in_progress():
 		return false
 	_saving_project = true
 	var saved := await _save_project(file, save_as)
-	_saving_project = false
+	_finish_saving()
 	return saved
+
+
+func _finish_saving() -> void:
+	_saving_project = false
+	if _exit_during_save_dialog != null:
+		_exit_during_save_dialog.hide()
 
 
 func _save_project(file: String, save_as: bool) -> bool:
@@ -176,13 +191,17 @@ func _save_project(file: String, save_as: bool) -> bool:
 
 	var destination := save_path
 	var saved_panels: Array[Dictionary] = []
+	# Changes made while an editor serializes asynchronously belong to the next save.
+	SingletonObject.saved_state = true
 	var proj_data := await serialize_project(saved_panels)
 	# Quitting frees closed tabs, which can cut serialization short and leave tabs out.
 	if _quitting or _project_open_in_progress() or destination != save_path:
+		SingletonObject.save_state(false)
 		return false
 
 	var project_bytes := (JSON.stringify(proj_data, "\t") + "\n").to_utf8_buffer()
 	if not _write_project_file(destination, project_bytes):
+		SingletonObject.save_state(false)
 		return false
 	for saved: Dictionary in saved_panels:
 		var editor_ref: WeakRef = saved.editor
@@ -201,8 +220,7 @@ func _save_project(file: String, save_as: bool) -> bool:
 	if SingletonObject.project_identity:
 		SingletonObject.project_identity.mark_explicit()
 
-	SingletonObject.save_state(true)
-	SingletonObject.updated_save_state.emit(save_path.get_file(), true)
+	SingletonObject.updated_save_state.emit(save_path.get_file(), bool(SingletonObject.saved_state))
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 	return tabs_saved
 
@@ -646,8 +664,7 @@ func _on_exit_confirmation_dialog_confirmed() -> void:
 	_saving_before_quit = true
 	var saved := await save_project()
 	_saving_before_quit = false
-	_exit_during_save_dialog.hide()
-	if saved:
+	if saved and not SingletonObject.has_unsaved_project_work():
 		_quit()
 
 func _on_exit_confirmation_dialog_custom_action(action: StringName):
