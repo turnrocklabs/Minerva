@@ -448,6 +448,7 @@ func test_editor_name_required() -> void:
 			missing.get("error_code") == "editor_name_required" and missing.get("candidates") == [
 				{"name": "PanelA", "view_id": first_id}, {"name": "PanelAsync", "view_id": second_id}]
 				and _audit.find_events("tool_call_dispatched").is_empty(), str(missing))
+	check("error names the tool", missing.get("tool_name") == tool, str(missing))
 	_audit.events.clear()
 	var agreed: Dictionary = await _registry.handle_tool_call(tool, {"editor_name": "PanelA", "view_id": first_id})
 	check("matching name and view ID dispatch to PanelA exactly once",
