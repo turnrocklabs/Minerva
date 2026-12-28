@@ -617,7 +617,7 @@ func _doc_write(args: Dictionary) -> Dictionary:
 			#  2. Plain text → wrapped as {"source": text}, the convention used
 			#     by paired-DSL plugins (e.g. cad). Lets the LLM pass raw DSL
 			#     without having to JSON-stringify it.
-			var editor2 := t.editor as Editor
+			var editor2: Editor = t.editor
 			if editor2 == null or editor2.plugin_scene_root == null:
 				return _err("plugin_scene_root_missing: editor '%s' has no mounted plugin scene" % t.editor_name)
 			var doc: Dictionary = {}
