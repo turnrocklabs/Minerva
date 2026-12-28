@@ -143,6 +143,31 @@ var owner_history_id: String = ""
 func _prompt_cache_chat_id() -> String:
 	return chat_id if not chat_id.is_empty() else owner_history_id
 
+
+## Tool results of a round are consecutive in call order in the chat history.
+## Keep a following user note separate and leave the supplied prompt reusable.
+static func _group_tool_result_messages(prompt: Array[Variant], parts_key: String,
+		is_tool_result: Callable) -> Array[Variant]:
+	var messages: Array[Variant] = []
+	var round_parts: Array = []
+	for item: Variant in prompt:
+		var message: Dictionary = item if item is Dictionary else {}
+		var parts: Variant = message.get(parts_key) if message.get("role") == "user" else null
+		if not parts is Array or parts.is_empty() or not parts.all(is_tool_result):
+			round_parts = []
+			messages.append(item)
+			continue
+		var result_parts: Array = parts
+		if round_parts.is_empty():
+			var result_message := message.duplicate()
+			round_parts = result_parts.duplicate()
+			result_message[parts_key] = round_parts
+			messages.append(result_message)
+		else:
+			round_parts.append_array(result_parts)
+	return messages
+
+
 #region METHODS TO REIMPLEMENT
 
 # moved chat_response signal to SingletonObject

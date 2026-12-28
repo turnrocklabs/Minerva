@@ -248,6 +248,33 @@ func check_controls_and_requests() -> void:
 		await request_pane.generate_content_from_provider(request_history, [], accepted.values)
 	check("API send boundary applies accepted ChatGPT request effort", chatgpt.captured.get("reasoning", {}).get("effort") == "high")
 	check("API send boundary applies accepted OpenRouter request effort", router.captured.get("reasoning", {}).get("effort") == "high")
+	var history_item = load("res://Scripts/Models/ChatHistoryItem.gd")
+	var round = history_item.new(history_item.PartType.TEXT, history_item.ChatRole.MODEL, "")
+	round.IsToolCall = true
+	round.ToolCalls.assign([
+		{"id": "call_first", "name": "first_fixture_tool", "arguments": {}},
+		{"id": "call_second", "name": "second_fixture_tool", "arguments": {}},
+	])
+	var first = history_item.new(history_item.PartType.TEXT, history_item.ChatRole.TOOL, '{"success":true}')
+	first.ToolCallId = "call_first"
+	first.ToolName = "first_fixture_tool"
+	first.Visible = false
+	var second = history_item.new(history_item.PartType.TEXT, history_item.ChatRole.TOOL, '{"error":"fixture failure"}')
+	second.ToolCallId = "call_second"
+	second.ToolName = "second_fixture_tool"
+	second.Visible = false
+	var note = history_item.new(history_item.PartType.TEXT, history_item.ChatRole.USER, "Context after the tool round")
+	for provider in [sonnet, google]:
+		var history = load("res://Scripts/Models/ChatHistory.gd").new(provider)
+		history.HistoryItemList.append_array([round, first, second, note])
+		var prompt: Array[Variant] = history.to_prompt()
+		await request_pane.generate_content_from_provider(history, prompt)
+		var body_key := "messages" if provider == sonnet else "contents"
+		var parts_key := "content" if provider == sonnet else "parts"
+		var expected_parts: Array = prompt[1][parts_key] + prompt[2][parts_key]
+		check(provider.provider_name + " sends one ordered tool-result group before context",
+			provider.captured.get(body_key, []) == [
+				prompt[0], {"role": "user", parts_key: expected_parts}, prompt[3]])
 	request_pane.free()
 	for provider in [sonnet, api, chatgpt, google, router]:
 		check(provider.provider_name + " saves reasoning through existing model layer", gen.save_model(provider, {"reasoning_effort": "high"}).success)
