@@ -151,25 +151,19 @@ func restore_deleted_tab(tab_name: String):
 		# Remove the data from the deleted_tabs dictionary
 		SingletonObject.undo.deleted_tabs.erase(tab_name)
 
-func _input(_event):
-	if Tabs.get_tab_count() > 0:
-		pass
-	if Input.is_action_just_pressed("ui_undo"):
-		var active := Tabs.get_current_tab_control() as Editor
-		if active != null and active.is_paired_web_view():
-			return
-		if not SingletonObject.undo.deleted_tabs.is_empty():
-			# Get the name of the last deleted tab
-			var last_deleted_tab = SingletonObject.undo.deleted_tabs.keys().back()
-			if last_deleted_tab and SingletonObject.undo.deleted_tabs[last_deleted_tab]["WhichWindow"] == "middle":
-				restore_deleted_tab(last_deleted_tab)
-			elif last_deleted_tab and SingletonObject.undo.deleted_tabs[last_deleted_tab]["WhichWindow"] == "right":
-				SingletonObject.notes_container.restore_deleted_tab(last_deleted_tab)
-		elif SingletonObject.Chats:
-			# Chats no longer register with Undo.gd — a closed chat is soft-deleted
-			# and lives in the Deleted group (DCR 01a017494904), so the undo path
-			# for the left pane is now "restore the most recently deleted chat".
-			SingletonObject.Chats.restore_last_deleted_chat()
+func _input(event: InputEvent) -> void:
+	if not event.is_action("reopen_closed_tab", true):
+		return
+	get_viewport().set_input_as_handled()
+	var deleted_tabs: Dictionary = SingletonObject.undo.deleted_tabs
+	if not event.is_pressed() or event.is_echo() or deleted_tabs.is_empty():
+		return
+	var tab_name: String = deleted_tabs.keys().back()
+	match deleted_tabs[tab_name]["WhichWindow"]:
+		"middle":
+			restore_deleted_tab(tab_name)
+		"right":
+			SingletonObject.notes_container.restore_deleted_tab(tab_name)
 
 
 func add_control(item: Node, name_: String) -> Node:

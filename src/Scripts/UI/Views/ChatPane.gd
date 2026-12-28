@@ -5448,7 +5448,7 @@ func _next_delete_seq() -> int:
 	return highest + 1
 
 
-## Most-recently-deleted chat first — what Ctrl+Z restores.
+## Return deleted chats in reverse deletion order.
 ##
 ## Ordered by DeletedSeq, NOT DeletedAt: two chats closed in the same second
 ## share a timestamp, and an untied sort then picks an arbitrary one. HistoryId
