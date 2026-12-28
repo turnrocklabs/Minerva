@@ -70,7 +70,8 @@ func reload() -> void:
 	_invalidation += 1
 	var host: Variant = _get_docket_host()
 	if host is DocketHost:
-		host.clear_skill_catalog()
+		var docket_host: DocketHost = host
+		docket_host.clear_skill_catalog()
 
 
 ## Brings the rules up to date with their owner: "" when they are, else why
