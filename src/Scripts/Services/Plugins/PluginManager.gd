@@ -2194,11 +2194,10 @@ func shutdown_all() -> void:
 	var starting = _db.get_by_status(S_STARTING)
 	for def in (running + starting):
 		stop_plugin(def.id)
-	# An install still downloading or unpacking (a required plugin's repair,
-	# a startup update) runs on a worker thread, which must end before exit.
+	# Wait for installs and any remaining Docket requests before engine exit.
 	var workers := InstallWorkers.stop_all()
 	if workers > 0:
-		print("[PluginManager] Stopped %d plugin install worker(s) before exit" % workers)
+		print("[PluginManager] Stopped %d plugin worker thread(s) before exit" % workers)
 	SingletonObject.verbose_log("[PluginManager] All plugins stopped")
 
 

@@ -1,8 +1,6 @@
 extends RefCounted
-## The install worker threads that are running (PluginDownloader's transfer,
-## PluginArchive's extract and verify), so that PluginManager.shutdown_all
-## can stop them before Minerva exits: a thread still running while the
-## process tears down keeps using engine state being freed, and can crash it.
+## Worker threads owned by plugins or plugin installation. PluginManager
+## stops them before Minerva exits so they cannot use torn-down engine state.
 ## Main thread only: the workers themselves never call these.
 
 # [{thread: Thread, stop: Callable}]

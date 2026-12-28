@@ -654,6 +654,7 @@ func _on_http_notification(message: Dictionary, request_id: Variant) -> void:
 
 
 func _wire_http_transport(http) -> void:
+	http.threaded_docket = plugin_id == "docket"
 	http.request_notification.connect(_on_http_notification)
 	http.catalog_watch_message.connect(_on_http_catalog_watch_message)
 	http.catalog_watch_closed.connect(_on_http_catalog_watch_closed)

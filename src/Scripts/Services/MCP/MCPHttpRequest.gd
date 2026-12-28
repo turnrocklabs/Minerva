@@ -6,6 +6,7 @@ const Protocol = preload("res://Scripts/Services/MCP/MCPProtocol.gd")
 const Wire = preload("res://Scripts/Services/MCP/MCPWireValue.gd")
 const Adapter = preload("res://Scripts/Services/MCP/MCPWireAdapter.gd")
 const Deadline = preload("res://Scripts/Services/MCP/MCPMonotonicDeadline.gd")
+const DocketPost = preload("res://Scripts/Services/MCP/MCPDocketHttpPost.gd")
 signal request_notification(message: Dictionary, request_id: Variant)
 var done := false
 var result: Dictionary = {}
@@ -16,10 +17,14 @@ var deadline = Deadline.new()
 var submitted := false
 var status := 0
 var response_headers := PackedStringArray()
+var threaded_docket := false
+var _docket_post: DocketPost
 var _context: MCPExecutionContext = null
 var _subscription_mode := false
 
 func cancel(reason: String = "cancelled") -> void:
+	if _docket_post != null:
+		submitted = _docket_post.cancel()
 	_finish({"error": reason, "error_code": "cancelled", "outcome_unknown": submitted})
 
 func _finish(value: Dictionary) -> void:
@@ -68,43 +73,90 @@ func execute(url: String, headers: PackedStringArray, request: Dictionary,
 		var path := parsed.get_string(4)
 		if path.is_empty():
 			path = "/"
-		var error := client.connect_to_host(host, port, TLSOptions.client() if secure else null)
-		if error != OK:
-			_finish_retryable({"error": "HTTP connect failed: " + error_string(error)})
-		var connecting_until := Time.get_ticks_msec() + 10000
-		while not done and client.get_status() in [HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING]:
-			client.poll()
-			if Time.get_ticks_msec() >= connecting_until:
-				_finish_retryable({"error": "HTTP connection timed out"})
-			await tree.process_frame
-		if not done:
-			if body.size() > 32 * 1024 * 1024:
-				_finish({"error": "HTTP request exceeds byte budget"})
-			elif client.get_status() != HTTPClient.STATUS_CONNECTED:
-				_finish_retryable({"error": "HTTP connection failed"})
-			else:
-				error = client.request_raw(HTTPClient.METHOD_POST, path, headers, body)
-				submitted = error == OK
-				if error != OK:
-					_finish_retryable({"error": "HTTP request failed: " + error_string(error)})
-		while not done and client.get_status() == HTTPClient.STATUS_REQUESTING:
-			client.poll()
-			await tree.process_frame
-		if not done:
-			# Godot's has_response() tests for response headers. A legacy
-			# notification may have a parsed 202 status with zero headers.
-			var empty_ack := not request.has("id") and client.get_response_code() == 202
-			if not client.has_response() and not empty_ack:
-				_finish_retryable({"error": "HTTP peer closed before response", "outcome_unknown": submitted})
-			else:
-				await _receive(tree, request)
+		if threaded_docket and not subscription_mode and not secure and host in ["127.0.0.1", "::1"]:
+			await _execute_docket_post(host, port, path, headers, request, body)
+		else:
+			await _execute_polled(tree, host, port, path, secure, headers, request, body)
 	if deadline.expired.is_connected(_timeout):
 		deadline.expired.disconnect(_timeout)
 	if context != null and context.lifetime.cancelled.is_connected(_cancel_context):
 		context.lifetime.cancelled.disconnect(_cancel_context)
 	return result
 
+
+func _execute_polled(tree: SceneTree, host: String, port: int, path: String, secure: bool,
+		headers: PackedStringArray, request: Dictionary, body: PackedByteArray) -> void:
+	var error := client.connect_to_host(host, port, TLSOptions.client() if secure else null)
+	if error != OK:
+		_finish_retryable({"error": "HTTP connect failed: " + error_string(error)})
+	var connecting_until := Time.get_ticks_msec() + 10000
+	while not done and client.get_status() in [HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING]:
+		client.poll()
+		if Time.get_ticks_msec() >= connecting_until:
+			_finish_retryable({"error": "HTTP connection timed out"})
+		await tree.process_frame
+	if not done:
+		if body.size() > DocketPost.MAX_BODY_BYTES:
+			_finish({"error": "HTTP request exceeds byte budget"})
+		elif client.get_status() != HTTPClient.STATUS_CONNECTED:
+			_finish_retryable({"error": "HTTP connection failed"})
+		else:
+			error = client.request_raw(HTTPClient.METHOD_POST, path, headers, body)
+			submitted = error == OK
+			if error != OK:
+				_finish_retryable({"error": "HTTP request failed: " + error_string(error)})
+	while not done and client.get_status() == HTTPClient.STATUS_REQUESTING:
+		client.poll()
+		await tree.process_frame
+	if not done:
+		# A legacy notification may have a parsed 202 status with zero headers.
+		var empty_ack := not request.has("id") and client.get_response_code() == 202
+		if not client.has_response() and not empty_ack:
+			_finish_retryable({"error": "HTTP peer closed before response", "outcome_unknown": submitted})
+		else:
+			await _receive(tree, request)
+
+
+func _execute_docket_post(host: String, port: int, path: String, headers: PackedStringArray,
+		request: Dictionary, body: PackedByteArray) -> void:
+	if body.size() > DocketPost.MAX_BODY_BYTES:
+		_finish({"error": "HTTP request exceeds byte budget"})
+		return
+	_docket_post = DocketPost.new()
+	var reply := await _docket_post.post(host, port, path, headers, body, deadline.deadline_ms)
+	_docket_post = null
+	if done:
+		return
+	if reply.has("error"):
+		_finish(reply)
+		return
+	submitted = true
+	status = reply.status
+	response_headers = reply.headers
+	var content_type: String = reply.content_type
+	if not request.has("id") and status == 202:
+		_finish({"result": {}, "status": status})
+	elif content_type == "application/json":
+		await _frame(reply.body, request, false)
+	elif content_type == "text/event-stream":
+		var decoder = Decoder.new(false)
+		var frames: Array[PackedByteArray] = decoder.feed(reply.body)
+		if not decoder.error.is_empty():
+			_finish({"error": decoder.error, "status": status})
+		for frame: PackedByteArray in frames:
+			if done:
+				break
+			await _frame(frame, request, true)
+	else:
+		_finish({"error": "Unsupported HTTP response Content-Type", "status": status})
+	if not done:
+		_finish({"error": "HTTP stream ended without final response", "status": status,
+			"outcome_unknown": submitted})
+
+
 func _timeout() -> void:
+	if _docket_post != null:
+		submitted = _docket_post.cancel()
 	_finish_retryable({"error": "HTTP request deadline exceeded",
 		"error_code": "deadline_exceeded", "outcome_unknown": submitted})
 
@@ -114,16 +166,11 @@ func _cancel_context() -> void:
 func _receive(tree: SceneTree, request: Dictionary) -> void:
 	status = client.get_response_code()
 	response_headers = client.get_response_headers()
-	var header_size := 0
-	var content_type := ""
-	for header: String in response_headers:
-		header_size += header.to_utf8_buffer().size()
-		if header.to_utf8_buffer().size() > 8192:
-			_finish({"error": "Response header exceeds byte budget"})
-		if header.to_lower().begins_with("content-type:"):
-			content_type = header.substr(13).split(";")[0].strip_edges().to_lower()
-	if header_size > 65536:
-		_finish({"error": "Response headers exceed byte budget"})
+	var metadata := DocketPost.response_content_type(response_headers)
+	if metadata.has("error"):
+		_finish(metadata)
+		return
+	var content_type: String = metadata.content_type
 	if not request.has("id") and status == 202:
 		_finish({"result": {}, "status": status})
 		return
@@ -149,7 +196,7 @@ func _receive(tree: SceneTree, request: Dictionary) -> void:
 				await _frame(frame, request, true)
 		else:
 			body.append_array(chunk)
-			if body.size() > 32 * 1024 * 1024:
+			if body.size() > DocketPost.MAX_BODY_BYTES:
 				_finish({"error": "HTTP response exceeds byte budget", "status": status})
 		if not done:
 			await tree.process_frame

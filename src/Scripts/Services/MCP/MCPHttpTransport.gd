@@ -16,6 +16,7 @@ var profile = Profile.new()
 var endpoint := ""
 var session := ""
 var generation := 0
+var threaded_docket := false
 var _counter := 0
 var _active: Dictionary = {}
 var _watch_request = null
@@ -297,6 +298,7 @@ func _send(message: Dictionary, version: String, schema: Variant, timeout: float
 	var owner := generation
 	var expires := Time.get_ticks_msec() + int(ceil(timeout * 1000.0))
 	var request = Request.new()
+	request.threaded_docket = threaded_docket
 	_active[request.get_instance_id()] = request
 	request.request_notification.connect(_on_request_notification.bind(owner, request.get_instance_id()))
 	# Gate outbound Dictionary adaptation too; an unsafe integer must not reach
