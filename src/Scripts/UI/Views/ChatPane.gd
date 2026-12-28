@@ -74,6 +74,7 @@ const AGENT_TOOL_WINDOW_LENGTH: int = 4000
 const AGENT_NOTE_READER: String = "minerva_read_agent_note"
 const AGENT_NOTE_RECOVERY_TOOLS: Array[String] = [AGENT_NOTE_READER]
 const AGENT_FLOATING_SUMMARY_PROMPT_LENGTH: int = 1200
+const AGENT_TOOL_CALL_ORDER := "Send independent tool calls in one reply, and keep calls that depend on each other or change the same thing in order."
 
 ## Base agent system prompt - tool-specific sections added dynamically
 ## Built-in fallback — used when Docket defines no "agentic-base" prompt.
@@ -529,6 +530,7 @@ func _context_system_prompt(history: ChatHistory) -> String:
 		# Dynamic Docket/skill instructions are cached by create_prompt, per chat.
 		# The dispatch check uses the actual prepared prompt on the first turn too.
 		prompt = history.AgenticSystemPrompt if not history.AgenticSystemPrompt.is_empty() else str(history.get_meta("context_system_prompt", AGENT_SYSTEM_PROMPT_FALLBACK))
+		prompt += "\n\n" + AGENT_TOOL_CALL_ORDER
 	if history.SystemPromptEnabled and history.HasUsedSystemPrompt and not history.HistoryItemList.is_empty():
 		var first: ChatHistoryItem = history.HistoryItemList[0]
 		if first.Role == ChatHistoryItem.ChatRole.SYSTEM:
@@ -1974,17 +1976,7 @@ func create_prompt(append_item: ChatHistoryItem = null, refresh_detached: = true
 					else:
 						effective_system_prompt = built.prompt
 			history.set_meta("context_system_prompt", effective_system_prompt)
-			# Append any existing regular system prompt to give additional context (if enabled)
-			if history.SystemPromptEnabled and history.HasUsedSystemPrompt and not history.HistoryItemList.is_empty():
-				if history.HistoryItemList[0].Role == ChatHistoryItem.ChatRole.SYSTEM:
-					if effective_system_prompt.is_empty():
-						effective_system_prompt = history.HistoryItemList[0].Message
-					else:
-						effective_system_prompt += "\n\n## Additional Instructions\n" + history.HistoryItemList[0].Message
-		elif history.SystemPromptEnabled and history.HasUsedSystemPrompt and not history.HistoryItemList.is_empty():
-			# Not in agent mode: use regular system prompt if it's a system prompt and enabled
-			if history.HistoryItemList[0].Role == ChatHistoryItem.ChatRole.SYSTEM:
-				effective_system_prompt = history.HistoryItemList[0].Message
+		effective_system_prompt = _context_system_prompt(history)
 
 		# Set system_prompt property on provider (used by Anthropic, Google)
 		if "system_prompt" in provider and provider.supports_system_prompt:

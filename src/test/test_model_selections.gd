@@ -229,6 +229,22 @@ func check_controls_and_requests() -> void:
 	check("every ChatGPT function tool opts out of strict mode", function_modes.size() == 2
 		and is_same(function_modes.get("first_fixture_tool"), false)
 		and is_same(function_modes.get("second_fixture_tool"), false))
+	var catalog_manager_script = load("res://Scripts/Services/Providers/ChatGPT/ChatGPTModelManager.gd")
+	var catalog: Dictionary = catalog_manager_script.new()._normalize_models([
+		{"slug": "fixture-parallel", "supports_parallel_tool_calls": true},
+		{"slug": "fixture-unmarked"},
+	])
+	var catalog_provider = fixtures.ChatGPT.new()
+	catalog_provider.set_tools(fixture_tools)
+	catalog_provider.apply_model_config(catalog.models[0])
+	await catalog_provider.generate_content([])
+	check("ChatGPT sends parallel tool calls for a catalog-supported model",
+		is_same(catalog_provider.captured.get("parallel_tool_calls"), true))
+	catalog_provider.apply_model_config(catalog.models[1])
+	await catalog_provider.generate_content([], {"parallel_tool_calls": true})
+	check("ChatGPT omits parallel tool calls for an unmarked catalog model",
+		not catalog_provider.captured.has("parallel_tool_calls"))
+	catalog_provider.free()
 	var no_tools: Array[Dictionary] = []
 	chatgpt.set_tools(no_tools)
 	chatgpt.reasoning_effort = "medium"

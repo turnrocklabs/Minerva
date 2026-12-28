@@ -189,6 +189,10 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 		request_body["tools"] = format_tools_for_request()
 
 	request_body.merge(additional_params)
+	if supports_parallel_tool_calls:
+		request_body["parallel_tool_calls"] = true
+	else:
+		request_body.erase("parallel_tool_calls")
 
 	var body_str := JSON.stringify(request_body)
 	var url := "%s%s" % [CHATGPT_BASE_URL, CODEX_ENDPOINT]
@@ -863,30 +867,34 @@ func continue_partial_response(_partial_chi: ChatHistoryItem):
 # ============================================================================
 
 static func create_from_config(config: Dictionary, manager: ChatGPTModelManager = null) -> ChatGPTProvider:
-	var p := ChatGPTProvider.new()
-	p.catalog_manager = manager
-	p.model_name = config.get("model_name", p.model_name)
-	p.display_name = config.get("display_name", p.model_name)
-	p.short_name = config.get("short_name", "CG")
-	p.input_token_cost = config.get("input_token_cost", 0.0)
-	p.output_token_cost = config.get("output_token_cost", 0.0)
-	p.reasoning_effort = str(config.get("default_reasoning_level", ""))
-	p.supported_reasoning_levels = config.get("supported_reasoning_levels", [])
-	p.supports_reasoning_summaries = bool(config.get("supports_reasoning_summaries", false))
-	p.default_reasoning_summary = str(config.get("default_reasoning_summary", "auto"))
-	p.support_verbosity = bool(config.get("support_verbosity", false))
-	p.default_verbosity = config.get("default_verbosity", null)
-	p.additional_speed_tiers = config.get("additional_speed_tiers", [])
-	p.input_modalities = config.get("input_modalities", ["text", "image"])
-	p.supports_parallel_tool_calls = bool(config.get("supports_parallel_tool_calls", false))
-	p.supports_search_tool = bool(config.get("supports_search_tool", false))
-	p.web_search_tool_type = str(config.get("web_search_tool_type", "text"))
-	p.apply_patch_tool_type = config.get("apply_patch_tool_type", null)
-	p.experimental_supported_tools = config.get("experimental_supported_tools", [])
-	p.raw_model_info = config.get("raw_model_info", {})
-	p.is_reasoning_model = not p.supported_reasoning_levels.is_empty() or not p.reasoning_effort.is_empty()
-	p.supports_image_generation = ChatGPTModelManager.supports_image_generation(config)
+	var provider := ChatGPTProvider.new()
+	provider.apply_model_config(config, manager)
+	return provider
+
+
+func apply_model_config(config: Dictionary, manager: ChatGPTModelManager = null) -> void:
+	catalog_manager = manager
+	model_name = config.get("model_name", model_name)
+	display_name = config.get("display_name", model_name)
+	short_name = config.get("short_name", "CG")
+	input_token_cost = config.get("input_token_cost", 0.0)
+	output_token_cost = config.get("output_token_cost", 0.0)
+	reasoning_effort = str(config.get("default_reasoning_level", ""))
+	supported_reasoning_levels = config.get("supported_reasoning_levels", [])
+	supports_reasoning_summaries = bool(config.get("supports_reasoning_summaries", false))
+	default_reasoning_summary = str(config.get("default_reasoning_summary", "auto"))
+	support_verbosity = bool(config.get("support_verbosity", false))
+	default_verbosity = config.get("default_verbosity", null)
+	additional_speed_tiers = config.get("additional_speed_tiers", [])
+	input_modalities = config.get("input_modalities", ["text", "image"])
+	supports_parallel_tool_calls = bool(config.get("supports_parallel_tool_calls", false))
+	supports_search_tool = bool(config.get("supports_search_tool", false))
+	web_search_tool_type = str(config.get("web_search_tool_type", "text"))
+	apply_patch_tool_type = config.get("apply_patch_tool_type", null)
+	experimental_supported_tools = config.get("experimental_supported_tools", [])
+	raw_model_info = config.get("raw_model_info", {})
+	is_reasoning_model = not supported_reasoning_levels.is_empty() or not reasoning_effort.is_empty()
+	supports_image_generation = ChatGPTModelManager.supports_image_generation(config)
 	var max_ctx = config.get("max_context_window", config.get("context_window", null))
 	if max_ctx != null:
-		p.default_context = int(max_ctx)
-	return p
+		default_context = int(max_ctx)
