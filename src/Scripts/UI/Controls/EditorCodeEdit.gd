@@ -237,9 +237,9 @@ func _clear_preview_highlights() -> void:
 
 
 ## Keep an untouched preview out of the project's stored document.
-func project_text() -> String:
+func project_text(buffer: DocumentBuffer) -> String:
 	if _preview_display_text != null and text == _preview_display_text:
-		return _preview_original_text
+		return buffer.text if buffer != null else _preview_original_text
 	return text
 
 
