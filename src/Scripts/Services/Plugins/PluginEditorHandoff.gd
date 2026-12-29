@@ -83,6 +83,69 @@ func preview_text(source: Editor) -> Dictionary:
 	return mounted
 
 
+func restore_project_web_panel(source: Editor, link: Dictionary) -> Dictionary:
+	var owner := str(link.get("plugin_id", ""))
+	var panel_name := str(link.get("panel_name", ""))
+	var extension := PluginEditorRegistry.normalize_extension(str(link.get("file_kind", "")))
+	var database: PluginDB = manager.get_db() if is_instance_valid(manager) else null
+	if database == null or database.get_by_id(owner) == null:
+		return _failure("The '%s' plugin is missing. Install it in Tools to restore this panel." % owner)
+	if not source.file.is_empty() and source.source_extension() != extension:
+		return _failure("This file no longer matches the saved panel's file kind.")
+	var claim := _project_panel_claim(owner, panel_name, extension)
+	if claim.is_empty():
+		return _failure("The '%s' plugin no longer claims %s for the '%s' panel." % [owner, extension, panel_name])
+	var readiness := PluginReadiness.new(manager, null)
+	var admitted := await readiness.admit_file_provider(owner, PluginReadiness.OpenIntent.PROJECT)
+	if not is_instance_valid(source) or source.is_queued_for_deletion() or not source.is_inside_tree():
+		return _failure("The source tab was closed.")
+	if not admitted.ok:
+		return _failure(str(admitted.get("message", "The '%s' plugin is unavailable." % owner)))
+	claim = _project_panel_claim(owner, panel_name, extension)
+	if claim.is_empty() or (not source.file.is_empty() and source.source_extension() != extension):
+		return _failure("The document or its panel claim changed while the plugin was starting.")
+
+	if source.file.is_empty():
+		source.declared_source_extension = extension
+		if source.get_document_buffer() == null:
+			var document_registry: DocumentRegistry = documents.call()
+			var buffer: DocumentBuffer = document_registry.create_unbacked_buffer(source.code_edit.text, source.tab_title).buffer
+			source.bind_to_buffer_path(buffer.file_path)
+			if not source.is_content_saved():
+				buffer.mark_dirty()
+	elif source.get_document_buffer() == null:
+		var document_registry: DocumentRegistry = documents.call()
+		var resolved := document_registry.get_or_create_buffer(source.file)
+		if not resolved.ok:
+			return _failure(str(resolved.error))
+		var buffer: DocumentBuffer = resolved.buffer
+		var binding_error := PairedWeb.bind_file_source(source, buffer)
+		if not binding_error.is_empty():
+			return _failure(binding_error)
+	if not ClassDB.class_exists("CefTexture"):
+		return _failure("The embedded browser is unavailable in this build.")
+	return PairedWeb.open_source(pane, database.get_by_id(owner), webview_broker, claim, source)
+
+
+func _project_panel_claim(owner: String, panel_name: String, extension: String) -> Dictionary:
+	if registry == null or extension.is_empty():
+		return {}
+	var database: PluginDB = manager.get_db()
+	var definition := database.get_by_id(owner)
+	if definition == null:
+		return {}
+	var panel := PluginEditorRegistry.editor_item_panel(definition.ui_panels, panel_name)
+	var claim := registry.resolve_extension(extension)
+	if claim.get("plugin_id") != owner or claim.get("panel_name") != panel_name \
+			or claim.get("panel_kind") != "html" or claim.get("render_mode") != "paired_dsl" \
+			or panel.get("kind", "html") != "html" or panel.get("render_mode") != "paired_dsl":
+		return {}
+	for manifest_extension: Variant in panel.get("file_extensions", []):
+		if PluginEditorRegistry.normalize_extension(str(manifest_extension)) == extension:
+			return claim
+	return {}
+
+
 func _provider_error(owner: String) -> String:
 	var status := manager.get_plugin_status(owner) if manager != null else {}
 	if not status.get("running", false):

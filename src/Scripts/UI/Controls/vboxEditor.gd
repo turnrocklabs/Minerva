@@ -4,6 +4,7 @@ extends VBoxContainer
 const SpreadsheetSession := preload("res://Scripts/Services/Plugins/SpreadsheetSession.gd")
 const GraphicsProjectEntry := preload("res://Scripts/Services/Plugins/GraphicsProjectEntry.gd")
 const PROJECT_TEXT_DRAFT := &"project_text_draft"
+const PROJECT_WEB_LINK := &"project_web_link"
 
 @export var editor_pane: EditorPane
 @export var editor_scene: PackedScene
@@ -41,11 +42,24 @@ func _update_undo_redo_visibility() -> void:
 
 func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 	var editors_serialized: Array[Dictionary] = []
-	var tab_idx := 0
-	for editor in editor_pane.get_open_editors():
+	var editors := editor_pane.get_open_editors()
+	var paired_views: Dictionary = {}
+	var panel_links: Dictionary = {}
+	for renderer: Editor in editors:
+		if not renderer.is_paired_web_view():
+			continue
+		var source := renderer.paired_web_source()
+		if source == null or source not in editors:
+			continue
+		paired_views[renderer] = true
+		panel_links[source] = {"plugin_id": renderer.plugin_id, "panel_name": renderer.panel_name,
+			"file_kind": source.source_extension()}
+	for editor: Editor in editors:
+		if paired_views.has(editor):
+			continue
+		var tab_idx := editor_pane.Tabs.get_tab_idx_from_control(editor)
 		if not editor.pending_plugin_entry.is_empty():
 			editors_serialized.append(editor.pending_plugin_entry.duplicate(true))
-			tab_idx += 1
 			continue
 		var content
 		match editor.type:
@@ -71,7 +85,6 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 			if editor.plugin_id == "sheets" and editor.has_meta("legacy_spreadsheet_reference"):
 				plugin_entry["legacy_spreadsheet_reference"] = editor.get_meta("legacy_spreadsheet_reference")
 			editors_serialized.append(plugin_entry)
-			tab_idx += 1
 			continue
 
 		var editor_data = {
@@ -81,10 +94,12 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 			"content": content,
 			"associated_object": SingletonObject.registered_object_get_uuid(editor.associated_object),
 		}
-		if editor.type == Editor.Type.TEXT and not editor.file.is_empty() and not editor.is_content_saved():
-			editor_data["text_draft_base"] = editor.code_edit.saved_content.sha256_text()
+		if editor.type == Editor.Type.TEXT:
+			if not editor.file.is_empty() and not editor.is_content_saved():
+				editor_data["text_draft_base"] = editor.code_edit.saved_content.sha256_text()
+			if panel_links.has(editor):
+				editor_data["paired_web_panel"] = panel_links[editor]
 		editors_serialized.append(editor_data)
-		tab_idx += 1
 	
 	return editors_serialized
 
@@ -167,6 +182,11 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 				editor_inst.code_edit.text = editor_ser.get("content")
 			else:
 				editor_inst.set_meta(PROJECT_TEXT_DRAFT, text_draft)
+			var saved_link: Variant = editor_ser.get("paired_web_panel")
+			if saved_link is Dictionary:
+				var link: Dictionary = saved_link
+				if not link.is_empty():
+					editor_inst.set_meta(PROJECT_WEB_LINK, link.duplicate(true))
 		
 		elif editor_inst.type == Editor.Type.KANBAN:
 			# Deserialize kanban board
@@ -188,6 +208,15 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 		editor_instances.append(editor_inst)
 	
 	return editor_instances
+
+
+static func restore_project_web_panel(source: Editor) -> void:
+	if not source.has_meta(PROJECT_WEB_LINK):
+		return
+	var link: Dictionary = source.get_meta(PROJECT_WEB_LINK)
+	source.remove_meta(PROJECT_WEB_LINK)
+	var handoff: PluginEditorHandoff = SingletonObject._editor_handoff()
+	await handoff.restore_project_web_panel(source, link)
 
 
 static func _linked_text_draft(entry: Dictionary, path: String) -> Dictionary:

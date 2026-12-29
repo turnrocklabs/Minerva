@@ -442,6 +442,8 @@ func deserialize_project(data: Dictionary) -> int:
 		SingletonObject.editor_pane.Tabs.set_tab_title(tab_idx, editor.tab_title)
 		if editor.file:
 			SingletonObject.editor_pane.Tabs.set_tab_tooltip(tab_idx, editor.file)
+	for editor: Editor in editor_nodes:
+		await EditorContainer.restore_project_web_panel(editor)
 
 	# Restore triggers (per-project)
 	if SingletonObject.trigger_manager:
