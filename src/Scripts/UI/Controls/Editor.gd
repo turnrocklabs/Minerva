@@ -610,7 +610,7 @@ func _restore_closed_text(state: Dictionary) -> void:
 	if file.is_empty():
 		if untitled != null:
 			bind_to_buffer_path(untitled.file_path)
-			_set_code_edit_text_from_buffer(untitled.text)
+			replace_document_text(untitled.text)
 		return
 
 	bind_to_buffer_path(file)
@@ -622,7 +622,7 @@ func _restore_closed_text(state: Dictionary) -> void:
 	if not has_live_work and state.has("file_edit"):
 		var file_edit: String = state["file_edit"]
 		_document_buffer.apply_edit(file_edit)
-	_set_code_edit_text_from_buffer(_document_buffer.text)
+	replace_document_text(_document_buffer.text)
 
 
 func _restore_closed_plugin_panel(state: Variant) -> void:
@@ -1240,13 +1240,13 @@ func _load_text_file(filename: String):
 			push_warning(error)
 			SingletonObject.ErrorDisplay("Couldn't open file", error)
 			return
-		_set_code_edit_text_from_buffer(fa_object.get_as_text())
+		replace_document_text(fa_object.get_as_text())
 		code_edit.saved_content = code_edit.text
 		code_edit.text_changed.emit()
 		_load_annotations_sidecar(filename)
 		return
 
-	_set_code_edit_text_from_buffer(_document_buffer.text)
+	replace_document_text(_document_buffer.text)
 	code_edit.text_changed.emit() # the signal is not emitted for some reason
 	_load_annotations_sidecar(filename)
 	# %SaveButton.disabled = false
@@ -1406,10 +1406,16 @@ func _on_shared_buffer_saved() -> void:
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
 
-## Set code_edit.text from a buffer-side string, with reentrancy guarded so the
-## resulting code_edit.text_changed signal doesn't echo back into the buffer.
-func _set_code_edit_text_from_buffer(new_text: String) -> void:
-	if code_edit == null or code_edit.text == new_text:
+## Show authoritative document text without echoing it back into the buffer.
+func replace_document_text(new_text: String) -> void:
+	if code_edit == null:
+		return
+	var preview_ended := code_edit.discard_diff_preview()
+	if preview_ended:
+		%btnApplyDiff.disabled = true
+	if code_edit.text == new_text:
+		if preview_ended:
+			SingletonObject.UpdateUnsavedTabIcon.emit()
 		return
 	# Assigning `text` is recorded by Godot (4.6) as a SINGLE undoable step and
 	# preserves prior undo history, so an agent/MCP edit landing here stays
@@ -1442,10 +1448,11 @@ func _set_code_edit_text_from_buffer(new_text: String) -> void:
 ## edit echoed back, MCP tool edit, another attached panel). Pulls the new
 ## text into code_edit if it differs.
 func _on_buffer_text_changed(new_text: String, _new_version: int) -> void:
-	_set_code_edit_text_from_buffer(new_text)
+	replace_document_text(new_text)
 
 
 func _on_buffer_reloaded() -> void:
+	replace_document_text(_document_buffer.text)
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
 
@@ -2035,7 +2042,7 @@ func _on_create_note_button_pressed() -> void:
 
 	match type:
 		Type.TEXT:
-			new_note = Note.create_text_note(tab_title, code_edit.text)
+			new_note = Note.create_text_note(tab_title, code_edit.document_text(_document_buffer))
 			if new_note != null:
 				new_note.source_extension = source_extension()
 		Type.IMAGE_VIEWER:
@@ -2489,7 +2496,7 @@ func _create_note() -> Note:
 	match type:
 		Type.TEXT:
 			print("[Editor] Creating TEXT note...")
-			note = Note.create_text_note("Editor Note", code_edit.text)
+			note = Note.create_text_note("Editor Note", code_edit.document_text(_document_buffer))
 		Type.IMAGE_VIEWER:
 			note = Note.create_image_note("Editor Note", image_viewer.image)
 		Type.PLUGIN_SCENE:
@@ -2660,7 +2667,7 @@ func _update_note(note: Note, saved_path: String = "") -> void:
 		if note.source_extension.is_empty():
 			note.source_extension = source_extension()
 		var controls_container = note.get_controls_container() as NoteTextControls
-		controls_container.content = code_edit.text
+		controls_container.content = code_edit.document_text(_document_buffer)
 
 	elif note.type == Note.Type.IMAGE and PluginScenePanelHost.can_export_image(plugin_scene_root):
 		var picture := PluginScenePanelHost.export_image(plugin_scene_root)

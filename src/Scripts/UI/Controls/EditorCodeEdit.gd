@@ -84,8 +84,8 @@ func _reset_diff_state() -> void:
 # PUBLIC API – Preview diff with highlights   (dual-buffer approach)
 # ══════════════════════════════════════════════════════════════════
 func preview_diff(diff: String) -> void:
-	_raw_diff = diff
 	clear_diff_preview()
+	_raw_diff = diff
 	_preview_original_text = text
 
 	var view_lines  := _text_to_lines(text)   # What the user will SEE
@@ -221,15 +221,14 @@ func apply_diff(diff: String) -> void:
 # ══════════════════════════════════════════════════════════════════
 # Preview-cleanup helpers
 # ══════════════════════════════════════════════════════════════════
-func _clear_preview_highlights() -> void:
-	for ln in _preview_highlighted:
-		if ln < get_line_count():
-			set_line_background_color(ln, Color(0, 0, 0, 0))
-	_preview_highlighted.clear()
-	_applied_hunks.clear()
-	_pending_hunks.clear()
-	_preview_original_text = null
-	_last_preview_text     = ""
+## End the preview without restoring its old snapshot.
+func discard_diff_preview() -> bool:
+	if _preview_original_text == null:
+		return false
+	_reset_diff_state()
+	editable = true
+	_review_hunk_index = -1
+	return true
 
 func document_text(buffer: DocumentBuffer) -> String:
 	if _preview_original_text == null:
@@ -241,7 +240,7 @@ func document_text(buffer: DocumentBuffer) -> String:
 func clear_diff_preview() -> void:
 	if _preview_original_text != null:
 		text = _preview_original_text
-	_clear_preview_highlights()
+		discard_diff_preview()
 
 
 
