@@ -444,7 +444,7 @@ func _doc_read(args: Dictionary) -> Dictionary:
 		KIND_TEXT_LOCAL:
 			var editor = t.editor
 			var local_read := {
-				"text": editor.code_edit.document_text(null),
+				"text": editor.code_edit.text,
 				"version": 0,
 				"dirty": _editor_is_dirty(editor),
 				"path": "",
@@ -602,7 +602,8 @@ func _doc_write(args: Dictionary) -> Dictionary:
 			return _ok(write_resp)
 		KIND_TEXT_LOCAL:
 			var editor = t.editor
-			editor.replace_document_text(text)
+			editor.code_edit.text = text
+			editor.code_edit.text_changed.emit()
 			return _ok({
 				"version": 0,
 				"dirty": true,
@@ -670,7 +671,7 @@ func _doc_edit(args: Dictionary) -> Dictionary:
 				return vg
 			current_text = (t.buffer as DocumentBuffer).text
 		KIND_TEXT_LOCAL:
-			current_text = t.editor.code_edit.document_text(null)
+			current_text = t.editor.code_edit.text
 
 	var idx := current_text.find(old_str)
 	if idx == -1:
@@ -706,7 +707,8 @@ func _doc_edit(args: Dictionary) -> Dictionary:
 				resp["saved"] = true
 			return _ok(resp)
 		KIND_TEXT_LOCAL:
-			t.editor.replace_document_text(new_text)
+			t.editor.code_edit.text = new_text
+			t.editor.code_edit.text_changed.emit()
 			return _ok({
 				"version": 0,
 				"dirty": true,
@@ -859,7 +861,7 @@ static func _editor_is_dirty(editor) -> bool:
 	var saved: String = ""
 	if "saved_content" in editor.code_edit:
 		saved = str(editor.code_edit.saved_content)
-	return editor.code_edit.document_text(null) != saved
+	return editor.code_edit.text != saved
 
 
 # ── Local response helpers (mirror MCPToolUtils to stay headless-testable) ──

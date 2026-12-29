@@ -610,7 +610,7 @@ func _restore_closed_text(state: Dictionary) -> void:
 	if file.is_empty():
 		if untitled != null:
 			bind_to_buffer_path(untitled.file_path)
-			replace_document_text(untitled.text)
+			_set_code_edit_text_from_buffer(untitled.text)
 		return
 
 	bind_to_buffer_path(file)
@@ -622,7 +622,7 @@ func _restore_closed_text(state: Dictionary) -> void:
 	if not has_live_work and state.has("file_edit"):
 		var file_edit: String = state["file_edit"]
 		_document_buffer.apply_edit(file_edit)
-	replace_document_text(_document_buffer.text)
+	_set_code_edit_text_from_buffer(_document_buffer.text)
 
 
 func _restore_closed_plugin_panel(state: Variant) -> void:
@@ -1240,13 +1240,13 @@ func _load_text_file(filename: String):
 			push_warning(error)
 			SingletonObject.ErrorDisplay("Couldn't open file", error)
 			return
-		replace_document_text(fa_object.get_as_text())
+		_set_code_edit_text_from_buffer(fa_object.get_as_text())
 		code_edit.saved_content = code_edit.text
 		code_edit.text_changed.emit()
 		_load_annotations_sidecar(filename)
 		return
 
-	replace_document_text(_document_buffer.text)
+	_set_code_edit_text_from_buffer(_document_buffer.text)
 	code_edit.text_changed.emit() # the signal is not emitted for some reason
 	_load_annotations_sidecar(filename)
 	# %SaveButton.disabled = false
@@ -1407,7 +1407,7 @@ func _on_shared_buffer_saved() -> void:
 
 
 ## Show authoritative document text without echoing it back into the buffer.
-func replace_document_text(new_text: String) -> void:
+func _set_code_edit_text_from_buffer(new_text: String) -> void:
 	if code_edit == null:
 		return
 	var preview_ended := code_edit.discard_diff_preview()
@@ -1448,11 +1448,11 @@ func replace_document_text(new_text: String) -> void:
 ## edit echoed back, MCP tool edit, another attached panel). Pulls the new
 ## text into code_edit if it differs.
 func _on_buffer_text_changed(new_text: String, _new_version: int) -> void:
-	replace_document_text(new_text)
+	_set_code_edit_text_from_buffer(new_text)
 
 
 func _on_buffer_reloaded() -> void:
-	replace_document_text(_document_buffer.text)
+	_set_code_edit_text_from_buffer(_document_buffer.text)
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
 
