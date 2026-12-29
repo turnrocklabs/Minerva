@@ -433,8 +433,9 @@ func deserialize_project(data: Dictionary) -> int:
 	if data.get("Editors"):
 		editor_nodes = await EditorContainer.deserialize(data.get("Editors", []))
 	
-	for editor in editor_nodes:
+	for editor: Editor in editor_nodes:
 		SingletonObject.editor_pane.adopt_editor(editor)
+		EditorContainer.restore_project_text(editor, SingletonObject.editor_pane)
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 	for editor: Editor in editor_nodes:
 		var tab_idx = SingletonObject.editor_pane.Tabs.get_tab_idx_from_control(editor)

@@ -1779,7 +1779,8 @@ func get_saved_state() -> int:
 			
 			# if we have no file or associated object, but the content is marked as saved
 			# that usually means that the editors was just created (content is empty string)
-			if not (file or is_instance_valid(associated_object)) and code_edit.text == code_edit.saved_content:
+			if not (file or is_instance_valid(associated_object)) and code_edit.text == code_edit.saved_content \
+					and (_document_buffer == null or not _document_buffer.dirty):
 				state |= FILE_SAVED | ASSOCIATED_OBJECT_SAVED
 
 		Type.LOGS:

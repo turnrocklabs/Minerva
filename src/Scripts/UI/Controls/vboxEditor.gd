@@ -3,6 +3,7 @@ extends VBoxContainer
 
 const SpreadsheetSession := preload("res://Scripts/Services/Plugins/SpreadsheetSession.gd")
 const GraphicsProjectEntry := preload("res://Scripts/Services/Plugins/GraphicsProjectEntry.gd")
+const PROJECT_TEXT_DRAFT := &"project_text_draft"
 
 @export var editor_pane: EditorPane
 @export var editor_scene: PackedScene
@@ -80,6 +81,8 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 			"content": content,
 			"associated_object": SingletonObject.registered_object_get_uuid(editor.associated_object),
 		}
+		if editor.type == Editor.Type.TEXT and not editor.file.is_empty() and not editor.is_content_saved():
+			editor_data["text_draft_base"] = editor.code_edit.saved_content.sha256_text()
 		editors_serialized.append(editor_data)
 		tab_idx += 1
 	
@@ -115,6 +118,14 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 		var known_type: bool = ser_type != Editor.Type.UNAVAILABLE and ser_type in Editor.Type.values()
 		var file: Variant = editor_ser.get("file")
 		var associated_object: Object = SingletonObject.get_registered_object(editor_ser.get("associated_object"))
+		var text_draft := {}
+		if ser_type == Editor.Type.TEXT and file is String:
+			var linked_path: String = file
+			if not linked_path.is_empty():
+				text_draft = _linked_text_draft(editor_ser, linked_path)
+				if text_draft.get("missing", false):
+					file = null
+					associated_object = null
 		var editor_inst: Editor
 		if ser_type == Editor.Type.PLUGIN_SCENE:
 			editor_inst = Editor.create_plugin_scene(
@@ -152,7 +163,10 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 			editor_inst.show_project_placeholder(original_entry, "This build cannot open this tab type.")
 
 		elif editor_inst.type == Editor.Type.TEXT:
-			editor_inst.code_edit.text = editor_ser.get("content")
+			if text_draft.is_empty():
+				editor_inst.code_edit.text = editor_ser.get("content")
+			else:
+				editor_inst.set_meta(PROJECT_TEXT_DRAFT, text_draft)
 		
 		elif editor_inst.type == Editor.Type.KANBAN:
 			# Deserialize kanban board
@@ -174,6 +188,57 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 		editor_instances.append(editor_inst)
 	
 	return editor_instances
+
+
+static func _linked_text_draft(entry: Dictionary, path: String) -> Dictionary:
+	var base: Variant = entry.get("text_draft_base")
+	var text: Variant = entry.get("content")
+	if not base is String or not text is String:
+		return {}
+	var fingerprint: String = base
+	if fingerprint.is_empty():
+		return {}
+	var disk := DiskAccess.read(path)
+	return {"base": fingerprint, "text": text, "name": path.get_file(), "missing": not disk.ok}
+
+
+static func restore_project_text(editor: Editor, pane: EditorPane) -> void:
+	if not editor.has_meta(PROJECT_TEXT_DRAFT):
+		return
+	var draft: Dictionary = editor.get_meta(PROJECT_TEXT_DRAFT)
+	editor.remove_meta(PROJECT_TEXT_DRAFT)
+	var text: String = draft.text
+	var buffer := editor.get_document_buffer()
+	var missing: bool = draft.missing
+	if not missing:
+		var disk := DiskAccess.read(editor.file)
+		missing = not disk.ok
+		if not missing and buffer != null:
+			if buffer.text == text:
+				return
+			var disk_text: String = disk.text
+			if buffer.text.sha256_text() == draft.base and disk_text.sha256_text() == draft.base:
+				buffer.apply_edit(text)
+				return
+
+	var title: String = "%s, unsaved text from the project" % draft.name
+	var recovered := editor
+	if missing:
+		recovered.unbind_document_buffer()
+		recovered.file = ""
+	else:
+		recovered = Editor.create(Editor.Type.TEXT, null, title, null, false)
+		pane.adopt_editor(recovered)
+		pane.Tabs.move_child(recovered, editor.get_index() + 1)
+	recovered.tab_title = title
+	var untitled: DocumentBuffer = DocumentRegistry.get_instance().create_unbacked_buffer("", title).buffer
+	recovered.bind_to_buffer_path(untitled.file_path)
+	untitled.apply_edit(text)
+	untitled.mark_dirty()
+	pane.Tabs.set_tab_title(pane.Tabs.get_tab_idx_from_control(recovered), title)
+	var reason := "could not be read" if missing else "changed on disk"
+	SingletonObject.create_toast_notification("%s %s. Its unsaved project text is in an untitled tab." %
+		[draft.name, reason], ToastNotification.Type.WARNING)
 
 
 static func _restore_embedded_image(editor: Editor, entry: Dictionary) -> void:
