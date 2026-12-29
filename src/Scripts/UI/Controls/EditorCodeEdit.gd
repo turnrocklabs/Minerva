@@ -24,7 +24,7 @@ const WHITESPACE_TOLERANCE := false  # ignore leading/trailing whitespace
 # ──────────────────────────────────────────────────────────────────
 # Preview state
 # ──────────────────────────────────────────────────────────────────
-var _preview_original_text := ""
+var _preview_original_text: Variant = null
 var _last_preview_text     := ""      # Patched file committed in Apply
 var _raw_diff              := ""
 var _preview_highlighted   : Array = []
@@ -73,7 +73,7 @@ func _reset_diff_state() -> void:
 			set_line_background_color(ln, Color(0, 0, 0, 0))
 	
 	# Reset all state variables to empty/initial values
-	_preview_original_text = ""
+	_preview_original_text = null
 	_last_preview_text = ""
 	_raw_diff = ""
 	_preview_highlighted.clear()
@@ -228,11 +228,18 @@ func _clear_preview_highlights() -> void:
 	_preview_highlighted.clear()
 	_applied_hunks.clear()
 	_pending_hunks.clear()
-	_preview_original_text = ""
+	_preview_original_text = null
 	_last_preview_text     = ""
 
+func document_text(buffer: DocumentBuffer) -> String:
+	if _preview_original_text == null:
+		return text
+	var original: String = _preview_original_text
+	return buffer.text if buffer != null else original
+
+
 func clear_diff_preview() -> void:
-	if _preview_original_text != "":
+	if _preview_original_text != null:
 		text = _preview_original_text
 	_clear_preview_highlights()
 

@@ -68,7 +68,7 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 		var content
 		match editor.type:
 			Editor.Type.TEXT:
-				content = editor.code_edit.text
+				content = editor.code_edit.document_text(editor.get_document_buffer())
 			Editor.Type.KANBAN:
 				# Serialize kanban board
 				if editor.kanban_board and editor.kanban_board.task_store:
@@ -99,8 +99,9 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 			"associated_object": SingletonObject.registered_object_get_uuid(editor.associated_object),
 		}
 		if editor.type == Editor.Type.TEXT:
-			if not editor.file.is_empty() and not editor.is_content_saved():
-				editor_data["text_draft_base"] = editor.code_edit.saved_content.sha256_text()
+			if not editor.file.is_empty():
+				var baseline := editor.code_edit.saved_content
+				editor_data["text_draft_base"] = baseline.sha256_text() if content != baseline else ""
 			if panel_links.has(editor):
 				editor_data["paired_web_panel"] = panel_links[editor]
 		editors_serialized.append(editor_data)
@@ -258,15 +259,14 @@ static func restore_project_web_panel(source: Editor, fallback: Editor = null) -
 
 
 static func _linked_text_draft(entry: Dictionary, path: String) -> Dictionary:
-	var base: Variant = entry.get("text_draft_base")
-	var text: Variant = entry.get("content")
-	if not base is String or not text is String:
-		return {}
-	var fingerprint: String = base
-	if fingerprint.is_empty():
+	var content: Variant = entry.get("content")
+	if not content is String:
 		return {}
 	var disk := DiskAccess.read(path)
-	return {"base": fingerprint, "text": text, "name": path.get_file(), "missing": not disk.ok}
+	var fingerprint: String = entry.get("text_draft_base", "") if entry.get("text_draft_base") is String else ""
+	if disk.ok and fingerprint.is_empty():
+		return {}
+	return {"base": fingerprint, "text": content, "name": path.get_file(), "missing": not disk.ok}
 
 
 static func restore_project_text(editor: Editor, pane: EditorPane) -> void:
@@ -281,11 +281,13 @@ static func restore_project_text(editor: Editor, pane: EditorPane) -> void:
 		var disk := DiskAccess.read(editor.file)
 		missing = not disk.ok
 		if not missing and buffer != null:
-			if buffer.text == text:
-				return
 			var disk_text: String = disk.text
-			if buffer.text.sha256_text() == draft.base and disk_text.sha256_text() == draft.base:
-				buffer.apply_edit(text)
+			editor.code_edit.saved_content = disk_text
+			if disk_text.sha256_text() == draft.base:
+				if buffer.text != text:
+					buffer.apply_edit(text)
+				return
+			if buffer.text == disk_text and disk_text == text:
 				return
 
 	var title: String = "%s, unsaved text from the project" % draft.name
