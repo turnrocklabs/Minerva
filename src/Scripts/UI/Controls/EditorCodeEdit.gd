@@ -25,7 +25,6 @@ const WHITESPACE_TOLERANCE := false  # ignore leading/trailing whitespace
 # Preview state
 # ──────────────────────────────────────────────────────────────────
 var _preview_original_text := ""
-var _preview_display_text: Variant = null
 var _last_preview_text     := ""      # Patched file committed in Apply
 var _raw_diff              := ""
 var _preview_highlighted   : Array = []
@@ -75,7 +74,6 @@ func _reset_diff_state() -> void:
 	
 	# Reset all state variables to empty/initial values
 	_preview_original_text = ""
-	_preview_display_text = null
 	_last_preview_text = ""
 	_raw_diff = ""
 	_preview_highlighted.clear()
@@ -126,7 +124,6 @@ func preview_diff(diff: String) -> void:
 	# 4️⃣ Cache & display
 	_last_preview_text = "\n".join(patch_lines)
 	text               = "\n".join(view_lines)
-	_preview_display_text = text
 
 	for i in additions:
 		_highlight_line(i, Color(0.25, 1, 0.25, 0.35))
@@ -232,16 +229,7 @@ func _clear_preview_highlights() -> void:
 	_applied_hunks.clear()
 	_pending_hunks.clear()
 	_preview_original_text = ""
-	_preview_display_text = null
 	_last_preview_text     = ""
-
-
-## Keep an untouched preview out of the project's stored document.
-func project_text(buffer: DocumentBuffer) -> String:
-	if _preview_display_text != null and text == _preview_display_text:
-		return buffer.text if buffer != null else _preview_original_text
-	return text
-
 
 func clear_diff_preview() -> void:
 	if _preview_original_text != "":
