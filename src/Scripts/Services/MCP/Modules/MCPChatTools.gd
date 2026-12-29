@@ -188,6 +188,7 @@ func register_tools() -> void:
 					"description": "The UUID returned from minerva_create_chat (not the display name)"
 				},
 				"generation_options": {"type": "object", "description": "Per-request Core generation or API reasoning options; inspect advertised keys with minerva_get_generation_options. Not saved as chat/model preferences; saved model reasoning choices take precedence."},
+				"show": {"type": "boolean", "description": "Show and select the destination chat. Defaults to false."},
 				"message": {
 					"type": "string",
 					"description": "The message to send"
@@ -876,6 +877,9 @@ func _send_message(args: Dictionary, context: ExecutionContext = null) -> Dictio
 	var was_caller_driven: bool = history.CallerDriven
 	if context != null and context.origin == "http":
 		history.CallerDriven = true
+	var shown := false
+	if args.get("show", false) == true and history is ChatHistory and not history.Deleted and SingletonObject.Chats:
+		shown = SingletonObject.Chats.show_new_chat(history as ChatHistory)
 	var submitted: Dictionary = MCPToolUtils.submit_user_message(
 		history, message, generation_options)
 	if not submitted.get("success", false):
@@ -888,11 +892,13 @@ func _send_message(args: Dictionary, context: ExecutionContext = null) -> Dictio
 		return {
 			"success": true,
 			"queued": true,
+			"shown": shown,
 			"message": "Chat was mid-request — message queued and will run when that turn ends. Use minerva_check_worker to monitor progress."
 		}
 
 	return {
 		"success": true,
+		"shown": shown,
 		"message": "Message sent. Use minerva_check_worker to monitor worker progress (compact). Use minerva_get_chat_history only to read final results."
 	}
 
