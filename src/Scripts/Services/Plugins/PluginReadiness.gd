@@ -1,6 +1,8 @@
 class_name PluginReadiness
 extends RefCounted
 ## One bounded, event-driven admission before dispatch; never retries a mutation.
+enum OpenIntent { NONE, FILE_MENU, AGENT, PROJECT }
+
 var manager: PluginManager
 var tools: PluginToolRegistry
 
@@ -117,13 +119,49 @@ func _document_owner(handoff: PluginEditorHandoff, action: String, args: Diction
 		return str(handoff.registry.resolve_file("." + file_path.get_extension()).get("plugin_id", ""))
 	return ""
 
+func admit_file_provider(provider: String, intent: OpenIntent, context: MCPExecutionContext = null) -> Dictionary:
+	if not is_instance_valid(manager) or (context != null and context.is_stopped()):
+		return await wait_for_provider(provider, 30.0, context)
+	var state: int = manager.get_plugin_status(provider).get("state", -1)
+	var label := "The '%s' plugin" % provider
+	if state in [PluginDefinition.State.ERROR, PluginDefinition.State.CRASH_LOOP,
+			PluginManager.S_BUILD_FAILED, PluginManager.S_NEEDS_BINARY]:
+		return _file_failure("provider_stopped: " + provider, label + " failed. Check its status in Tools before trying again.")
+	var stopped_by_person := manager.stopped_by_person(provider)
+	if stopped_by_person and intent != OpenIntent.FILE_MENU:
+		return _file_failure("provider_stopped: " + provider, label + " was stopped in this session. Start it from Tools or reopen the file from File > Open.")
+	if state == PluginDefinition.State.INSTALLED or stopped_by_person:
+		var started := await manager.start_plugin(provider)
+		if started.has("error") and manager.get_plugin_status(provider).get("state") not in [
+				PluginDefinition.State.STARTING, PluginDefinition.State.RUNNING]:
+			return _file_failure("provider_stopped: " + provider, label + " could not start. Check its status in Tools before trying again.")
+	var result := await wait_for_provider(provider, 30.0, context)
+	if not result.ok and (context == null or not context.is_stopped()):
+		result["message"] = label + " is unavailable. Check its status in Tools before trying again."
+	return result
+
+
+func _file_failure(code: String, message: String) -> Dictionary:
+	var result := _failure(code)
+	result["message"] = message
+	return result
+
+
 func handoff_when_ready(handoff: PluginEditorHandoff, action: String, args: Dictionary,
-		context: MCPExecutionContext = null) -> Dictionary:
+		context: MCPExecutionContext = null, intent: OpenIntent = OpenIntent.NONE) -> Dictionary:
 	if context != null and context.is_stopped():
 		return _failure(str(context.stopped_result().error))
 	var provider := _document_owner(handoff, action, args)
 	if not provider.is_empty():
-		var admitted := await wait_for_provider(provider, 30.0, context)
+		var open_intent := action == "open" and intent != OpenIntent.NONE
+		var path := str(args.get("path", ""))
+		var admitted: Dictionary
+		if open_intent and not FileAccess.file_exists(ProjectSettings.globalize_path(path)):
+			return handoff.handoff(action, args)
+		if open_intent and "open" in handoff.registry.resolve_file("." + path.get_extension()).get("file_actions", ["open", "create"]):
+			admitted = await admit_file_provider(provider, intent, context)
+		else:
+			admitted = await wait_for_provider(provider, 30.0, context)
 		if not admitted.get("ok", false):
 			return admitted
 		if provider != _document_owner(handoff, action, args):

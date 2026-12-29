@@ -128,7 +128,8 @@ func _open_file(args: Dictionary, context: MCPExecutionContext = null) -> Dictio
 	if not action is String or action not in ["open", "import"]:
 		return MCPToolUtils.error("action must be open or import")
 	var action_name: String = action
-	var result: Dictionary = await SingletonObject.open_file_when_ready(path, action_name, context)
+	var result: Dictionary = await SingletonObject.open_file_when_ready(
+		path, action_name, context, PluginReadiness.OpenIntent.AGENT)
 
 	# open_file_at_path already returns {ok, editor_kind, editor_name, ...} or
 	# {ok: false, errors: [...]}.  Surface the result directly; callers read ok.
@@ -142,8 +143,10 @@ func _open_file(args: Dictionary, context: MCPExecutionContext = null) -> Dictio
 	else:
 		# Flatten errors array into a single message for the MCP error field.
 		var errors: Array = result.get("errors", ["unknown error"])
-		return {"success": false, "ok": false, "errors": errors,
-				"error": ", ".join(errors)}
+		var failure := {"success": false, "ok": false, "errors": errors, "error": ", ".join(errors)}
+		if result.has("message"):
+			failure["message"] = result.message
+		return failure
 
 
 func _create_plugin_editor(args: Dictionary, context: MCPExecutionContext = null) -> Dictionary:

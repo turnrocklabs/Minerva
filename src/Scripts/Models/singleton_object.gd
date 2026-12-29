@@ -753,13 +753,14 @@ func _notify_plugin_refusal(message: String) -> void:
 
 ## GUI spreadsheet requests use the same admission as MCP, retaining a failed
 ## request in a recovery dialog rather than creating a fallback document.
-func request_spreadsheet_gui(action: String, arguments: Dictionary) -> void:
+func request_spreadsheet_gui(action: String, arguments: Dictionary,
+		intent: PluginReadiness.OpenIntent = PluginReadiness.OpenIntent.NONE) -> void:
 	var request_arguments := arguments.duplicate(true)
 	var operation := func(context: MCPExecutionContext) -> Dictionary:
 		if action == "create":
 			var created: Dictionary = await create_plugin_editor_when_ready(request_arguments, context)
 			return {"ok": created.get("success", false), "errors": [str(created.get("error", "Spreadsheet creation refused"))]}
-		return await open_file_when_ready(str(request_arguments.get("path", "")), action, context)
+		return await open_file_when_ready(str(request_arguments.get("path", "")), action, context, intent)
 	var provider_resolver := func() -> String:
 		if action == "create" or plugin_editor_registry == null:
 			return "sheets"
@@ -771,7 +772,8 @@ func request_spreadsheet_gui(action: String, arguments: Dictionary) -> void:
 		get_tree().root.add_child(recovery)
 		var errors: Array = result.get("errors", [])
 		var manager: PluginManager = plugin_manager
-		recovery.configure(", ".join(PackedStringArray(errors)), operation, provider_resolver, manager, editor_pane)
+		var message: String = result.get("message", ", ".join(PackedStringArray(errors)))
+		recovery.configure(message, operation, provider_resolver, manager, editor_pane)
 		recovery.popup_centered(Vector2i(600, 240))
 
 
@@ -2038,8 +2040,9 @@ func request_graphics_gui() -> void:
 		_notify_plugin_refusal(str(result.get("error", "Graphics could not open.")))
 
 
-func open_file_when_ready(path: String, action: String = "open", context: MCPExecutionContext = null) -> Dictionary:
-	return await _plugin_readiness().handoff_when_ready(_editor_handoff(), action, {"path": path}, context)
+func open_file_when_ready(path: String, action: String = "open", context: MCPExecutionContext = null,
+		intent: PluginReadiness.OpenIntent = PluginReadiness.OpenIntent.NONE) -> Dictionary:
+	return await _plugin_readiness().handoff_when_ready(_editor_handoff(), action, {"path": path}, context, intent)
 
 
 func create_plugin_editor_when_ready(arguments: Dictionary, context: MCPExecutionContext = null) -> Dictionary:

@@ -23,7 +23,8 @@ func _write(path: String, text: String) -> void:
 		file.store_string(text)
 		file.close()
 
-func _install(manager: PluginManager, id: String, extension: String, paired: bool, actions: Array[String] = ["open", "import", "create"]) -> PluginDefinition:
+func _install(manager: PluginManager, id: String, extension: String, paired: bool,
+		actions: Array[String] = ["open", "import", "create"], with_backend: bool = false) -> PluginDefinition:
 	var directory := "user://plugins/" + id
 	var panel := {"name": "main", "kind": "godot_scene", "entry_scene": "Panel.tscn", "scripts": ["Panel.gd"],
 		"file_extensions": [extension, ".minsheet", ".csv"] if id == "file_contract" else [extension], "file_actions": actions}
@@ -32,12 +33,15 @@ func _install(manager: PluginManager, id: String, extension: String, paired: boo
 	var manifest := {"id": id, "name": id, "version": "1.0.0", "host_api_version": "2",
 		"backend": {"transport": "stdio", "entrypoint": "python3"}, "ui": {"panels": [panel]},
 		"editor_items": [{"id": id + "_new", "name": id, "panel": "main"}]}
+	if with_backend:
+		manifest["autostart"] = false
+		manifest.backend["args"] = [ProjectSettings.globalize_path("res://test/fixtures/stdio_timing_probe/stdio_timing_probe.py"), "--profile", "legacy"]
 	_write(directory.path_join("manifest.json"), JSON.stringify(manifest))
 	_write(directory.path_join("Panel.gd"), PANEL)
 	_write(directory.path_join("Panel.tscn"), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="Panel.gd" id="1"]\n[node name="Panel" type="Control"]\nscript = ExtResource("1")\n')
 	var definition: PluginDefinition = manager.get_db().install(directory.path_join("manifest.json"))
 	check("real provider manifest installs: " + id, definition != null)
-	if definition != null:
+	if definition != null and not with_backend:
 		manager.get_db().update_state(id, PluginDefinition.State.RUNNING)
 		manager._ensure_runtime(id)["ready"] = true # Panel-only fixture; real discovery lives in dependency tests.
 	return definition
@@ -47,12 +51,15 @@ func _run() -> void:
 	var host := get_tree().root.get_node("SingletonObject")
 	var ui := preload("res://test/helpers/chat_host_render_fixture.gd").new()
 	ui.install(host)
-	var previous: Array = [host.plugin_manager, host.plugin_scene_panel_broker, host.editor_pane, host.plugin_editor_registry, host.creatable_item_registry]
+	var previous: Array = [host.plugin_manager, host.plugin_scene_panel_broker, host.editor_pane, host.plugin_editor_registry, host.creatable_item_registry, host.plugin_tool_registry]
 	var manager := PluginManager.new()
 	manager._db = PluginDB.new()
 	var policy := PluginPolicy.new(manager.get_db(), null, false)
 	var broker := PluginScenePanelBroker.new(manager, policy, CapabilityBroker.new(policy))
 	host.plugin_manager = manager
+	var registry := PluginToolRegistry.new(manager)
+	host.plugin_tool_registry = registry
+	manager.plugin_stopped.connect(registry.on_plugin_stopped)
 	host.plugin_scene_panel_broker = broker
 	get_tree().root.add_child(manager)
 	manager.set_process(false)
@@ -73,6 +80,7 @@ func _run() -> void:
 	pane.buffer_control_editor.free()
 	pane.free()
 	host.plugin_manager = previous[0]
+	host.plugin_tool_registry = previous[5]
 	host.plugin_scene_panel_broker = previous[1]
 	host.editor_pane = previous[2]
 	host.plugin_editor_registry = previous[3]
@@ -204,6 +212,7 @@ func _exercise(host: Node, manager: PluginManager, pane: EditorPane, broker: Plu
 	var reopened: Dictionary = host.open_file_at_path(open_path)
 	check("saved document reopens through its owner", reopened.get("ok", false) and reopened.get("plugin_id") == single.id
 		and JSON.parse_string(FileAccess.get_file_as_string(open_path)).get("value") == "opaque payload")
+	await _exercise_file_menu_start(host, manager, pane, directory, text)
 	var before_refusal := pane.Tabs.get_tab_count()
 	for state: int in [PluginDefinition.State.STOPPED, PluginDefinition.State.ERROR]:
 		manager.get_db().update_state(single.id, state)
@@ -211,21 +220,10 @@ func _exercise(host: Node, manager: PluginManager, pane: EditorPane, broker: Plu
 			manager.plugin_stopped.emit(single.id)
 		else:
 			manager.plugin_crashed.emit(single.id)
-		var first_path := directory.path_join("never-opened-%s.fixturefmt" % state)
-		_write(first_path, text)
-		var first: Dictionary = host.open_file_at_path(first_path)
-		check("stopped/crashed first open refuses with no new editor", not first.get("ok", true)
-			and str(first.errors).contains("plugin_not_running") and pane.Tabs.get_tab_count() == before_refusal)
 		var refused: Dictionary = host.open_file_at_path(open_path, "import")
 		check("stopped/crashed provider keeps claim and refuses without mutation", not refused.get("ok", true)
 			and str(refused.errors).contains("plugin_not_running") and host.plugin_editor_registry.resolve_extension(".fixturefmt").get("plugin_id") == single.id
 			and pane.Tabs.get_tab_count() == before_refusal and FileAccess.get_file_as_string(open_path) == text)
-		# This is the real File > Open adapter; its warning is retained in the log.
-		var opener = load("res://Scripts/UI/Controls/vboxEditor.gd").new()
-		await opener.open_file(open_path)
-		opener.free()
-		check("GUI refusal leaves tabs and source unchanged", pane.Tabs.get_tab_count() == before_refusal
-			and FileAccess.get_file_as_string(open_path) == text)
 		var create_refused: Dictionary = host.create_plugin_editor({"plugin_id": single.id, "editor_item_id": single.id + "_new"})
 		check("stopped/crashed create refuses without tabs", not create_refused.get("success", true) and pane.Tabs.get_tab_count() == before_refusal)
 	manager.get_db().update_state(single.id, PluginDefinition.State.RUNNING)
@@ -536,6 +534,46 @@ func _exercise_fixed_type_waits(host: Node, manager: PluginManager, pane: Editor
 		host.set("editor_pane", pane)
 		check(kind + " MCP destination loss refuses after wait", lost.get("success") == false
 			and str(lost.get("error", "")).contains("editor_pane not available") and pane.Tabs.get_tab_count() == before)
+
+func _exercise_file_menu_start(host: Node, manager: PluginManager, pane: EditorPane,
+		directory: String, text: String) -> void:
+	var provider := _install(manager, "file_menu_contract", ".filemenufmt", false, ["open"], true)
+	if provider == null:
+		return
+	var opener = load("res://Scripts/UI/Controls/vboxEditor.gd").new()
+	var saved: bool = host.saved_state
+	var path := directory.path_join("never-opened.filemenufmt")
+	_write(path, text)
+	var before := pane.Tabs.get_tab_count()
+	check("File menu fixture is installed and idle", provider.state == PluginDefinition.State.INSTALLED
+		and not provider.autostart and manager.get_connection(provider.id) == null)
+	await opener._on_open_files(PackedStringArray([path]))
+	await get_tree().process_frame
+	check("File > Open starts the backend and opens exactly one tab", manager.get_plugin_status(provider.id).ready
+		and manager.get_connection(provider.id) != null and pane.Tabs.get_tab_count() == before + 1)
+	if pane.Tabs.get_tab_count() == before + 1:
+		var editor: Editor = pane.Tabs.get_child(before)
+		check("the new tab loads the selected file", editor.file == path and editor.plugin_scene_root != null
+			and editor.plugin_scene_root.get("loaded_text") == text)
+		pane.Tabs.remove_child(editor)
+		editor.free()
+
+	check("the real backend stops before the failed-open check", manager.stop_plugin(provider.id, true).get("ok", false))
+	manager.get_db().update_state(provider.id, PluginDefinition.State.ERROR)
+	var capture = load("res://test/helpers/log_capture.gd").new()
+	OS.add_logger(capture)
+	await opener._on_open_files(PackedStringArray([path]))
+	OS.remove_logger(capture)
+	check("File > Open leaves a failed provider stopped, with no tab or file mutation",
+		provider.state == PluginDefinition.State.ERROR and manager.get_connection(provider.id) == null
+		and pane.Tabs.get_tab_count() == before and FileAccess.get_file_as_string(path) == text)
+	check("the warning tells the person how to act", capture.combined().contains(
+		"[Toast] The 'file_menu_contract' plugin failed. Check its status in Tools before trying again."))
+
+	opener.free()
+	host.save_state(saved)
+	manager.get_db().remove(provider.id)
+
 
 func _exercise_readiness(host: Node, manager: PluginManager, pane: EditorPane, provider: PluginDefinition,
 		directory: String, text: String) -> void:

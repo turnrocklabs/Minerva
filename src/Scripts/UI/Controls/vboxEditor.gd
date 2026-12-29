@@ -761,7 +761,7 @@ func clear_editor_tabs():
 
 func _on_open_files(files: PackedStringArray):
 	for filename in files:
-		await open_file(filename)
+		await open_file(filename, PluginReadiness.OpenIntent.FILE_MENU)
 	SingletonObject.save_state(false)
 
 
@@ -773,20 +773,21 @@ func _on_open_files(files: PackedStringArray):
 # 	editor_pane.add(new_control, name)
 
 
-func open_file(filename: String) -> void:
+func open_file(filename: String, intent: PluginReadiness.OpenIntent = PluginReadiness.OpenIntent.NONE) -> void:
 	## Delegate all type-resolution and editor-creation to the singleton helper
 	## open_file_at_path(), which is also called by the minerva_open_file MCP tool.
 	## This keeps the dispatch logic in a single place (design §7.3).
 	if PluginEditorRegistry.is_spreadsheet_extension("." + filename.get_extension()):
-		await SingletonObject.request_spreadsheet_gui("open", {"path": filename})
+		await SingletonObject.request_spreadsheet_gui("open", {"path": filename}, intent)
 		return
 	var opened: Dictionary
 	if ImageViewer.supports_path(filename):
 		opened = await SingletonObject.open_image_interactively(filename)
 	else:
-		opened = await SingletonObject.open_file_when_ready(filename)
+		opened = await SingletonObject.open_file_when_ready(filename, "open", null, intent)
 	if not opened.get("ok", false):
-		SingletonObject.create_toast_notification(", ".join(PackedStringArray(opened.get("errors", []))), ToastNotification.Type.WARNING)
+		var message: String = opened.get("message", ", ".join(PackedStringArray(opened.get("errors", []))))
+		SingletonObject.create_toast_notification(message, ToastNotification.Type.WARNING)
 
 
 func _on_h_button_pressed():
