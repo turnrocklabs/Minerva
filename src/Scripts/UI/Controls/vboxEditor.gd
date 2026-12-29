@@ -76,7 +76,7 @@ func serialize(saved_panels: Array[Dictionary] = [], selection: Dictionary = {})
 		var content
 		match editor.type:
 			Editor.Type.TEXT:
-				content = editor.code_edit.document_text(editor.get_document_buffer())
+				content = editor.code_edit.project_text()
 			Editor.Type.KANBAN:
 				# Serialize kanban board
 				if editor.kanban_board and editor.kanban_board.task_store:

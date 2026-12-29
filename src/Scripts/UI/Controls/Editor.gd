@@ -571,12 +571,12 @@ func capture_closed_tab_state() -> Dictionary:
 	if type == Type.TEXT:
 		if file.is_empty() and _document_buffer != null and DocumentRegistry.is_unbacked_path(_document_buffer.file_path):
 			# An untitled buffer has no disk path for a fresh open.
-			_document_buffer.apply_edit(code_edit.document_text(_document_buffer))
+			_document_buffer.apply_edit(code_edit.text)
 			_document_buffer.attach()
 			state["buffer"] = _document_buffer
 		elif not file.is_empty() and not is_content_saved():
 			# Keep this edit with the closed tab, away from the registry used by fresh opens.
-			state["file_edit"] = code_edit.document_text(_document_buffer)
+			state["file_edit"] = code_edit.text
 	var panel_state: Variant = null
 	if type == Type.PLUGIN_SCENE and not is_graphics_panel() and is_instance_valid(plugin_scene_root):
 		if plugin_scene_root.has_method("_on_panel_capture_live_state") or plugin_scene_root.has_method("_on_panel_save_request"):
@@ -1406,16 +1406,10 @@ func _on_shared_buffer_saved() -> void:
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
 
-## Show authoritative document text without echoing it back into the buffer.
+## Set code_edit.text from a buffer-side string, with reentrancy guarded so the
+## resulting code_edit.text_changed signal doesn't echo back into the buffer.
 func _set_code_edit_text_from_buffer(new_text: String) -> void:
-	if code_edit == null:
-		return
-	var preview_ended := code_edit.discard_diff_preview()
-	if preview_ended:
-		(%btnApplyDiff as Button).disabled = true
-	if code_edit.text == new_text:
-		if preview_ended:
-			SingletonObject.UpdateUnsavedTabIcon.emit()
+	if code_edit == null or code_edit.text == new_text:
 		return
 	# Assigning `text` is recorded by Godot (4.6) as a SINGLE undoable step and
 	# preserves prior undo history, so an agent/MCP edit landing here stays
@@ -1452,7 +1446,6 @@ func _on_buffer_text_changed(new_text: String, _new_version: int) -> void:
 
 
 func _on_buffer_reloaded() -> void:
-	_set_code_edit_text_from_buffer(_document_buffer.text)
 	SingletonObject.UpdateUnsavedTabIcon.emit()
 
 
@@ -1780,15 +1773,14 @@ func get_saved_state() -> int:
 
 	match type:
 		Type.TEXT:
-			var text := code_edit.document_text(_document_buffer)
 			# if we have a file and the content matches, add the FILE_SAVED mask
-			if file and text == document_saved_text():
+			if file and code_edit.text == document_saved_text():
 				state |= FILE_SAVED
 			
 			# if there's associated_object and the content matches add the ASSOCIATED_OBJECT_SAVED flag
 			if associated_object:
 				if associated_object is Note:
-					if associated_object.content_matches(text):
+					if associated_object.content_matches(code_edit.text):
 						state |= ASSOCIATED_OBJECT_SAVED
 				
 				# if it's not a note, just mark it as saved
@@ -1797,7 +1789,7 @@ func get_saved_state() -> int:
 			
 			# if we have no file or associated object, but the content is marked as saved
 			# that usually means that the editors was just created (content is empty string)
-			if not (file or is_instance_valid(associated_object)) and text == document_saved_text() \
+			if not (file or is_instance_valid(associated_object)) and code_edit.text == document_saved_text() \
 					and (_document_buffer == null or not _document_buffer.dirty):
 				state |= FILE_SAVED | ASSOCIATED_OBJECT_SAVED
 
@@ -1902,12 +1894,11 @@ func save_file_to_disc(path: String) -> bool:
 		return false
 	match type:
 		Type.TEXT:
-			var text := code_edit.document_text(_document_buffer)
 			if _document_buffer == null:
 				_attach_document_buffer(path)
 			if _document_buffer == null:
 				return false
-			_document_buffer.apply_edit(text)
+			_document_buffer.apply_edit(code_edit.text)
 			var save_r := DocumentRegistry.get_instance().save_buffer_as(_document_buffer, path)
 			if not save_r.ok:
 				SingletonObject.ErrorDisplay("Couldn't save file", save_r.error)
@@ -2042,7 +2033,7 @@ func _on_create_note_button_pressed() -> void:
 
 	match type:
 		Type.TEXT:
-			new_note = Note.create_text_note(tab_title, code_edit.document_text(_document_buffer))
+			new_note = Note.create_text_note(tab_title, code_edit.text)
 			if new_note != null:
 				new_note.source_extension = source_extension()
 		Type.IMAGE_VIEWER:
@@ -2094,7 +2085,6 @@ func enable_apply_diff() -> void:
 	
 func _on_btn_apply_diff_pressed() -> void:
 	self.code_edit.apply_preview()
-	code_edit.text_changed.emit()
 	%btnApplyDiff.disabled = true
 
 #this functions calls the file linked to the editor to be loaded again into memory
@@ -2358,7 +2348,7 @@ func _on_editor_changed(text: String = ""):
 	# the guard exists so we don't fire text_changed twice for a single
 	# user keystroke (annotation revision tracking is sensitive to that).
 	if type == Type.TEXT and code_edit != null and _document_buffer != null and not _applying_buffer_text:
-		_document_buffer.apply_edit(code_edit.document_text(_document_buffer))
+		_document_buffer.apply_edit(code_edit.text)
 
 	if code_edit and text != "":
 		# this line gets the max number cf chars for the line edit e.g.: "12345" = 5
@@ -2496,7 +2486,7 @@ func _create_note() -> Note:
 	match type:
 		Type.TEXT:
 			print("[Editor] Creating TEXT note...")
-			note = Note.create_text_note("Editor Note", code_edit.document_text(_document_buffer))
+			note = Note.create_text_note("Editor Note", code_edit.text)
 		Type.IMAGE_VIEWER:
 			note = Note.create_image_note("Editor Note", image_viewer.image)
 		Type.PLUGIN_SCENE:
@@ -2667,7 +2657,7 @@ func _update_note(note: Note, saved_path: String = "") -> void:
 		if note.source_extension.is_empty():
 			note.source_extension = source_extension()
 		var controls_container = note.get_controls_container() as NoteTextControls
-		controls_container.content = code_edit.document_text(_document_buffer)
+		controls_container.content = code_edit.text
 
 	elif note.type == Note.Type.IMAGE and PluginScenePanelHost.can_export_image(plugin_scene_root):
 		var picture := PluginScenePanelHost.export_image(plugin_scene_root)

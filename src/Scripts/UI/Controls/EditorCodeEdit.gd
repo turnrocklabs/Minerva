@@ -24,7 +24,8 @@ const WHITESPACE_TOLERANCE := false  # ignore leading/trailing whitespace
 # ──────────────────────────────────────────────────────────────────
 # Preview state
 # ──────────────────────────────────────────────────────────────────
-var _preview_original_text: Variant = null
+var _preview_original_text := ""
+var _preview_display_text: Variant = null
 var _last_preview_text     := ""      # Patched file committed in Apply
 var _raw_diff              := ""
 var _preview_highlighted   : Array = []
@@ -73,7 +74,8 @@ func _reset_diff_state() -> void:
 			set_line_background_color(ln, Color(0, 0, 0, 0))
 	
 	# Reset all state variables to empty/initial values
-	_preview_original_text = null
+	_preview_original_text = ""
+	_preview_display_text = null
 	_last_preview_text = ""
 	_raw_diff = ""
 	_preview_highlighted.clear()
@@ -84,8 +86,8 @@ func _reset_diff_state() -> void:
 # PUBLIC API – Preview diff with highlights   (dual-buffer approach)
 # ══════════════════════════════════════════════════════════════════
 func preview_diff(diff: String) -> void:
-	clear_diff_preview()
 	_raw_diff = diff
+	clear_diff_preview()
 	_preview_original_text = text
 
 	var view_lines  := _text_to_lines(text)   # What the user will SEE
@@ -124,6 +126,7 @@ func preview_diff(diff: String) -> void:
 	# 4️⃣ Cache & display
 	_last_preview_text = "\n".join(patch_lines)
 	text               = "\n".join(view_lines)
+	_preview_display_text = text
 
 	for i in additions:
 		_highlight_line(i, Color(0.25, 1, 0.25, 0.35))
@@ -221,26 +224,29 @@ func apply_diff(diff: String) -> void:
 # ══════════════════════════════════════════════════════════════════
 # Preview-cleanup helpers
 # ══════════════════════════════════════════════════════════════════
-## End the preview without restoring its old snapshot.
-func discard_diff_preview() -> bool:
-	if _preview_original_text == null:
-		return false
-	_reset_diff_state()
-	editable = true
-	_review_hunk_index = -1
-	return true
+func _clear_preview_highlights() -> void:
+	for ln in _preview_highlighted:
+		if ln < get_line_count():
+			set_line_background_color(ln, Color(0, 0, 0, 0))
+	_preview_highlighted.clear()
+	_applied_hunks.clear()
+	_pending_hunks.clear()
+	_preview_original_text = ""
+	_preview_display_text = null
+	_last_preview_text     = ""
 
-func document_text(buffer: DocumentBuffer) -> String:
-	if _preview_original_text == null:
-		return text
-	var original: String = _preview_original_text
-	return buffer.text if buffer != null else original
+
+## Keep an untouched preview out of the project's stored document.
+func project_text() -> String:
+	if _preview_display_text != null and text == _preview_display_text:
+		return _preview_original_text
+	return text
 
 
 func clear_diff_preview() -> void:
-	if _preview_original_text != null:
+	if _preview_original_text != "":
 		text = _preview_original_text
-		discard_diff_preview()
+	_clear_preview_highlights()
 
 
 
