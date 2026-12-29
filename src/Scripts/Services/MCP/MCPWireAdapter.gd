@@ -10,7 +10,7 @@ const JsonSerialization = preload("res://Scripts/Services/MCP/MCPJsonSerializati
 const LONG_TEXT_THRESHOLD := 65536
 const MAX_SURROUNDING_SOURCE := 4096
 const MAX_SHORTENABLE_BYTES := 8 * 1024 * 1024
-const MAX_JSON_DEPTH := 128
+const MAX_SHORTENING_DEPTH := 50
 
 static var _non_printable_ascii := RegEx.create_from_string(r"[^ -~]")
 
@@ -61,9 +61,10 @@ static func validate_for_application(wire_value, timeout_sec: float = 2.0) -> Di
 
 
 static func _complete_validation(validator, wire_value, completion: Completion) -> void:
-	var shortened := _short_validation_pair(wire_value.raw_utf8, wire_value.parsed)
+	var source: String = wire_value.raw_utf8
+	var shortened := _short_validation_pair(source, wire_value.parsed)
 	var result: Dictionary = await validator.prepare_application_numbers(
-		shortened.get("source", wire_value.raw_utf8), shortened.get("value", wire_value.parsed))
+		shortened.get("source", source), shortened.get("value", wire_value.parsed))
 	_active_validations -= 1
 	if completion.done:
 		return
@@ -86,7 +87,7 @@ static func _complete_validation(validator, wire_value, completion: Completion) 
 static func _short_validation_pair(source: String, value: Variant) -> Dictionary:
 	if source.length() < LONG_TEXT_THRESHOLD or source.length() > MAX_SHORTENABLE_BYTES:
 		return {}
-	var found := {"field_count": 0}
+	var found := {"field_count": 0, "remaining": MAX_SURROUNDING_SOURCE}
 	if not _find_long_text(value, [], found, 0) or not found.has("text"):
 		return {}
 	var long_text: String = found["text"]
@@ -118,7 +119,12 @@ static func _short_validation_pair(source: String, value: Variant) -> Dictionary
 	var path: Array = found["path"]
 	var shortened_value: Variant = ""
 	if not path.is_empty():
-		shortened_value = value.duplicate(true)
+		if value is Dictionary:
+			var object: Dictionary = value
+			shortened_value = object.duplicate(true)
+		else:
+			var items: Array = value
+			shortened_value = items.duplicate(true)
 		var parent: Variant = shortened_value
 		for index in path.size() - 1:
 			parent = parent[path[index]]
@@ -127,32 +133,43 @@ static func _short_validation_pair(source: String, value: Variant) -> Dictionary
 	if parser.parse(shortened_source) != OK or parser.data != shortened_value:
 		return {}
 	var serialized := JsonSerialization.encode(shortened_value)
-	if not serialized.ok or serialized.raw.to_utf8_buffer().size() + spelling.length() > MAX_SHORTENABLE_BYTES:
+	if not serialized.ok:
+		return {}
+	var serialized_text: String = serialized.raw
+	if serialized_text.to_utf8_buffer().size() + spelling.length() > MAX_SHORTENABLE_BYTES:
 		return {}
 	return {"source": shortened_source, "value": shortened_value}
 
 
 static func _find_long_text(value: Variant, path: Array, found: Dictionary, depth: int) -> bool:
-	if depth > MAX_JSON_DEPTH:
+	# Stay below Godot's recursion limits for deep copy and equality.
+	if depth > MAX_SHORTENING_DEPTH or found["remaining"] == 0:
 		return false
-	if value is String and value.length() >= LONG_TEXT_THRESHOLD:
-		if found.has("text"):
-			return false
-		found["text"] = value
-		found["path"] = path.duplicate()
-	elif value is Dictionary or value is Array:
-		var size: int = value.size()
-		if size > MAX_SURROUNDING_SOURCE:
-			return false
-		if value is Dictionary:
-			found["field_count"] += size
-		var keys: Array = value.keys() if value is Dictionary else range(size)
-		for key: Variant in keys:
-			path.push_back(key)
-			var valid := _find_long_text(value[key], path, found, depth + 1)
-			path.pop_back()
-			if not valid:
+	found["remaining"] -= 1
+	if value is String:
+		var candidate: String = value
+		if candidate.length() >= LONG_TEXT_THRESHOLD:
+			if found.has("text"):
 				return false
+			found["text"] = candidate
+			found["path"] = path.duplicate()
+		return true
+	var keys: Variant
+	if value is Dictionary:
+		var object: Dictionary = value
+		found["field_count"] += object.size()
+		keys = object
+	elif value is Array:
+		var items: Array = value
+		keys = items.size()
+	else:
+		return true
+	for key: Variant in keys:
+		path.push_back(key)
+		var valid := _find_long_text(value[key], path, found, depth + 1)
+		path.pop_back()
+		if not valid:
+			return false
 	return true
 
 
