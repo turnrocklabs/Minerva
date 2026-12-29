@@ -7,6 +7,7 @@ const PLUGIN_ID := "projectsafetyfixture"
 const TOOL_EDIT := "Changed through the document tool"
 const PANEL_EDIT := "Edited by the assistant"
 const CHAT_SIZE := Vector2i(2048, 2048)
+const PAIRED_FIXTURE := "res://test/fixtures/paired_document_roundtrip/"
 const PANEL_SCRIPT := """extends Label
 
 @warning_ignore("unused_signal")
@@ -60,6 +61,8 @@ func _run() -> void:
 	_editor_script = load("res://Scripts/UI/Controls/Editor.gd")
 
 	await _save_and_reopen(profile.path_join("project.minproj"))
+	await _menu._new_project()
+	await _reopen_paired_project(profile.path_join("paired.minproj"))
 	await _menu._new_project()
 	await _refused_log_save(profile.path_join("log-project.minproj"))
 	print("=== Results: %d passed, %d failed ===" % [_passed, _failed])
@@ -135,6 +138,74 @@ func _save_and_reopen(path: String) -> void:
 		"panel change survives saving and reopening")
 	displayed = _displayed_picture()
 	_check(displayed != null and displayed.image.get_size() == CHAT_SIZE, "reopened chat picture retains its original dimensions")
+
+
+func _reopen_paired_project(path: String) -> void:
+	var definition = load("res://Scripts/Services/Plugins/PluginDefinition.gd").from_manifest(PAIRED_FIXTURE + "manifest.json")
+	var manager: Node = _singleton.plugin_manager
+	if not _check(definition != null and manager.get_db().restore(definition), "install the paired web fixture"):
+		return
+	var panel_name: String = definition.ui_panels[0].name
+	var linked := ProjectSettings.globalize_path("user://linked-project.webpairtest")
+	var disk := "Saved scene outline"
+	var draft := "Unsaved scene outline"
+	var newest := "Newest scene outline"
+	var title := "Scene outline"
+	if not _check(_write(linked, disk), "write the paired document's disk baseline"):
+		return
+	var source: Control = _pane.add(_editor_script.Type.TEXT, linked, title)
+	var buffer: RefCounted = source.get_document_buffer()
+	var broker: RefCounted = _singleton.plugin_webview_broker
+	var html: String = broker.read_manifest_html_panel(definition, panel_name)
+	var renderer: Control = _pane.add_plugin_panel_editor(definition.id, panel_name, html,
+		"Outline preview", broker, source, true)
+	if not _check(renderer != null and renderer.paired_web_source() == source and buffer != null
+			and renderer.get_document_buffer() == buffer, "mount the fixture through the bound-pair route"):
+		return
+	buffer.apply_edit(draft)
+	if not _check(await _menu.save_project_as(path), "save the project with the unsaved paired document"):
+		return
+	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	_check(definition.state == definition.State.INSTALLED and not definition.autostart
+		and manager.get_connection(definition.id) == null, "the paired plugin is idle before reopening")
+	if not await _open(path):
+		return
+
+	var link := {"plugin_id": definition.id, "panel_name": panel_name, "file_kind": ".webpairtest"}
+	var entries: Array = saved.get("Editors", [])
+	_check(entries.size() == 1 and entries[0].get("paired_web_panel") == link,
+		"one saved document entry carries the paired web panel link")
+	_check(manager.get_plugin_status(definition.id).get("ready", false)
+		and manager.get_connection(definition.id) != null, "reopening starts the real paired plugin backend")
+	source = _editor_named(title)
+	if not _check(source != null, "the linked source tab returns under its name"):
+		return
+	buffer = source.get_document_buffer()
+	_check(buffer != null and buffer.text == draft and buffer.dirty and source.code_edit.text == draft
+		and not source.is_content_saved() and source.code_edit.saved_content == disk
+		and FileAccess.get_file_as_string(linked) == disk, "reopening restores the draft without changing its saved baseline")
+
+	var tabs: Array = _pane.get_open_editors()
+	var placeholder: Control = tabs[1] if tabs.size() == 2 else null
+	var has_retry := false
+	var names_browser := false
+	if placeholder != null:
+		for button: Button in placeholder.find_children("*", "Button", true, false):
+			has_retry = has_retry or button.text == "Retry"
+		for label: RichTextLabel in placeholder.find_children("*", "RichTextLabel", true, false):
+			names_browser = names_browser or label.text.contains("embedded browser")
+	_check(has_retry and names_browser, "the restored panel's place explains browser unavailability and offers Retry")
+
+	if buffer != null:
+		buffer.apply_edit(newest)
+	if not _check(await _menu.save_project(), "save the edited project while the browser is unavailable"):
+		return
+	var resaved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var revised: Array = resaved.get("Editors", [])
+	_check(revised.size() == 1 and revised[0].get("paired_web_panel") == link
+		and revised[0].get("content") == newest and FileAccess.get_file_as_string(linked) == disk,
+		"the next save keeps the newest text and the one panel link")
+	manager.stop_plugin(definition.id)
 
 
 func _refused_log_save(path: String) -> void:

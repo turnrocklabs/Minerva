@@ -5,6 +5,7 @@ const SpreadsheetSession := preload("res://Scripts/Services/Plugins/SpreadsheetS
 const GraphicsProjectEntry := preload("res://Scripts/Services/Plugins/GraphicsProjectEntry.gd")
 const PROJECT_TEXT_DRAFT := &"project_text_draft"
 const PROJECT_WEB_LINK := &"project_web_link"
+const PROJECT_WEB_PLACEHOLDER := &"project_web_placeholder"
 
 @export var editor_pane: EditorPane
 @export var editor_scene: PackedScene
@@ -45,6 +46,9 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 	var editors := editor_pane.get_open_editors()
 	var paired_views: Dictionary = {}
 	var panel_links: Dictionary = {}
+	for editor: Editor in editors:
+		if editor.type == Editor.Type.TEXT and editor.has_meta(PROJECT_WEB_LINK):
+			panel_links[editor] = editor.get_meta(PROJECT_WEB_LINK)
 	for renderer: Editor in editors:
 		if not renderer.is_paired_web_view():
 			continue
@@ -55,7 +59,7 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 		panel_links[source] = {"plugin_id": renderer.plugin_id, "panel_name": renderer.panel_name,
 			"file_kind": source.source_extension()}
 	for editor: Editor in editors:
-		if paired_views.has(editor):
+		if paired_views.has(editor) or editor.has_meta(PROJECT_WEB_PLACEHOLDER):
 			continue
 		var tab_idx := editor_pane.Tabs.get_tab_idx_from_control(editor)
 		if not editor.pending_plugin_entry.is_empty():
@@ -210,13 +214,47 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 	return editor_instances
 
 
-static func restore_project_web_panel(source: Editor) -> void:
-	if not source.has_meta(PROJECT_WEB_LINK):
+static func restore_project_web_panel(source: Editor, fallback: Editor = null) -> void:
+	if not is_instance_valid(source) or source.is_queued_for_deletion() or not source.is_inside_tree() \
+			or not source.has_meta(PROJECT_WEB_LINK):
 		return
+	if fallback != null:
+		if fallback.plugin_restore_busy:
+			return
+		fallback.plugin_restore_busy = true
 	var link: Dictionary = source.get_meta(PROJECT_WEB_LINK)
-	source.remove_meta(PROJECT_WEB_LINK)
 	var handoff: PluginEditorHandoff = SingletonObject._editor_handoff()
-	await handoff.restore_project_web_panel(source, link)
+	var result := await handoff.restore_project_web_panel(source, link)
+	if not is_instance_valid(source) or source.is_queued_for_deletion():
+		return
+	if result.ok:
+		source.remove_meta(PROJECT_WEB_LINK)
+		if is_instance_valid(fallback):
+			fallback.queue_free()
+		return
+	var tabs := source.get_parent() as TabContainer
+	if tabs == null:
+		return
+	if not is_instance_valid(fallback):
+		var title := "%s · %s" % [source.tab_title, link.get("panel_name", "Unavailable panel")]
+		fallback = Editor.create(Editor.Type.UNAVAILABLE, null, title, null, false)
+		fallback.set_meta(PROJECT_WEB_PLACEHOLDER, true)
+		handoff.pane.adopt_editor(fallback, tabs)
+		tabs.move_child(fallback, source.get_index() + 1)
+		tabs.set_tab_title(tabs.get_tab_idx_from_control(fallback), title)
+		source.tree_exiting.connect(fallback.queue_free, CONNECT_ONE_SHOT)
+	fallback.plugin_restore_busy = false
+	var content := fallback.get_node("VBoxContainer")
+	var previous := content.get_node_or_null("PairedWebPlaceholder")
+	if previous != null:
+		content.remove_child(previous)
+		previous.queue_free()
+	var retry := func() -> void: await restore_project_web_panel(source, fallback)
+	var errors: Array = result.errors
+	var message := "%s\nYour document and panel link will be kept when you save the project." % ", ".join(PackedStringArray(errors))
+	var surface := PluginScenePanelHost._build_placeholder(message, retry, true)
+	surface.name = "PairedWebPlaceholder"
+	content.add_child(surface)
 
 
 static func _linked_text_draft(entry: Dictionary, path: String) -> Dictionary:
