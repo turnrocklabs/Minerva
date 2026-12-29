@@ -77,6 +77,7 @@ func register_tools() -> void:
 					"type": "string",
 					"description": "Display name for the chat tab"
 				},
+				"show": {"type": "boolean", "description": "Show and select the new chat in the Minerva UI."},
 				"model_spec": ModelResolver.selection_schema(),
 				"provider": {
 					"type": "string",
@@ -726,7 +727,7 @@ func _create_focused_chat(args: Dictionary, context: ExecutionContext) -> Dictio
 
 	# 3. Create the chat via the normal path (handles provider resolution)
 	var create_result := _create_chat(args, context)
-	if create_result.has("error") or not create_result.get("success", false):
+	if not create_result.get("success", false) or create_result.get("already_existed", false):
 		return create_result
 
 	var chat_id: String = create_result.get("chat_id", "")
@@ -769,6 +770,8 @@ func _create_focused_chat(args: Dictionary, context: ExecutionContext) -> Dictio
 		"success": true,
 		"chat_id": chat_id,
 		"name": history.HistoryName,
+		"shown": create_result.get("shown", false),
+		"already_existed": false,
 		"tool_count": resolved_tools.size(),
 		"skills_resolved": skill_count,
 		"tools": resolved_tools,
