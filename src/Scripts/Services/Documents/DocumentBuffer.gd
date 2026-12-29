@@ -25,6 +25,8 @@ var document_id: String = DocumentIdentity.handle(self, "document")
 
 var file_path: String = ""
 var text: String = ""
+## Last text read from or written to disk, shared by all attached editors.
+var saved_text: String = ""
 var version: int = 0
 var dirty: bool = false
 ## A named untitled document requires Save As before its first disk write.
@@ -50,6 +52,7 @@ var attached_count: int = 0
 func _init(path: String, initial_text: String) -> void:
 	file_path = path
 	text = initial_text
+	saved_text = initial_text
 	version = 0
 	dirty = false
 	attached_count = 0
@@ -94,6 +97,7 @@ func save_to_disk() -> Dictionary:
 	if not result.ok:
 		return result
 	dirty = false
+	saved_text = text
 	_snapshot_disk_state()
 	saved.emit()
 	return {"ok": true}
@@ -114,6 +118,7 @@ func reload_from_disk() -> Dictionary:
 	if not result.ok:
 		return result
 	var disk_text: String = result.text
+	saved_text = disk_text
 	if disk_text != text:
 		text = disk_text
 		version += 1

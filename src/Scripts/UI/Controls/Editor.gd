@@ -1253,7 +1253,7 @@ func _load_text_file(filename: String):
 		return
 
 	_set_code_edit_text_from_buffer(_document_buffer.text)
-	code_edit.saved_content = _document_buffer.text
+	code_edit.saved_content = _document_buffer.saved_text
 	code_edit.text_changed.emit() # the signal is not emitted for some reason
 	_load_annotations_sidecar(filename)
 	# %SaveButton.disabled = false
