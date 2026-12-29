@@ -320,7 +320,8 @@ func serialize_project(saved_panels: Array[Dictionary] = []) -> Dictionary:
 		var serialized_notes = notes_thread.Serialize()
 		notes_histories.append(serialized_notes)
 
-	var editors = await SingletonObject.editor_container.serialize(saved_panels)
+	var editor_selection: Dictionary = {}
+	var editors = await SingletonObject.editor_container.serialize(saved_panels, editor_selection)
 
 	# Get current tab indices with fallbacks
 	var active_chat_index = 0
@@ -345,7 +346,8 @@ func serialize_project(saved_panels: Array[Dictionary] = []) -> Dictionary:
 		"active_chatindex": active_chat_index,
 		"active_notes_index": SingletonObject.notes_container.current_tab,
 		"active_notes_history_index": active_notes_index,
-		"active_editor_index": SingletonObject.editor_pane.Tabs.current_tab,
+		"active_editor_index": editor_selection.get("index", -1),
+		"active_editor_panel": editor_selection.get("panel", false),
 		"version": "2.0"  # Version for future migration handling
 	}
 
@@ -431,7 +433,13 @@ func deserialize_project(data: Dictionary) -> int:
 	SingletonObject.editor_container.clear_editor_tabs()
 	var editor_nodes: Array = []
 	if data.get("Editors"):
-		editor_nodes = await EditorContainer.deserialize(data.get("Editors", []))
+		var saved_active: Variant = data.get("active_editor_index")
+		var active_index := -1
+		if saved_active is int or saved_active is float:
+			var index_value: float = saved_active
+			active_index = int(index_value)
+		var entries: Array = data.get("Editors", [])
+		editor_nodes = await EditorContainer.deserialize(entries, active_index)
 	
 	for editor: Editor in editor_nodes:
 		SingletonObject.editor_pane.adopt_editor(editor)
@@ -442,8 +450,14 @@ func deserialize_project(data: Dictionary) -> int:
 		SingletonObject.editor_pane.Tabs.set_tab_title(tab_idx, editor.tab_title)
 		if editor.file:
 			SingletonObject.editor_pane.Tabs.set_tab_tooltip(tab_idx, editor.file)
+	var active_editor: Editor
 	for editor: Editor in editor_nodes:
 		await EditorContainer.restore_project_web_panel(editor)
+		if editor.has_meta(EditorContainer.PROJECT_ACTIVE_EDITOR):
+			active_editor = editor
+	if active_editor != null:
+		var prefer_panel: bool = data.get("active_editor_panel", false)
+		EditorContainer.focus_project_editor(active_editor, SingletonObject.editor_pane, prefer_panel)
 
 	# Restore triggers (per-project)
 	if SingletonObject.trigger_manager:

@@ -203,6 +203,7 @@ func _reopen_paired_project(path: String) -> void:
 	var resaved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 	var revised: Array = resaved.get("Editors", [])
 	_check(revised.size() == 1 and revised[0].get("paired_web_panel") == link
+		and revised[0].get("file") == linked and revised[0].get("text_draft_base") == disk.sha256_text()
 		and revised[0].get("content") == newest and FileAccess.get_file_as_string(linked) == disk,
 		"the next save keeps the newest text and the one panel link")
 	manager.stop_plugin(definition.id)

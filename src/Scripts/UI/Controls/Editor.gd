@@ -1628,6 +1628,8 @@ func override_save(save_function: Callable) -> void:
 ## show_save_file_dialog determines if user should be asked wether he wants to save the editor first
 ## otherwise if shows save file dialog straight away
 func prompt_close(show_save_file_dialog := false, new_entry:= false, open_in_this_path: String = "") -> bool:	
+	if project_web_panel_source != null:
+		return not show_save_file_dialog
 	if is_paired_web_view():
 		if not show_save_file_dialog:
 			return true  # Closing the renderer leaves the source editor open.
@@ -1726,6 +1728,8 @@ func _finish_save_prompt(saved: bool) -> bool:
 ## Calls the save implementation that could be altered by [method override_save],[br]
 ## and then updates the unsaved changes icon.
 func save():
+	if project_web_panel_source != null:
+		return
 	if is_paired_web_view():
 		var source := paired_web_source()
 		if source != null:

@@ -4,6 +4,7 @@ extends VBoxContainer
 const SpreadsheetSession := preload("res://Scripts/Services/Plugins/SpreadsheetSession.gd")
 const GraphicsProjectEntry := preload("res://Scripts/Services/Plugins/GraphicsProjectEntry.gd")
 const PROJECT_TEXT_DRAFT := &"project_text_draft"
+const PROJECT_ACTIVE_EDITOR := &"project_active_editor"
 
 @export var editor_pane: EditorPane
 @export var editor_scene: PackedScene
@@ -39,9 +40,16 @@ func _update_undo_redo_visibility() -> void:
 		button.visible = show_buttons
 
 
-func serialize(saved_panels: Array[Dictionary] = []) -> Array:
+func serialize(saved_panels: Array[Dictionary] = [], selection: Dictionary = {}) -> Array:
 	var editors_serialized: Array[Dictionary] = []
 	var editors := editor_pane.get_open_editors()
+	var active := editor_pane.Tabs.get_current_tab_control() as Editor
+	var active_source := active.paired_web_source() if active != null else null
+	if active != null and active.project_web_panel_source != null:
+		active_source = active.project_web_panel_source.get_ref()
+	if active_source in editors:
+		active = active_source
+		selection["panel"] = true
 	var paired_views: Dictionary = {}
 	var panel_links: Dictionary = {}
 	for editor: Editor in editors:
@@ -60,6 +68,8 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 		if paired_views.has(editor) or editor.project_web_panel_source != null:
 			continue
 		var tab_idx := editor_pane.Tabs.get_tab_idx_from_control(editor)
+		if editor == active:
+			selection["index"] = editors_serialized.size()
 		if not editor.pending_plugin_entry.is_empty():
 			editors_serialized.append(editor.pending_plugin_entry.duplicate(true))
 			continue
@@ -107,7 +117,7 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 	return editors_serialized
 
 
-static func deserialize(editors_array: Array) -> Array[Editor]:
+static func deserialize(editors_array: Array, active_index: int = -1) -> Array[Editor]:
 	var editor_instances: Array[Editor] = []
 	var original_entries: Array = editors_array
 	editors_array = SpreadsheetSession.convert_entries(editors_array)
@@ -171,6 +181,8 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 				if not legacy_reference.is_empty():
 					editor_inst.set_meta("legacy_spreadsheet_reference", legacy_reference)
 		editor_inst.tab_title = str(editor_ser.get("name", "Unavailable tab"))
+		if entry_index == active_index:
+			editor_inst.set_meta(PROJECT_ACTIVE_EDITOR, true)
 		if editor_inst.is_graphics_panel():
 			editor_inst.pending_plugin_entry = original_entry.duplicate(true)
 			editor_inst.has_project_graphics = true # Embedded layers always outrank the linked file.
@@ -233,6 +245,8 @@ static func restore_project_web_panel(source: Editor, fallback: Editor = null) -
 		fallback.project_web_panel_source = weakref(source)
 		source.project_web_panel_placeholder = weakref(fallback)
 		handoff.pane.adopt_editor(fallback, tabs)
+		var buttons: Control = fallback.get_node("VBoxContainer/ButtonsHBoxContainer")
+		buttons.hide()
 		tabs.move_child(fallback, source.get_index() + 1)
 		tabs.set_tab_title(tabs.get_tab_idx_from_control(fallback), title)
 		source.tree_exiting.connect(fallback.queue_free, CONNECT_ONE_SHOT)
@@ -248,6 +262,17 @@ static func restore_project_web_panel(source: Editor, fallback: Editor = null) -
 	var surface := PluginScenePanelHost._build_placeholder(message, retry, true)
 	surface.name = "PairedWebPlaceholder"
 	content.add_child(surface)
+
+
+static func focus_project_editor(editor: Editor, pane: EditorPane, prefer_panel: bool) -> void:
+	editor.remove_meta(PROJECT_ACTIVE_EDITOR)
+	if prefer_panel:
+		for view: Editor in pane.get_open_editors():
+			var placeholder_source: Object = view.project_web_panel_source.get_ref() if view.project_web_panel_source != null else null
+			if view.paired_web_source() == editor or placeholder_source == editor:
+				pane.focus_editor(view)
+				return
+	pane.focus_editor(editor)
 
 
 static func _linked_text_draft(entry: Dictionary, path: String) -> Dictionary:
