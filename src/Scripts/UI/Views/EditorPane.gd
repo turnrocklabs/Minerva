@@ -454,8 +454,6 @@ func preview_html(html: String, title: String, source: Object,
 func add_plugin_panel_editor(plugin_id: String, panel_name: String, panel_html: String,
 		tab_title: String = "", broker: PluginWebviewBroker = null, source: Editor = null,
 		manifest_html: bool = false) -> Editor:
-	if not SingletonObject.web_panel_startup_error.is_empty():
-		return null
 	var tabs: TabContainer = Tabs
 	if source != null:
 		tabs = source.get_parent() as TabContainer

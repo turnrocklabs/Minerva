@@ -100,8 +100,6 @@ func restore_project_web_panel(source: Editor, link: Dictionary) -> Dictionary:
 	var claim := _project_panel_claim(owner, panel_name, extension)
 	if claim.is_empty():
 		return _failure("The '%s' plugin no longer claims %s for the '%s' panel." % [owner, extension, panel_name])
-	if not SingletonObject.web_panel_startup_error.is_empty():
-		return _failure(SingletonObject.web_panel_startup_error)
 	var readiness := PluginReadiness.new(manager, null)
 	var admitted := await readiness.admit_file_provider(owner, PluginReadiness.OpenIntent.PROJECT)
 	if not is_instance_valid(source) or source.is_queued_for_deletion() or not source.is_inside_tree():
@@ -121,6 +119,8 @@ func restore_project_web_panel(source: Editor, link: Dictionary) -> Dictionary:
 		var binding_error := PairedWeb.bind_file_source(source, buffer)
 		if not binding_error.is_empty():
 			return _failure(binding_error)
+	if not SingletonObject.web_panel_startup_error.is_empty():
+		return _failure(SingletonObject.web_panel_startup_error)
 	return PairedWeb.open_source(pane, database.get_by_id(owner), webview_broker, claim, source)
 
 
