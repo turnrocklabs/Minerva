@@ -416,11 +416,11 @@ static func request_html_preview(html: String, title: String, source: Object) ->
 ## UI dependencies are supplied by the caller; web document lifetime stays in set_html.
 func preview_html(html: String, title: String, source: Object,
 		notify: Callable, show_editor: Callable) -> Dictionary:
-	if not ClassDB.class_exists("CefTexture"):
-		var message: String = "embedded browser not available on this build"
+	var startup_error := SingletonObject.web_panel_startup_error
+	if not startup_error.is_empty():
 		if notify.is_valid():
-			notify.call(message)
-		return {"success": false, "error": message}
+			notify.call(startup_error)
+		return {"success": false, "error": startup_error}
 	var preview_title: String = title.strip_edges() if not title.strip_edges().is_empty() else "HTML Preview"
 	var preview: Editor = null
 	for editor: Editor in get_open_editors():
@@ -454,6 +454,8 @@ func preview_html(html: String, title: String, source: Object,
 func add_plugin_panel_editor(plugin_id: String, panel_name: String, panel_html: String,
 		tab_title: String = "", broker: PluginWebviewBroker = null, source: Editor = null,
 		manifest_html: bool = false) -> Editor:
+	if not SingletonObject.web_panel_startup_error.is_empty():
+		return null
 	var tabs: TabContainer = Tabs
 	if source != null:
 		tabs = source.get_parent() as TabContainer

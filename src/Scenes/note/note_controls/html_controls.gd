@@ -10,7 +10,7 @@ var _webview: Control = null
 var _clip_container: Control = null
 var _subviewport: SubViewport = null
 var _document: WebDocumentLifetime = null
-var _placeholder: Button = null
+var _placeholder: Control = null
 var _loaded_url: String = ""
 var _load_error: String = ""
 
@@ -58,8 +58,12 @@ func _render_or_placeholder() -> void:
 	if _content_backing.is_empty():
 		return
 
-	if not ClassDB.class_exists("CefTexture"):
-		_show_placeholder("Web content unavailable — CEF browser extension is missing")
+	if not SingletonObject.web_panel_startup_error.is_empty():
+		var notice := Label.new()
+		notice.text = SingletonObject.web_panel_startup_error
+		notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_placeholder = notice
+		add_child(notice)
 		return
 
 	# Check cap — show placeholder if at limit
@@ -71,8 +75,7 @@ func _render_or_placeholder() -> void:
 
 
 func _activate_webview() -> void:
-	if not ClassDB.class_exists("CefTexture"):
-		_show_placeholder("Web content unavailable — CEF browser extension is missing")
+	if not SingletonObject.web_panel_startup_error.is_empty():
 		return
 	# Evict oldest if at cap
 	while _active_webviews.size() >= MAX_WEBVIEWS:
@@ -172,18 +175,15 @@ static func _retire_webview(container: Control) -> void:
 func _show_placeholder(message: String) -> void:
 	if _placeholder:
 		return
-	_placeholder = Button.new()
-	_placeholder.text = message
-	_placeholder.flat = true
-	_placeholder.size_flags_horizontal = SIZE_EXPAND_FILL
-	_placeholder.size_flags_vertical = SIZE_EXPAND_FILL
-	_placeholder.custom_minimum_size = Vector2(0, 100)
-	_placeholder.pressed.connect(_on_placeholder_clicked)
-	add_child(_placeholder)
-
-
-func _on_placeholder_clicked() -> void:
-	_activate_webview()
+	var button := Button.new()
+	button.text = message
+	button.flat = true
+	button.size_flags_horizontal = SIZE_EXPAND_FILL
+	button.size_flags_vertical = SIZE_EXPAND_FILL
+	button.custom_minimum_size = Vector2(0, 100)
+	button.pressed.connect(_activate_webview)
+	_placeholder = button
+	add_child(button)
 
 
 ## Leaving the tree releases the browser and its cap slot; a note that comes

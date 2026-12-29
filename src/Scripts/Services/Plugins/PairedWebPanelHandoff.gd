@@ -72,6 +72,9 @@ static func create_untitled(pane: EditorPane, documents: DocumentRegistry, def: 
 
 static func open_source(pane: EditorPane, def: PluginDefinition, broker: PluginWebviewBroker,
 		claim: Dictionary, source: Editor, title: String = "") -> Dictionary:
+	var startup_error := SingletonObject.web_panel_startup_error
+	if not startup_error.is_empty():
+		return {"ok": false, "errors": [startup_error]}
 	var source_tabs := source.get_parent() as TabContainer
 	if source_tabs == null:
 		return {"ok": false, "errors": ["The source editor is not in an editor tab strip."]}

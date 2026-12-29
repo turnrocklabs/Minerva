@@ -98,6 +98,10 @@ func register_tools() -> void:
 
 
 func handle(tool_name: String, arguments: Dictionary) -> Dictionary:
+	var startup_error := SingletonObject.web_panel_startup_error
+	if not startup_error.is_empty() and tool_name in ["minerva_show_html",
+			"minerva_create_webview_panel", "minerva_update_webview_panel", "minerva_link_webview_to_note"]:
+		return MCPToolUtils.error(startup_error)
 	match tool_name:
 		"minerva_show_html":
 			var pane: EditorPane = SingletonObject.editor_pane

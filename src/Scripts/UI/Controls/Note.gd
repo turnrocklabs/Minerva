@@ -756,6 +756,9 @@ func _open_linked_plugin_panel(editor_pane: EditorPane) -> void:
 
 ## Open the linked HTML content in a WebView editor
 func _open_linked_html(editor_pane: EditorPane) -> void:
+	if not SingletonObject.web_panel_startup_error.is_empty():
+		SingletonObject.create_toast_notification(SingletonObject.web_panel_startup_error)
+		return
 	# Show the editor if it's hidden
 	SingletonObject.main_ui.set_editor_pane_visible(true)
 

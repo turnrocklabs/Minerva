@@ -57,6 +57,8 @@ func preview_text(source: Editor) -> Dictionary:
 		return {"ok": preview.success}
 	if pane == null:
 		return _failure("Editor pane is unavailable.")
+	if not SingletonObject.web_panel_startup_error.is_empty():
+		return _failure(SingletonObject.web_panel_startup_error)
 	var owner := str(claim.plugin_id)
 	var readiness_error := _provider_error(owner)
 	if not readiness_error.is_empty():
@@ -98,6 +100,8 @@ func restore_project_web_panel(source: Editor, link: Dictionary) -> Dictionary:
 	var claim := _project_panel_claim(owner, panel_name, extension)
 	if claim.is_empty():
 		return _failure("The '%s' plugin no longer claims %s for the '%s' panel." % [owner, extension, panel_name])
+	if not SingletonObject.web_panel_startup_error.is_empty():
+		return _failure(SingletonObject.web_panel_startup_error)
 	var readiness := PluginReadiness.new(manager, null)
 	var admitted := await readiness.admit_file_provider(owner, PluginReadiness.OpenIntent.PROJECT)
 	if not is_instance_valid(source) or source.is_queued_for_deletion() or not source.is_inside_tree():
@@ -117,8 +121,6 @@ func restore_project_web_panel(source: Editor, link: Dictionary) -> Dictionary:
 		var binding_error := PairedWeb.bind_file_source(source, buffer)
 		if not binding_error.is_empty():
 			return _failure(binding_error)
-	if not ClassDB.class_exists("CefTexture"):
-		return _failure("The embedded browser is unavailable in this build.")
 	return PairedWeb.open_source(pane, database.get_by_id(owner), webview_broker, claim, source)
 
 
@@ -171,6 +173,8 @@ func open_file_at_path(path: String, action: String = "open") -> Dictionary:
 	var native_image: bool = action != "import" and ImageViewer.supports_path(abs_path)
 	var panel_info := registry.resolve_file(ext) if registry != null and not native_image else {}
 	if panel_info.has("plugin_id"):
+		if panel_info.get("panel_kind") == "html" and not SingletonObject.web_panel_startup_error.is_empty():
+			return _failure(SingletonObject.web_panel_startup_error)
 		var owner := str(panel_info.plugin_id)
 		var readiness_error := _provider_error(owner)
 		if not readiness_error.is_empty():
@@ -353,6 +357,8 @@ func create_plugin_editor(args: Dictionary) -> Dictionary:
 	var claim := registry.resolve_editor_kind(editor_item_id) if registry != null else {}
 	if claim.get("plugin_id") != plugin_id or claim.get("panel_name") != panel_name:
 		return _failure("editor_item_not_owned: " + editor_item_id)
+	if panel_kind == "html" and not SingletonObject.web_panel_startup_error.is_empty():
+		return _failure(SingletonObject.web_panel_startup_error)
 	var readiness_error := _provider_error(plugin_id)
 	if not readiness_error.is_empty():
 		return _failure(readiness_error)

@@ -35,6 +35,10 @@ process lifetime after verifying the raw `cef_initialize` export's module
 identity. The packaged-helper probe emits shutdown phases so CI proves browser
 drain and `CefShutdown` completed before a clean process exit.
 
+When updating gdcef, repeat the Linux locked-profile check. Immediately after
+adding Minerva's hidden lifecycle pin, `is_processing()` must be true on a
+healthy start and false when a foreign-host profile lock prevents startup.
+
 ## 0005-document-navigation-lock.patch
 
 Adds an opt-in construction-time exact initial-document lock for privileged

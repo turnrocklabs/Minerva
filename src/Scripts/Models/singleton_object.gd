@@ -1077,8 +1077,13 @@ func _sync_plugin_editor_extensions(manager: PluginManager) -> void:
 	_plugin_editor_notices = notices
 
 
+var web_panel_startup_error := "The embedded browser is unavailable in this build."
+
+
 ## Open a standalone HTML panel for both the plugin menus and MCP.
 func open_standalone_plugin_panel(plugin_id: String, panel_name: String, tab_title: String) -> Dictionary:
+	if not web_panel_startup_error.is_empty():
+		return {"error": web_panel_startup_error}
 	if plugin_manager == null or editor_pane == null:
 		return {"error": "Plugin manager or editor pane unavailable"}
 	var definition: PluginDefinition = plugin_manager.get_db().get_by_id(plugin_id)
@@ -1089,8 +1094,6 @@ func open_standalone_plugin_panel(plugin_id: String, panel_name: String, tab_tit
 	var html: String = panel.html
 	if html.is_empty():
 		return {"error": "Panel HTML is missing, unreadable or empty for '%s' in plugin '%s'" % [panel_name, plugin_id]}
-	if not ClassDB.class_exists("CefTexture"):
-		return {"error": "The CEF browser extension is unavailable for panel '%s'" % panel_name}
 
 	if plugin_webview_broker:
 		plugin_webview_broker.register_plugin_panel(plugin_id, panel_name)
@@ -1544,12 +1547,15 @@ func _ready():
 				return value.strip_edges().trim_prefix("--") == "do-not-de-elevate"):
 				switches.append("do-not-de-elevate")
 				ProjectSettings.set_setting(switch_key, "\n".join(switches))
-		var cef_pin: Node = ClassDB.instantiate("CefTexture")
+		web_panel_startup_error = "Web panels couldn't start. Another copy of Minerva may be using this profile. Close any other copies, then restart Minerva."
+		var cef_pin := ClassDB.instantiate("CefTexture") as Control
 		if cef_pin != null:
 			cef_pin.name = "CefLifecyclePin"
-			if cef_pin is CanvasItem:
-				cef_pin.visible = false
+			cef_pin.hide()
 			add_child(cef_pin)
+			# The pinned gdcef enables processing only after CEF initializes.
+			if cef_pin.is_processing():
+				web_panel_startup_error = ""
 
 	# Auto-start Stream Deck server if enabled in config
 	if config_has_saved_section("StreamDeck"):

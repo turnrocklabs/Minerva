@@ -286,9 +286,8 @@ func _apply_editor_style() -> void:
 
 
 func _build_ui() -> void:
-	if not ClassDB.class_exists("CefTexture"):
-		_show_fallback("Web content unavailable — CEF browser extension is missing")
-		return
+	if not SingletonObject.web_panel_startup_error.is_empty():
+		_show_fallback(SingletonObject.web_panel_startup_error)
 
 
 func setup() -> void:
@@ -300,7 +299,7 @@ func set_html(source: String) -> void:
 	html_source = source
 	_revoke_document()
 
-	if not ClassDB.class_exists("CefTexture"):
+	if not SingletonObject.web_panel_startup_error.is_empty():
 		return
 
 	# Write bridge-injected HTML to user:// temp file. CefTexture loads URLs,
