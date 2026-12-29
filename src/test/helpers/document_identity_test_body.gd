@@ -298,7 +298,7 @@ func _panel_route() -> void:
 		and text_view.get_document_buffer() == buffer and broker.get_attached_buffer("identity", "identity-panel") == buffer)
 	check("render save updates both paired wrappers and the text saved snapshot",
 		text_view.file == destination and render_view.file == destination
-		and text_view.code_edit.saved_content == source and not buffer.dirty)
+		and text_view.document_saved_text() == source and not buffer.dirty)
 	check("project snapshots retain rich plugin state", panel_host.invoke_save(panel, {}) == panel.snapshot)
 	var edited_source := source.replace("12", "14")
 	buffer.apply_edit(edited_source)

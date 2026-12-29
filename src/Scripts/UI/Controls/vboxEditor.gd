@@ -108,7 +108,7 @@ func serialize(saved_panels: Array[Dictionary] = [], selection: Dictionary = {})
 		}
 		if editor.type == Editor.Type.TEXT:
 			if not editor.file.is_empty():
-				var baseline := editor.code_edit.saved_content
+				var baseline := editor.document_saved_text()
 				editor_data["text_draft_base"] = baseline.sha256_text() if content != baseline else ""
 			if panel_links.has(editor):
 				editor_data["paired_web_panel"] = panel_links[editor]
@@ -294,17 +294,17 @@ static func restore_project_text(editor: Editor, pane: EditorPane) -> void:
 	var text: String = draft.text
 	var buffer := editor.get_document_buffer()
 	var missing: bool = draft.missing
+	var live_draft := false
 	if not missing:
 		var disk := DiskAccess.read(editor.file)
 		missing = not disk.ok
 		if not missing and buffer != null:
 			var disk_text: String = disk.text
-			editor.code_edit.saved_content = disk_text
-			if disk_text.sha256_text() == draft.base:
-				if buffer.text != text:
-					buffer.apply_edit(text)
+			if buffer.text == text:
 				return
-			if buffer.text == disk_text and disk_text == text:
+			live_draft = buffer.dirty
+			if not live_draft and disk_text.sha256_text() == draft.base:
+				buffer.apply_edit(text)
 				return
 
 	var title: String = "%s, unsaved text from the project" % draft.name
@@ -323,6 +323,8 @@ static func restore_project_text(editor: Editor, pane: EditorPane) -> void:
 	untitled.mark_dirty()
 	pane.Tabs.set_tab_title(pane.Tabs.get_tab_idx_from_control(recovered), title)
 	var reason := "could not be read" if missing else "changed on disk"
+	if live_draft:
+		reason = "has unsaved edits"
 	SingletonObject.create_toast_notification("%s %s. Its unsaved project text is in an untitled tab." %
 		[draft.name, reason], ToastNotification.Type.WARNING)
 

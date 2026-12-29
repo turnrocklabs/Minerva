@@ -182,7 +182,7 @@ func _reopen_paired_project(path: String) -> void:
 		return
 	buffer = source.get_document_buffer()
 	_check(buffer != null and buffer.text == draft and buffer.dirty and source.code_edit.text == draft
-		and not source.is_content_saved() and source.code_edit.saved_content == disk
+		and not source.is_content_saved() and source.document_saved_text() == disk
 		and FileAccess.get_file_as_string(linked) == disk, "reopening restores the draft without changing its saved baseline")
 
 	var tabs: Array = _pane.get_open_editors()

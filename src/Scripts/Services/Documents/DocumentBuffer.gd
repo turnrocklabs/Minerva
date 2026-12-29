@@ -20,6 +20,9 @@ signal external_change_detected
 ## Emitted after save_to_disk() succeeds.
 signal saved
 
+## Emitted on a successful reload, even when the text stayed the same.
+signal reloaded
+
 ## Stable while this canonical buffer lives, including registry rebinds.
 var document_id: String = DocumentIdentity.handle(self, "document")
 
@@ -119,12 +122,13 @@ func reload_from_disk() -> Dictionary:
 		return result
 	var disk_text: String = result.text
 	saved_text = disk_text
+	dirty = false
+	_snapshot_disk_state()
 	if disk_text != text:
 		text = disk_text
 		version += 1
 		text_changed.emit(text, version)
-	dirty = false
-	_snapshot_disk_state()
+	reloaded.emit()
 	return {"ok": true}
 
 
