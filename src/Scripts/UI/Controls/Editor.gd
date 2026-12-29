@@ -1412,7 +1412,7 @@ func _set_code_edit_text_from_buffer(new_text: String) -> void:
 		return
 	var preview_ended := code_edit.discard_diff_preview()
 	if preview_ended:
-		%btnApplyDiff.disabled = true
+		(%btnApplyDiff as Button).disabled = true
 	if code_edit.text == new_text:
 		if preview_ended:
 			SingletonObject.UpdateUnsavedTabIcon.emit()
