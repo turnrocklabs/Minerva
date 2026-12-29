@@ -42,15 +42,23 @@ static func bind_file_source(source: Editor, buffer: DocumentBuffer) -> String:
 	return ""
 
 
+static func bind_untitled_source(source: Editor, documents: DocumentRegistry, extension: String) -> void:
+	source.declared_source_extension = extension
+	if source.get_document_buffer() != null:
+		return
+	var buffer: DocumentBuffer = documents.create_unbacked_buffer(source.code_edit.text, source.tab_title).buffer
+	source.bind_to_buffer_path(buffer.file_path)
+	if not source.is_content_saved():
+		buffer.mark_dirty()
+
+
 static func create_untitled(pane: EditorPane, documents: DocumentRegistry, def: PluginDefinition,
 		broker: PluginWebviewBroker, claim: Dictionary, extension: String, title: String) -> Dictionary:
 	var source := pane.add(Editor.Type.TEXT, null, "%s (source)" % title)
 	if source == null:
 		return {"ok": false, "errors": ["Could not create the source text tab."]}
-	var minted := documents.create_unbacked_buffer("", source.tab_title)
-	var buffer: DocumentBuffer = minted.buffer
-	source.declared_source_extension = extension
-	source.bind_to_buffer_path(buffer.file_path)
+	bind_untitled_source(source, documents, extension)
+	var buffer := source.get_document_buffer()
 	var mounted := open_source(pane, def, broker, claim, source, title)
 	if not mounted.ok:
 		source.queue_free()
@@ -101,6 +109,12 @@ static func open_source(pane: EditorPane, def: PluginDefinition, broker: PluginW
 
 
 static func _opened(source: Editor, renderer: Editor) -> Dictionary:
+	source.project_web_panel_link = {}
+	if source.project_web_panel_placeholder != null:
+		var placeholder: Editor = source.project_web_panel_placeholder.get_ref()
+		source.project_web_panel_placeholder = null
+		if is_instance_valid(placeholder):
+			placeholder.queue_free()
 	return {
 		"ok": true, "editor_kind": "PLUGIN_HTML_PAIRED_DSL", "editor_name": source.tab_title,
 		"renderer_name": renderer.tab_title, "plugin_id": renderer.plugin_id, "panel_name": renderer.panel_name,

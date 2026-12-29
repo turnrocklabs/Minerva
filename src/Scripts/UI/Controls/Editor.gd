@@ -136,6 +136,9 @@ const LEGACY_SPREADSHEET_TYPE: int = 6
 
 # Only an unavailable project tab keeps the original saved entry.
 var pending_plugin_entry: Dictionary = {}
+var project_web_panel_link: Dictionary = {}
+var project_web_panel_placeholder: WeakRef
+var project_web_panel_source: WeakRef
 var plugin_content_revision := 0
 var plugin_restore_busy: bool = false
 
@@ -1757,7 +1760,7 @@ func save():
 
 ## Returns the bitmask of the saved state for the editor.
 func get_saved_state() -> int:
-	if type == Type.IMAGE_VIEWER or not pending_plugin_entry.is_empty():
+	if type == Type.IMAGE_VIEWER or not pending_plugin_entry.is_empty() or project_web_panel_source != null:
 		return FILE_SAVED | ASSOCIATED_OBJECT_SAVED
 	var state: int = 0x0
 

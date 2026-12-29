@@ -4,8 +4,6 @@ extends VBoxContainer
 const SpreadsheetSession := preload("res://Scripts/Services/Plugins/SpreadsheetSession.gd")
 const GraphicsProjectEntry := preload("res://Scripts/Services/Plugins/GraphicsProjectEntry.gd")
 const PROJECT_TEXT_DRAFT := &"project_text_draft"
-const PROJECT_WEB_LINK := &"project_web_link"
-const PROJECT_WEB_PLACEHOLDER := &"project_web_placeholder"
 
 @export var editor_pane: EditorPane
 @export var editor_scene: PackedScene
@@ -47,8 +45,8 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 	var paired_views: Dictionary = {}
 	var panel_links: Dictionary = {}
 	for editor: Editor in editors:
-		if editor.type == Editor.Type.TEXT and editor.has_meta(PROJECT_WEB_LINK):
-			panel_links[editor] = editor.get_meta(PROJECT_WEB_LINK)
+		if editor.type == Editor.Type.TEXT and not editor.project_web_panel_link.is_empty():
+			panel_links[editor] = editor.project_web_panel_link
 	for renderer: Editor in editors:
 		if not renderer.is_paired_web_view():
 			continue
@@ -59,7 +57,7 @@ func serialize(saved_panels: Array[Dictionary] = []) -> Array:
 		panel_links[source] = {"plugin_id": renderer.plugin_id, "panel_name": renderer.panel_name,
 			"file_kind": source.source_extension()}
 	for editor: Editor in editors:
-		if paired_views.has(editor) or editor.has_meta(PROJECT_WEB_PLACEHOLDER):
+		if paired_views.has(editor) or editor.project_web_panel_source != null:
 			continue
 		var tab_idx := editor_pane.Tabs.get_tab_idx_from_control(editor)
 		if not editor.pending_plugin_entry.is_empty():
@@ -190,8 +188,7 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 			var saved_link: Variant = editor_ser.get("paired_web_panel")
 			if saved_link is Dictionary:
 				var link: Dictionary = saved_link
-				if not link.is_empty():
-					editor_inst.set_meta(PROJECT_WEB_LINK, link.duplicate(true))
+				editor_inst.project_web_panel_link = link.duplicate(true)
 		
 		elif editor_inst.type == Editor.Type.KANBAN:
 			# Deserialize kanban board
@@ -217,29 +214,24 @@ static func deserialize(editors_array: Array) -> Array[Editor]:
 
 static func restore_project_web_panel(source: Editor, fallback: Editor = null) -> void:
 	if not is_instance_valid(source) or source.is_queued_for_deletion() or not source.is_inside_tree() \
-			or not source.has_meta(PROJECT_WEB_LINK):
+			or source.project_web_panel_link.is_empty():
 		return
 	if fallback != null:
 		if fallback.plugin_restore_busy:
 			return
 		fallback.plugin_restore_busy = true
-	var link: Dictionary = source.get_meta(PROJECT_WEB_LINK)
 	var handoff: PluginEditorHandoff = SingletonObject._editor_handoff()
-	var result := await handoff.restore_project_web_panel(source, link)
-	if not is_instance_valid(source) or source.is_queued_for_deletion():
-		return
-	if result.ok:
-		source.remove_meta(PROJECT_WEB_LINK)
-		if is_instance_valid(fallback):
-			fallback.queue_free()
+	var result := await handoff.restore_project_web_panel(source, source.project_web_panel_link)
+	if result.ok or not is_instance_valid(source) or source.is_queued_for_deletion():
 		return
 	var tabs := source.get_parent() as TabContainer
 	if tabs == null:
 		return
 	if not is_instance_valid(fallback):
-		var title := "%s · %s" % [source.tab_title, link.get("panel_name", "Unavailable panel")]
+		var title := "%s · %s" % [source.tab_title, source.project_web_panel_link.get("panel_name", "Unavailable panel")]
 		fallback = Editor.create(Editor.Type.UNAVAILABLE, null, title, null, false)
-		fallback.set_meta(PROJECT_WEB_PLACEHOLDER, true)
+		fallback.project_web_panel_source = weakref(source)
+		source.project_web_panel_placeholder = weakref(fallback)
 		handoff.pane.adopt_editor(fallback, tabs)
 		tabs.move_child(fallback, source.get_index() + 1)
 		tabs.set_tab_title(tabs.get_tab_idx_from_control(fallback), title)

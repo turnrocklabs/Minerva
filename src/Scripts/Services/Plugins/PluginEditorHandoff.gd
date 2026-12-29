@@ -87,6 +87,9 @@ func restore_project_web_panel(source: Editor, link: Dictionary) -> Dictionary:
 	var owner := str(link.get("plugin_id", ""))
 	var panel_name := str(link.get("panel_name", ""))
 	var extension := PluginEditorRegistry.normalize_extension(str(link.get("file_kind", "")))
+	if source.file.is_empty():
+		var document_registry: DocumentRegistry = documents.call()
+		PairedWeb.bind_untitled_source(source, document_registry, extension)
 	var database: PluginDB = manager.get_db() if is_instance_valid(manager) else null
 	if database == null or database.get_by_id(owner) == null:
 		return _failure("The '%s' plugin is missing. Install it in Tools to restore this panel." % owner)
@@ -105,15 +108,7 @@ func restore_project_web_panel(source: Editor, link: Dictionary) -> Dictionary:
 	if claim.is_empty() or (not source.file.is_empty() and source.source_extension() != extension):
 		return _failure("The document or its panel claim changed while the plugin was starting.")
 
-	if source.file.is_empty():
-		source.declared_source_extension = extension
-		if source.get_document_buffer() == null:
-			var document_registry: DocumentRegistry = documents.call()
-			var buffer: DocumentBuffer = document_registry.create_unbacked_buffer(source.code_edit.text, source.tab_title).buffer
-			source.bind_to_buffer_path(buffer.file_path)
-			if not source.is_content_saved():
-				buffer.mark_dirty()
-	elif source.get_document_buffer() == null:
+	if not source.file.is_empty() and source.get_document_buffer() == null:
 		var document_registry: DocumentRegistry = documents.call()
 		var resolved := document_registry.get_or_create_buffer(source.file)
 		if not resolved.ok:
