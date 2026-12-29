@@ -6,6 +6,13 @@ extends RefCounted
 
 const ValidatorClient = preload("res://Scripts/Services/MCP/JSONSchemaValidatorClient.gd")
 const MonotonicDeadline = preload("res://Scripts/Services/MCP/MCPMonotonicDeadline.gd")
+const JsonSerialization = preload("res://Scripts/Services/MCP/MCPJsonSerialization.gd")
+const LONG_TEXT_THRESHOLD := 65536
+const MAX_SURROUNDING_SOURCE := 4096
+const MAX_SHORTENABLE_BYTES := 8 * 1024 * 1024
+const MAX_JSON_DEPTH := 128
+
+static var _non_printable_ascii := RegEx.create_from_string(r"[^ -~]")
 
 static var _validator = null
 static var _active_validations := 0
@@ -54,8 +61,9 @@ static func validate_for_application(wire_value, timeout_sec: float = 2.0) -> Di
 
 
 static func _complete_validation(validator, wire_value, completion: Completion) -> void:
+	var shortened := _short_validation_pair(wire_value.raw_utf8, wire_value.parsed)
 	var result: Dictionary = await validator.prepare_application_numbers(
-		wire_value.raw_utf8, wire_value.parsed)
+		shortened.get("source", wire_value.raw_utf8), shortened.get("value", wire_value.parsed))
 	_active_validations -= 1
 	if completion.done:
 		return
@@ -71,6 +79,81 @@ static func _complete_validation(validator, wire_value, completion: Completion) 
 		return
 	wire_value.parsed = applied.value
 	completion.finish({"ok": true})
+
+
+## The helper still decides numeric compatibility. Only a separately proved
+## printable string value may be replaced, and only for the helper's request.
+static func _short_validation_pair(source: String, value: Variant) -> Dictionary:
+	if source.length() < LONG_TEXT_THRESHOLD or source.length() > MAX_SHORTENABLE_BYTES:
+		return {}
+	var found := {"field_count": 0}
+	if not _find_long_text(value, [], found, 0) or not found.has("text"):
+		return {}
+	var long_text: String = found["text"]
+	if _non_printable_ascii.search(long_text) != null:
+		return {}
+	var spelling := JSON.stringify(long_text)
+	var rest_length := source.length() - spelling.length()
+	if rest_length < 0 or rest_length > MAX_SURROUNDING_SOURCE:
+		return {}
+	var offset := source.find(spelling)
+	if offset < 0 or source.rfind(spelling) != offset:
+		return {}
+	var prefix := source.left(offset)
+	var suffix := source.substr(offset + spelling.length())
+	var left := prefix.strip_edges()
+	var right := suffix.strip_edges()
+	if not left.is_empty() and not left[-1] in [":", "[", ","]:
+		return {}
+	if not right.is_empty() and not right[0] in [",", "}", "]"]:
+		return {}
+	# The printable string's spelling occupies one byte per character.
+	if prefix.to_utf8_buffer().size() + spelling.length() + suffix.to_utf8_buffer().size() > MAX_SHORTENABLE_BYTES:
+		return {}
+	var shortened_source := prefix + JSON.stringify("") + suffix
+	# Every parsed object field needs a colon. Extra colons, including ones
+	# in short strings, make the original source the conservative choice.
+	if shortened_source.count(":") != found["field_count"]:
+		return {}
+	var path: Array = found["path"]
+	var shortened_value: Variant = ""
+	if not path.is_empty():
+		shortened_value = value.duplicate(true)
+		var parent: Variant = shortened_value
+		for index in path.size() - 1:
+			parent = parent[path[index]]
+		parent[path[-1]] = ""
+	var parser := JSON.new()
+	if parser.parse(shortened_source) != OK or parser.data != shortened_value:
+		return {}
+	var serialized := JsonSerialization.encode(shortened_value)
+	if not serialized.ok or serialized.raw.to_utf8_buffer().size() + spelling.length() > MAX_SHORTENABLE_BYTES:
+		return {}
+	return {"source": shortened_source, "value": shortened_value}
+
+
+static func _find_long_text(value: Variant, path: Array, found: Dictionary, depth: int) -> bool:
+	if depth > MAX_JSON_DEPTH:
+		return false
+	if value is String and value.length() >= LONG_TEXT_THRESHOLD:
+		if found.has("text"):
+			return false
+		found["text"] = value
+		found["path"] = path.duplicate()
+	elif value is Dictionary or value is Array:
+		var size: int = value.size()
+		if size > MAX_SURROUNDING_SOURCE:
+			return false
+		if value is Dictionary:
+			found["field_count"] += size
+		var keys: Array = value.keys() if value is Dictionary else range(size)
+		for key: Variant in keys:
+			path.push_back(key)
+			var valid := _find_long_text(value[key], path, found, depth + 1)
+			path.pop_back()
+			if not valid:
+				return false
+	return true
 
 
 static func _apply_numeric_corrections(value: Variant, correction: Variant) -> Dictionary:

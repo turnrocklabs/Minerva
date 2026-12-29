@@ -265,7 +265,7 @@ async def handle_tools_call(req_id, name, args):
                        '{"n":0.10000000000000001}}}' % json.dumps(req_id))
 
     elif name == "canonical_decimal":
-        await send(_text_result(req_id, {"n": 0.012345678901234568}))
+        await send(_text_result(req_id, {"n": 0.012345678901234568, "payload": "A" * 200_000}))
 
     elif name == "nested_precision_loss":
         await send_raw('{"jsonrpc":"2.0","id":%s,"result":'
