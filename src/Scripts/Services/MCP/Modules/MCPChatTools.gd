@@ -728,7 +728,9 @@ func _create_focused_chat(args: Dictionary, context: ExecutionContext) -> Dictio
 
 	# 3. Create the chat via the normal path (handles provider resolution)
 	var create_result := _create_chat(args, context)
-	if not create_result.get("success", false) or create_result.get("already_existed", false):
+	if not create_result.get("success", false):
+		return create_result
+	if args.get("show", false) == true and create_result.get("already_existed", false):
 		return create_result
 
 	var chat_id: String = create_result.get("chat_id", "")
@@ -772,7 +774,7 @@ func _create_focused_chat(args: Dictionary, context: ExecutionContext) -> Dictio
 		"chat_id": chat_id,
 		"name": history.HistoryName,
 		"shown": create_result.get("shown", false),
-		"already_existed": false,
+		"already_existed": create_result.get("already_existed", false),
 		"tool_count": resolved_tools.size(),
 		"skills_resolved": skill_count,
 		"tools": resolved_tools,
