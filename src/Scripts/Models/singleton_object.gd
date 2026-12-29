@@ -1548,8 +1548,8 @@ func _ready():
 				switches.append("do-not-de-elevate")
 				ProjectSettings.set_setting(switch_key, "\n".join(switches))
 		web_panel_startup_error = "Web panels couldn't start. Another copy of Minerva may be using this profile. Close any other copies, then restart Minerva."
-		var cef_pin := ClassDB.instantiate("CefTexture") as Control
-		if cef_pin != null:
+		var cef_pin: Variant = ClassDB.instantiate("CefTexture")
+		if cef_pin is Control:
 			cef_pin.name = "CefLifecyclePin"
 			cef_pin.hide()
 			add_child(cef_pin)

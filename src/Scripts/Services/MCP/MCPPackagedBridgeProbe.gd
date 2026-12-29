@@ -66,8 +66,9 @@ func run() -> void:
 	if singleton == null:
 		_finish(false)
 		return
-	if not singleton.web_panel_startup_error.is_empty():
-		push_error(singleton.web_panel_startup_error)
+	var startup_error := str(singleton.web_panel_startup_error)
+	if not startup_error.is_empty():
+		push_error(startup_error)
 		_finish(false)
 		return
 	var manager = singleton.get_mcp_manager()
