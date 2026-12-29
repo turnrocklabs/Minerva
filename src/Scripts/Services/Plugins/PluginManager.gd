@@ -463,7 +463,7 @@ func update_plugin(manifest_path: String, auto_confirm_updates: bool = false,
 		return {"error": api_error}
 	if not _db.has_plugin(def.id):
 		return {"error": "Plugin '%s' not installed; use install_plugin first" % def.id}
-	var previous_def = _db.get_by_id(def.id)
+	var previous_def: PluginDefinition = _db.get_by_id(def.id)
 	def.autostart = previous_def.autostart
 	def.auto_reload = previous_def.auto_reload
 	def.auto_update = previous_def.auto_update
@@ -475,6 +475,8 @@ func update_plugin(manifest_path: String, auto_confirm_updates: bool = false,
 		if dependency_error.get("error_code") == "plugin_dependency_cycle":
 			return dependency_error
 		return {"error": "Failed to update plugin definition for '%s'" % def.id}
+	# Grants for the newly declared capabilities survive a later marketplace rollback.
+	_auto_grant_declared_capabilities(def, previous_def)
 	_check_host_api(def)
 
 	_register_manifest_tools(def.id)
@@ -1962,19 +1964,20 @@ func get_policy():  # -> PluginPolicy
 const _NEVER_AUTO_GRANT: Array[String] = []
 
 
-## Default-grant every capability declared in the plugin's manifest, skipping
-## the privilege-escalation denylist. Idempotent: grant_capability is a no-op
-## on already-granted caps. Safe to call at install + as a one-time migration
-## on plugins installed before this behavior landed.
-func _auto_grant_declared_capabilities(def) -> void:
+## Default-grant declared capabilities except those on the escalation denylist
+## or already declared by the previous version, whose grants remain as set.
+func _auto_grant_declared_capabilities(def, previous: PluginDefinition = null) -> void:
 	if def == null:
 		return
 	if _policy_ref == null:
 		push_warning("[PluginManager] _auto_grant: no PluginPolicy reference; skipping for '%s'" % def.id)
 		return
 	var plugin_def: PluginDefinition = def
+	var previously_declared: Array[String] = []
+	if previous != null:
+		previously_declared = previous.host_capabilities + previous.host_event_grants()
 	for cap in plugin_def.host_capabilities + plugin_def.host_event_grants():
-		if cap in _NEVER_AUTO_GRANT:
+		if cap in _NEVER_AUTO_GRANT or cap in previously_declared:
 			continue
 		_policy_ref.grant_capability(def.id, cap)
 
