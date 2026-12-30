@@ -9,11 +9,11 @@ dest_dir=$2
 producer="${CEF_PRODUCER_RUN:?CEF producer run is required}"
 
 case "$producer:$platform" in
-  41710864064:linux)
-    checksum=ffd689a892a4d10c39737b2ab3e54528bd157a5e1b21df3895bb45e5c11b3891
+  52730297180:linux)
+    checksum=30dbfa6301a268584fb0569b1c031de31cd7690aec308c24bf2af1da8160164b
     ;;
-  41710864064:windows)
-    checksum=00faab9324e3a457195437ca90e687ce9713e4d696dbf4c3ad02f1dbc6a8cfa5
+  52730297180:windows)
+    checksum=56959b8d25b41fb6b7f2eeec26ff7e70bec98368bd8391c265856abf5ff92879
     ;;
   *)
     echo "::error::Add the CEF checksum pin for producer $producer and platform $platform in $0." >&2

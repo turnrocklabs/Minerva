@@ -43,7 +43,7 @@ on:
 # Single source of truth for the Godot version — every job that installs Godot
 # reads these. Keep in sync with the project's config/features in project.godot.
 env:
-  CEF_PRODUCER_RUN: 41710864064
+  CEF_PRODUCER_RUN: 52730297180
   GODOT_VERSION: "4.6.2"
   GODOT_RELEASE: "stable"
 
