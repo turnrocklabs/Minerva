@@ -176,6 +176,18 @@ container at `FOCUS_NONE`; and confirm no `set_focus(false)` before the press on
 an in-panel click. Preserve first-paste-exactly-once behavior and the 0006 abort
 guard. Native build/analyzer checks and these owner observations remain pending.
 
+## 0008-editable-enter-and-browser-close.patch
+
+Before forwarding a pressed key, resume editing on the focused IME proxy if
+Enter or Escape ended its edit session. Enter and keypad Enter in an editable
+field send a single carriage-return character event through the existing CEF
+key path.
+
+Continue pumping CEF while any browser is registered, even when the texture
+doing the pumping has no browser. Minerva's hidden texture can then finish the
+last panel's asynchronous browser close. The guarded pump and the shutdown
+drain stay in place.
+
 ## Host preference for release-build remote debugging
 
 Preferences > Advanced > CEF remote debugging exposes the startup-only

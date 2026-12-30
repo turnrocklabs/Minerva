@@ -1,0 +1,65 @@
+diff --git a/crates/gdcef/src/cef_init.rs b/crates/gdcef/src/cef_init.rs
+index 7001b92..fcd09a6 100644
+--- a/crates/gdcef/src/cef_init.rs
++++ b/crates/gdcef/src/cef_init.rs
+@@ -160,6 +160,10 @@ pub fn cef_is_finalizing() -> bool {
+     lock_cef_state().finalizing
+ }
+ 
++pub(crate) fn has_live_browsers() -> bool {
++    LIVE_BROWSERS.with(|browsers| !browsers.borrow().is_empty())
++}
++
+ pub fn browser_opened(browser: &Browser) {
+     LIVE_BROWSERS.with(|browsers| {
+         browsers.borrow_mut().insert(browser.identifier(), browser.clone());
+diff --git a/crates/gdcef/src/cef_texture/mod.rs b/crates/gdcef/src/cef_texture/mod.rs
+index a8216a1..3ea9255 100644
+--- a/crates/gdcef/src/cef_texture/mod.rs
++++ b/crates/gdcef/src/cef_texture/mod.rs
+@@ -299,7 +299,8 @@ impl CefTexture {
+         _ = self.handle_size_change();
+         self.update_texture();
+ 
+-        if self.with_app(|app| app.state.is_some()) {
++        if self.with_app(|app| app.state.is_some()) || cef_init::has_live_browsers() {
++            // A browserless texture can finish pending browser closes.
+             // AppKit can re-enter Godot while CEF pumps native events. gdext's
+             // base guard makes this instance re-bindable until the pump returns.
+             let _base = self.base_mut();
+@@ -383,6 +384,16 @@ impl CefTexture {
+                 self.trace_ime_state("texture_input");
+                 crate::input_trace::key("texture_input", "received", &key_event);
+             }
++            // Enter and Escape can end editing without moving focus.
++            if key_event.is_pressed() && self.ime_active {
++                if let Some(proxy) = self
++                    .ime_proxy
++                    .as_mut()
++                    .filter(|proxy| proxy.has_focus() && !proxy.is_editing())
++                {
++                    proxy.edit();
++                }
++            }
+             self.texture2d_helper
+                 .bind()
+                 .forward_key_event(key_event, self.ime_active);
+diff --git a/crates/gdcef/src/input/mod.rs b/crates/gdcef/src/input/mod.rs
+index 3e737d0..916e502 100644
+--- a/crates/gdcef/src/input/mod.rs
++++ b/crates/gdcef/src/input/mod.rs
+@@ -404,10 +404,10 @@ pub fn handle_key_event(
+         );
+         host.send_key_event(Some(&key_event));
+ 
+-        // Send a CHAR event for printable characters AND control characters that need it
+-        // (Backspace, Tab, Enter need CHAR events for text input to work)
+-        // When focus is on an editable field, we don't need to send CHAR events.
+-        if should_send_char_event(keycode, unicode) && !focus_on_editable_field {
++        // Editable fields normally get text through the IME proxy, but Enter needs a CHAR.
++        let editable_enter = focus_on_editable_field && matches!(keycode, Key::ENTER | Key::KP_ENTER);
++        if editable_enter || (!focus_on_editable_field && should_send_char_event(keycode, unicode)) {
++            let character = if editable_enter { get_control_char_code(keycode) } else { character };
+             let char_event = KeyEvent {
+                 type_: KeyEventType::CHAR,
+                 modifiers,
