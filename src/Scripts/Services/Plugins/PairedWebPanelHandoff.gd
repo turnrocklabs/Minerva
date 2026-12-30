@@ -54,6 +54,7 @@ static func bind_untitled_source(source: Editor, documents: DocumentRegistry, ex
 
 static func create_untitled(pane: EditorPane, documents: DocumentRegistry, def: PluginDefinition,
 		broker: PluginWebviewBroker, claim: Dictionary, extension: String, title: String) -> Dictionary:
+	var previous_focus := pane.get_viewport().gui_get_focus_owner()
 	var source := pane.add(Editor.Type.TEXT, null, "%s (source)" % title)
 	if source == null:
 		return {"ok": false, "errors": ["Could not create the source text tab."]}
@@ -63,6 +64,8 @@ static func create_untitled(pane: EditorPane, documents: DocumentRegistry, def: 
 	if not mounted.ok:
 		source.queue_free()
 		return mounted
+	if is_instance_valid(previous_focus) and previous_focus.is_visible_in_tree():
+		previous_focus.grab_focus()
 	return {
 		"ok": true, "editor_name": mounted.renderer_name, "text_editor_name": source.tab_title,
 		"plugin_id": claim.plugin_id, "panel_name": claim.panel_name,
