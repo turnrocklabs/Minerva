@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regression, Sev 1 (minerva:01a2c4ab4453): keys go only to the web panel last clicked.
-Enter in its text box adds a line and typing goes on (minerva:01a2c5e0c007).
+Enter in its text box adds a line and typing goes on (minerva:01a2c5e0c007), also after
+a click in the chat box, and an arrow key leaves the text box its focus (minerva:01a2c8b989a8).
 
 Two web panels of our own are open as tabs in a packaged Minerva. Each page notes its own
 keydown events and reports them to a server inside this script. Clicks and keys come from
@@ -29,6 +30,7 @@ import time
 API = "http://127.0.0.1:9315/mcp"
 # Where things are on the 1600 x 1000 display with a new profile; Pages.click checks each page click.
 FIRST_TAB, SECOND_TAB, BLANK, FIELD = (630, 142), (738, 142), (810, 400), (810, 760)
+CHAT_BOX = (270, 880)
 
 PAGE = """<!doctype html><title>NAME</title>
 <style>html,body{margin:0;height:100%;background:COLOR}
@@ -38,7 +40,8 @@ function report() {
   const field = document.querySelector("textarea");
   state.number++;
   const query = new URLSearchParams({page: "NAME", state: JSON.stringify(
-    {...state, text: field?.value ?? null})});
+    {...state, text: field?.value ?? null,
+     focused: document.hasFocus() && document.activeElement === field})});
   new Image().src = "http://127.0.0.1:PORT/?" + query;
 }
 addEventListener("keydown", event => state.keys.push(event.key), true);
@@ -105,8 +108,9 @@ class Pages:
         for name, before in list(self.newest.items()):
             wait_for(lambda: self.newest[name]["number"] >= before["number"] + 2, f"a fresh report of page {name}")
 
-    def click(self, name: str, tab: tuple[int, int], at: tuple[int, int], target: str) -> None:
-        click(tab)
+    def click(self, name: str, tab: tuple[int, int] | None, at: tuple[int, int], target: str) -> None:
+        if tab:
+            click(tab)
         before = self.newest[name]["clicks"]
         click(at)
         self.settle()
@@ -187,14 +191,24 @@ def main() -> int:
         pages.settle()
         x("key", "Return", "c")
         pages.settle()
+        click(CHAT_BOX)
+        pages.settle()
+        if pages.newest["Second"]["focused"]:
+            no_result("the click in the chat box left the focus in page Second")
+        pages.click("Second", None, FIELD, "TEXTAREA")
+        for key in ("d", "Return", "e", "Up", "f"):
+            x("key", key)
+            pages.settle()
+        focused = pages.newest["Second"]["focused"]
         pages.click("First", FIRST_TAB, BLANK, "BODY")
         x("key", "a")
         pages.settle()
         subprocess.run(["scrot", str(result / "end.png")], check=False)
     first, second = pages.newest["First"], pages.newest["Second"]
-    seen = {"first page keys": first["keys"], "second page keys": second["keys"], "second page text": second["text"]}
-    wanted = {"first page keys": ["a"], "second page keys": ["b", "Enter", "c"],
-              "second page text": "b\nc"}
+    seen = {"first page keys": first["keys"], "second page keys": second["keys"], "second page text": second["text"],
+            "second page kept its focus": focused}
+    wanted = {"first page keys": ["a"], "second page keys": ["b", "Enter", "c", "d", "Enter", "e", "ArrowUp", "f"],
+              "second page text": "b\ncfd\ne", "second page kept its focus": True}
     receipt = {"result": "pass" if seen == wanted else "FAIL", "seen": seen, "wanted": wanted,
                "minerva": (app / "BUILD-COMMIT.txt").read_text().strip(),
                "network": f"container without network, interfaces {interfaces}"}
