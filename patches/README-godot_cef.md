@@ -188,6 +188,16 @@ doing the pumping has no browser. Minerva's hidden texture can then finish the
 last panel's asynchronous browser close. The guarded pump and the shutdown
 drain stay in place.
 
+## 0009-restore-panel-ime-focus.patch
+
+Remember the page's last editable-focus report separately from the hidden
+typing field. Restore typing only when the visible panel or its proxy has
+focus. Clear the report on a new main document, renderer exit, or browser
+cleanup. Turning off the proxy leaves any newly focused host control alone.
+
+Forward arrows to the focused browser and mark them handled in its viewport
+so Godot cannot use them to move focus. The Tab path is unchanged.
+
 ## Host preference for release-build remote debugging
 
 Preferences > Advanced > CEF remote debugging exposes the startup-only

@@ -1,0 +1,152 @@
+diff --git a/crates/gdcef/src/cef_texture/browser_lifecycle.rs b/crates/gdcef/src/cef_texture/browser_lifecycle.rs
+index 714e6e6..6da7ff5 100644
+--- a/crates/gdcef/src/cef_texture/browser_lifecycle.rs
++++ b/crates/gdcef/src/cef_texture/browser_lifecycle.rs
+@@ -29,6 +29,7 @@ impl CefTexture {
+         self.with_app_mut(|app| backend::cleanup_runtime(app, popup_texture_2d_rd.as_mut()));
+         self.popup_texture_2d_rd = popup_texture_2d_rd;
+ 
++        self.ime_requested = false;
+         self.ime_active = false;
+         self.ime_proxy = None;
+ 
+diff --git a/crates/gdcef/src/cef_texture/ime.rs b/crates/gdcef/src/cef_texture/ime.rs
+index 1353d53..41da141 100644
+--- a/crates/gdcef/src/cef_texture/ime.rs
++++ b/crates/gdcef/src/cef_texture/ime.rs
+@@ -190,15 +190,20 @@ impl CefTexture {
+         }
+         self.trace_ime_state("ime_deactivate");
+ 
+-        // Clear the proxy
++        let proxy_focused = self.ime_proxy.as_ref().is_some_and(|proxy| proxy.has_focus());
+         if let Some(proxy) = self.ime_proxy.as_mut() {
+             proxy.set_text("");
+         }
+ 
+         self.ime_active = false;
+-
+-        // Return focus to CefTexture
+-        self.base_mut().grab_focus();
++        if proxy_focused {
++            self.base_mut().grab_focus();
++        } else if !self.base().has_focus()
++            && let Some(host) = self.with_app(|app| app.host())
++        {
++            self.trace_ime_state("host_focus_false");
++            host.set_focus(false as _);
++        }
+     }
+ 
+     pub(super) fn handle_os_ime_update(&mut self) {
+diff --git a/crates/gdcef/src/cef_texture/mod.rs b/crates/gdcef/src/cef_texture/mod.rs
+index 3ea9255..8f2ac96 100644
+--- a/crates/gdcef/src/cef_texture/mod.rs
++++ b/crates/gdcef/src/cef_texture/mod.rs
+@@ -14,6 +14,7 @@ use godot::classes::{
+     InputEventMouseButton, InputEventMouseMotion, InputEventPanGesture, InputEventScreenDrag,
+     InputEventScreenTouch, LineEdit, TextureRect,
+ };
++use godot::global::Key;
+ use godot::prelude::*;
+ 
+ use crate::cef_texture2d::CefTexture2D;
+@@ -68,6 +69,7 @@ pub struct CefTexture {
+     browser_create_deferred_pending: bool,
+ 
+     // IME state
++    ime_requested: bool,
+     ime_active: bool,
+     ime_proxy: Option<Gd<LineEdit>>,
+     ime_focus_regrab_pending: bool,
+@@ -106,6 +108,7 @@ impl ITextureRect for CefTexture {
+             last_cursor: cef_app::CursorType::Arrow,
+             last_max_fps: 0,
+             browser_create_deferred_pending: false,
++            ime_requested: false,
+             ime_active: false,
+             ime_proxy: None,
+             ime_focus_regrab_pending: false,
+@@ -394,6 +397,16 @@ impl CefTexture {
+                     proxy.edit();
+                 }
+             }
++            // Arrow keys belong to the focused page, even without an IME proxy.
++            let keycode = key_event.get_keycode();
++            if key_event.is_pressed()
++                && matches!(keycode, Key::UP | Key::DOWN | Key::LEFT | Key::RIGHT)
++                && (self.base().has_focus()
++                    || self.ime_proxy.as_ref().is_some_and(|proxy| proxy.has_focus()))
++                && let Some(mut viewport) = self.base().get_viewport()
++            {
++                viewport.set_input_as_handled();
++            }
+             self.texture2d_helper
+                 .bind()
+                 .forward_key_event(key_event, self.ime_active);
+diff --git a/crates/gdcef/src/cef_texture/signals.rs b/crates/gdcef/src/cef_texture/signals.rs
+index 4cc2054..13a43d8 100644
+--- a/crates/gdcef/src/cef_texture/signals.rs
++++ b/crates/gdcef/src/cef_texture/signals.rs
+@@ -409,6 +409,14 @@ impl CefTexture {
+     }
+ 
+     fn process_ime_enable_events(&mut self, events: &VecDeque<bool>) {
++        // Host focus can change without a new focused-node report from CEF.
++        self.ime_requested = events.back().copied().unwrap_or(self.ime_requested);
++        let activate = self.ime_requested
++            && !self.ime_active
++            && self.base().is_visible_in_tree()
++            && (self.base().has_focus()
++                || self.ime_proxy.as_ref().is_some_and(|proxy| proxy.has_focus()));
++        let deactivate = !self.ime_requested && self.ime_active;
+         if crate::input_trace::enabled() {
+             for (index, enable) in events.iter().enumerate() {
+                 let selected = index + 1 == events.len();
+@@ -418,19 +426,16 @@ impl CefTexture {
+                     self.base().instance_id(),
+                     enable,
+                     selected,
+-                    selected && *enable != self.ime_active
++                    selected && (activate || deactivate)
+                 );
+             }
+         }
+-        // Take the last event (latest wins)
+-        if let Some(&enable) = events.back() {
+-            if enable && !self.ime_active {
+-                self.activate_ime();
+-            } else if !enable && self.ime_active {
+-                self.deactivate_ime();
+-            } else {
+-                self.trace_ime_state("ime_enable_noop");
+-            }
++        if activate {
++            self.activate_ime();
++        } else if deactivate {
++            self.deactivate_ime();
++        } else if !events.is_empty() {
++            self.trace_ime_state("ime_enable_noop");
+         }
+     }
+ 
+diff --git a/crates/gdcef/src/webrender.rs b/crates/gdcef/src/webrender.rs
+index 6306090..0be85eb 100644
+--- a/crates/gdcef/src/webrender.rs
++++ b/crates/gdcef/src/webrender.rs
+@@ -853,6 +853,7 @@ wrap_load_handler! {
+             {
+                 let url = CefStringUtf16::from(&frame.url()).to_string();
+                 with_event_queues(&self.event_queues, |queues| {
++                    queues.ime_enables.push_back(false);
+                     queues.loading_states.push_back(LoadingStateEvent::Started { url });
+                 });
+             }
+@@ -1203,6 +1204,7 @@ wrap_request_handler! {
+             };
+ 
+             with_event_queues(&self.event_queues, |queues| {
++                queues.ime_enables.push_back(false);
+                 queues.render_process_terminated.push_back((reason.to_string(), status));
+             });
+         }
