@@ -39,7 +39,7 @@ const CODE_PROVIDER_DISABLED = "provider_disabled"
 const CODE_BUDGET_EXCEEDED = "budget_exceeded"
 const CODE_PROVIDER_ERROR = "provider_error"
 const CODE_BACKEND_ERROR = "plugin_backend_error"
-const MISSING_PANEL_DOCUMENT = "This panel has no open document. Open it from the New menu."
+const MISSING_PANEL_DOCUMENT = "This panel has no open document. Open it from the New menu, or open its file."
 # host.pdf.generate (§7 of host_pdf_contract.md). These mirror the sidecar's
 # GenError.error_code strings exactly so the broker can route the sidecar's code
 # straight through without a translation table.

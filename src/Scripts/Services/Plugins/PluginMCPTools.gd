@@ -147,7 +147,7 @@ func get_tool_definitions() -> Array:
 ## Dispatch a tool call to the appropriate handler.
 ## Returns the result dictionary (success or error).
 ## Note: This function is async to support plugin lifecycle operations that require await.
-func handle_tool_call(tool_name: String, args: Dictionary) -> Dictionary:
+func handle_tool_call(tool_name: String, args: Dictionary, context: MCPExecutionContext = null) -> Dictionary:
 	match tool_name:
 		"minerva_plugin_list":
 			return _handle_plugin_list(args)
@@ -180,7 +180,7 @@ func handle_tool_call(tool_name: String, args: Dictionary) -> Dictionary:
 		"minerva_plugin_help":
 			return _handle_plugin_help(args)
 		"minerva_plugin_open_panel":
-			return await _handle_plugin_open_panel(args)
+			return await _handle_plugin_open_panel(args, context)
 		"minerva_plugin_build_status":
 			return _handle_plugin_build_status(args)
 		"minerva_plugin_setup_dry_run":
@@ -936,7 +936,7 @@ func _get_plugin_open_panel_tool_def() -> Dictionary:
 	}
 
 
-func _handle_plugin_open_panel(args: Dictionary) -> Dictionary:
+func _handle_plugin_open_panel(args: Dictionary, context: MCPExecutionContext = null) -> Dictionary:
 	var plugin_id: String = str(args.get("plugin_id", ""))
 	if plugin_id.is_empty():
 		return {"error": "plugin_id is required"}
@@ -974,7 +974,8 @@ func _handle_plugin_open_panel(args: Dictionary) -> Dictionary:
 	if SingletonObject == null:
 		return {"error": "EditorPane unavailable"}
 
-	var opened := await SingletonObject.open_plugin_panel(def, panel, tab_title, "%s · %s" % [plugin_id, panel_name])
+	var opened := await SingletonObject.open_plugin_panel(
+		def, panel, tab_title, "%s · %s" % [plugin_id, panel_name], context)
 	if not opened.get("success", false):
 		return opened
 

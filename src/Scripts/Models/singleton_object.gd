@@ -1085,7 +1085,9 @@ func _is_paired_html_panel(panel: Dictionary) -> bool:
 
 ## Open the declared panel selected by Plugin Manager or MCP.
 func open_plugin_panel(definition: PluginDefinition, panel: Dictionary, tab_title: String,
-		default_tab_title: String) -> Dictionary:
+		default_tab_title: String, context: MCPExecutionContext = null) -> Dictionary:
+	if context != null and context.is_stopped():
+		return context.stopped_result()
 	if editor_pane == null:
 		return {"error": "EditorPane unavailable"}
 	var plugin_id := definition.id
@@ -1096,7 +1098,7 @@ func open_plugin_panel(definition: PluginDefinition, panel: Dictionary, tab_titl
 			if item.get("panel") != panel_name:
 				continue
 			var created := await create_plugin_editor_when_ready({
-				"plugin_id": plugin_id, "editor_item_id": item["id"], "tab_title": tab_title})
+				"plugin_id": plugin_id, "editor_item_id": item["id"], "tab_title": tab_title}, context)
 			if not created.get("success", false):
 				return created
 			return {"success": true, "tab_title": created["editor_name"]}

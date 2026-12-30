@@ -568,7 +568,7 @@ func _execute_canonical_tool(tool_name: String, arguments: Dictionary, context: 
 
 	# Plugin management tools (minerva_plugin_list, etc.)
 	if not dispatched and tool_name.begins_with("minerva_plugin_") and SingletonObject.plugin_mcp_tools != null:
-		dispatch_result = await SingletonObject.plugin_mcp_tools.handle_tool_call(tool_name, arguments)
+		dispatch_result = await SingletonObject.plugin_mcp_tools.handle_tool_call(tool_name, arguments, context)
 		dispatched = true
 
 	if not dispatched:
