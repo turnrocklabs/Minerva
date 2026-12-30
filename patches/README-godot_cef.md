@@ -191,9 +191,10 @@ drain stay in place.
 ## 0009-restore-panel-ime-focus.patch
 
 Remember the page's last editable-focus report separately from the hidden
-typing field. Restore typing only when the visible panel or its proxy has
-focus. Clear the report on a new main document, renderer exit, or browser
-cleanup. Turning off the proxy leaves any newly focused host control alone.
+typing field. Restore it in the event processing pass or before forwarding a
+pressed key, when the visible panel or its proxy has focus. Clear the report
+on a new main document, renderer exit, or browser cleanup. Turning off the
+proxy leaves any newly focused host control alone.
 
 Forward arrows to the focused browser and mark them handled in its viewport
 so Godot cannot use them to move focus. The Tab path is unchanged.

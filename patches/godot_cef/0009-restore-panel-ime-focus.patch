@@ -11,10 +11,28 @@ index 714e6e6..6da7ff5 100644
          self.ime_proxy = None;
  
 diff --git a/crates/gdcef/src/cef_texture/ime.rs b/crates/gdcef/src/cef_texture/ime.rs
-index 1353d53..41da141 100644
+index 1353d53..258a9b6 100644
 --- a/crates/gdcef/src/cef_texture/ime.rs
 +++ b/crates/gdcef/src/cef_texture/ime.rs
-@@ -190,15 +190,20 @@ impl CefTexture {
+@@ -159,6 +159,17 @@ impl CefTexture {
+         self.deactivate_ime();
+     }
+ 
++    pub(super) fn restore_requested_ime(&mut self) {
++        if self.ime_requested
++            && !self.ime_active
++            && self.base().is_visible_in_tree()
++            && (self.base().has_focus()
++                || self.ime_proxy.as_ref().is_some_and(|proxy| proxy.has_focus()))
++        {
++            self.activate_ime();
++        }
++    }
++
+     /// Activates IME by focusing the hidden LineEdit proxy.
+     pub(super) fn activate_ime(&mut self) {
+         if self.ime_active {
+@@ -190,15 +201,20 @@ impl CefTexture {
          }
          self.trace_ime_state("ime_deactivate");
  
@@ -40,7 +58,7 @@ index 1353d53..41da141 100644
  
      pub(super) fn handle_os_ime_update(&mut self) {
 diff --git a/crates/gdcef/src/cef_texture/mod.rs b/crates/gdcef/src/cef_texture/mod.rs
-index 3ea9255..8f2ac96 100644
+index 3ea9255..507a9c6 100644
 --- a/crates/gdcef/src/cef_texture/mod.rs
 +++ b/crates/gdcef/src/cef_texture/mod.rs
 @@ -14,6 +14,7 @@ use godot::classes::{
@@ -67,7 +85,17 @@ index 3ea9255..8f2ac96 100644
              ime_active: false,
              ime_proxy: None,
              ime_focus_regrab_pending: false,
-@@ -394,6 +397,16 @@ impl CefTexture {
+@@ -384,6 +387,9 @@ impl CefTexture {
+                 self.trace_ime_state("texture_input");
+                 crate::input_trace::key("texture_input", "received", &key_event);
+             }
++            if key_event.is_pressed() {
++                self.restore_requested_ime();
++            }
+             // Enter and Escape can end editing without moving focus.
+             if key_event.is_pressed() && self.ime_active {
+                 if let Some(proxy) = self
+@@ -394,6 +400,16 @@ impl CefTexture {
                      proxy.edit();
                  }
              }
@@ -85,7 +113,7 @@ index 3ea9255..8f2ac96 100644
                  .bind()
                  .forward_key_event(key_event, self.ime_active);
 diff --git a/crates/gdcef/src/cef_texture/signals.rs b/crates/gdcef/src/cef_texture/signals.rs
-index 4cc2054..13a43d8 100644
+index 4cc2054..8eb6059 100644
 --- a/crates/gdcef/src/cef_texture/signals.rs
 +++ b/crates/gdcef/src/cef_texture/signals.rs
 @@ -409,6 +409,14 @@ impl CefTexture {
@@ -94,21 +122,21 @@ index 4cc2054..13a43d8 100644
      fn process_ime_enable_events(&mut self, events: &VecDeque<bool>) {
 +        // Host focus can change without a new focused-node report from CEF.
 +        self.ime_requested = events.back().copied().unwrap_or(self.ime_requested);
-+        let activate = self.ime_requested
-+            && !self.ime_active
-+            && self.base().is_visible_in_tree()
-+            && (self.base().has_focus()
-+                || self.ime_proxy.as_ref().is_some_and(|proxy| proxy.has_focus()));
-+        let deactivate = !self.ime_requested && self.ime_active;
++        let was_active = self.ime_active;
++        if self.ime_requested {
++            self.restore_requested_ime();
++        } else if was_active {
++            self.deactivate_ime();
++        }
          if crate::input_trace::enabled() {
              for (index, enable) in events.iter().enumerate() {
                  let selected = index + 1 == events.len();
-@@ -418,19 +426,16 @@ impl CefTexture {
+@@ -418,19 +426,12 @@ impl CefTexture {
                      self.base().instance_id(),
                      enable,
                      selected,
 -                    selected && *enable != self.ime_active
-+                    selected && (activate || deactivate)
++                    selected && was_active != self.ime_active
                  );
              }
          }
@@ -121,11 +149,7 @@ index 4cc2054..13a43d8 100644
 -            } else {
 -                self.trace_ime_state("ime_enable_noop");
 -            }
-+        if activate {
-+            self.activate_ime();
-+        } else if deactivate {
-+            self.deactivate_ime();
-+        } else if !events.is_empty() {
++        if !events.is_empty() && was_active == self.ime_active {
 +            self.trace_ime_state("ime_enable_noop");
          }
      }
