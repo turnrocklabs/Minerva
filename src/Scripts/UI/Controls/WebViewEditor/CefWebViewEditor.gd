@@ -153,6 +153,9 @@ func _ready() -> void:
 	_build_ui()
 	set_process_input(OS.get_name() == "Linux" or _input_trace_enabled() or _supports_dictation())
 	get_viewport().gui_focus_changed.connect(_on_host_focus_changed)
+	var host_focus := get_viewport().gui_get_focus_owner()
+	if host_focus != null:
+		_last_host_focus = weakref(host_focus)
 	get_window().focus_exited.connect(_cancel_copy_request)
 	visibility_changed.connect(_on_panel_visibility_changed)
 	if _input_trace_enabled():
