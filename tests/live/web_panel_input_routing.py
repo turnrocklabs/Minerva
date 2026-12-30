@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression, Sev 1 (minerva:01a2c4ab4453): keys go only to the web panel last clicked.
+Enter in its text box adds a line and typing goes on (minerva:01a2c5e0c007).
 
 Two web panels of our own are open as tabs in a packaged Minerva. Each page notes its own
 keydown events and reports them to a server inside this script. Clicks and keys come from
@@ -183,6 +184,7 @@ def main() -> int:
         pages.click("First", FIRST_TAB, BLANK, "BODY")
         pages.click("Second", SECOND_TAB, FIELD, "TEXTAREA")
         x("key", "b")
+        x("key", "Return", "c")
         pages.settle()
         pages.click("First", FIRST_TAB, BLANK, "BODY")
         x("key", "a")
@@ -190,7 +192,8 @@ def main() -> int:
         subprocess.run(["scrot", str(result / "end.png")], check=False)
     first, second = pages.newest["First"], pages.newest["Second"]
     seen = {"first page keys": first["keys"], "second page keys": second["keys"], "second page text": second["text"]}
-    wanted = {"first page keys": ["a"], "second page keys": ["b"], "second page text": "b"}
+    wanted = {"first page keys": ["a"], "second page keys": ["b", "Enter", "c"],
+              "second page text": "b\nc"}
     receipt = {"result": "pass" if seen == wanted else "FAIL", "seen": seen, "wanted": wanted,
                "minerva": (app / "BUILD-COMMIT.txt").read_text().strip(),
                "network": f"container without network, interfaces {interfaces}"}
