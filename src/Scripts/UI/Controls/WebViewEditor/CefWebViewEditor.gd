@@ -5,6 +5,13 @@ extends PanelContainer
 signal content_changed
 signal bridge_probe_completed(success: bool)
 
+class PanelViewportContainer extends SubViewportContainer:
+	var can_route_key: Callable
+
+	func _propagate_input_event(event: InputEvent) -> bool:
+		return not event is InputEventKey or can_route_key.call() == true
+
+
 const PairedDocument := preload("res://Scripts/UI/Controls/WebViewEditor/PairedWebDocument.gd")
 const DOCUMENT_SNAPSHOT := "minerva.document.snapshot"
 const DOCUMENT_EDIT := "minerva.document.edit"
@@ -39,6 +46,8 @@ var _registered_panel_tools := PackedStringArray()
 var _pending_panel_tools: Dictionary[String, MCPExecutionContext.Completion] = {}
 static var _input_trace_sequence: int = 0
 static var _active_copy_panel: WeakRef
+static var _last_host_focus: WeakRef
+var _last_panel_focus: WeakRef
 var _panel_broker: PluginWebviewBroker = null
 var _paired_document: PairedDocument
 var _paired_delivery_generation := -1
@@ -145,7 +154,7 @@ func _ready() -> void:
 	set_process_input(OS.get_name() == "Linux" or _input_trace_enabled() or _supports_dictation())
 	get_viewport().gui_focus_changed.connect(_on_host_focus_changed)
 	get_window().focus_exited.connect(_cancel_copy_request)
-	visibility_changed.connect(_cancel_copy_request)
+	visibility_changed.connect(_on_panel_visibility_changed)
 	if _input_trace_enabled():
 		get_viewport().gui_focus_changed.connect(_trace_main_focus_changed)
 	SingletonObject.theme_changed.connect(_on_theme_changed)
@@ -222,6 +231,7 @@ func _trace_key_route(event: InputEventKey) -> void:
 
 
 func _exit_tree() -> void:
+	_clear_panel_choice()
 	_revoke_document(true)
 	if _paired_document != null:
 		_paired_document.buffer.text_changed.disconnect(_on_paired_text_changed)
@@ -230,6 +240,7 @@ func _exit_tree() -> void:
 
 
 func _revoke_document(closing: bool = false) -> void:
+	_last_panel_focus = null
 	_document_generation += 1
 	_panel_tool_ready = false
 	_panel_tool_catalog_revision = 0
@@ -348,9 +359,11 @@ func set_html(source: String) -> void:
 	# Wrap CefTexture in a SubViewport so its Node-level _input hook is scoped
 	# to that subviewport's event graph. Without this, CefTexture eats every
 	# InputEvent in the main viewport — killing tabs, menus, buttons globally
-	# (not just inside the panel). SubViewportContainer routes events into the
-	# SubViewport only when the cursor is over the container.
-	var svc := SubViewportContainer.new()
+	# (not just inside the panel). Only the visible panel chosen by the person
+	# receives keys, and pointer events keep their normal container routing.
+	var svc := PanelViewportContainer.new()
+	svc.can_route_key = func() -> bool:
+		return _is_active_copy_panel() and _sv.gui_get_focus_owner() != null
 	svc.stretch = true
 	# Focus remains in the SubViewport; a main-viewport grab would blur CEF.
 	svc.focus_mode = Control.FOCUS_NONE
@@ -482,13 +495,45 @@ func _consume_dictation_gesture() -> bool:
 
 
 func _on_webview_focus_changed(control: Control) -> void:
-	if control != null:
-		_activate_copy_panel()
+	if control == null:
+		return
+	# Finish dispatching a click before judging any focus it caused.
+	_restore_chosen_focus.call_deferred()
+
+
+func _restore_chosen_focus() -> void:
+	if _sv == null:
+		return
+	var focus := _sv.gui_get_focus_owner()
+	if focus == null:
+		return
+	var chosen := _active_copy_panel.get_ref() as CefWebViewEditor if _active_copy_panel != null else null
+	if chosen == self and is_visible_in_tree():
+		_last_panel_focus = weakref(focus)
+		return
+	focus.release_focus()
+	var target_ref := chosen._last_panel_focus if chosen != null and chosen.is_visible_in_tree() else _last_host_focus
+	var target := target_ref.get_ref() as Control if target_ref != null else null
+	if target != null and target.is_visible_in_tree():
+		target.grab_focus()
 
 
 func _on_host_focus_changed(control: Control) -> void:
 	if control != null:
 		_cancel_copy_request()
+		_active_copy_panel = null
+		_last_host_focus = weakref(control)
+
+
+func _on_panel_visibility_changed() -> void:
+	_cancel_copy_request()
+	if not is_visible_in_tree():
+		_clear_panel_choice()
+
+
+func _clear_panel_choice() -> void:
+	if _active_copy_panel != null and _active_copy_panel.get_ref() == self:
+		_active_copy_panel = null
 
 
 func _cancel_copy_request() -> void:
@@ -503,6 +548,7 @@ func _activate_copy_panel() -> void:
 		if previous != null:
 			previous._cancel_copy_request()
 	_active_copy_panel = weakref(self)
+	_last_host_focus = null
 
 
 func _is_active_copy_panel() -> bool:
