@@ -551,7 +551,7 @@ func _handle_ipc_message(
 		var arguments := payload
 		if attach_document:
 			if document == null or document.source() == null:
-				return PluginErrors.permission_denied(plugin_id, "This view has no live paired document.")
+				return PluginErrors.refused_by_host(plugin_id, PluginErrors.MISSING_PANEL_DOCUMENT)
 			if payload.has("document"):
 				return PluginErrors.schema_validation_failed(plugin_id,
 					"The host supplies document for this paired page message.")
@@ -593,7 +593,7 @@ func _apply_document_edit(reply: Dictionary, document: PairedDocument, plugin_id
 	var edit: Variant = application["document_edit"]
 	var outcome: Dictionary
 	if document.source() == null:
-		outcome = PluginErrors.permission_denied(plugin_id, "This view has no live paired document.")
+		outcome = PluginErrors.refused_by_host(plugin_id, PluginErrors.MISSING_PANEL_DOCUMENT)
 	elif not edit is Dictionary:
 		outcome = PluginErrors.schema_validation_failed(plugin_id, "A document edit needs text and base_version.")
 	else:

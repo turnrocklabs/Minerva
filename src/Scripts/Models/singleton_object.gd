@@ -997,8 +997,7 @@ func _register_plugin_editor_items(id: String) -> void:
 		seen_item_ids[item_id] = true
 		var panel := PluginEditorRegistry.editor_item_panel(def.ui_panels, panel_name)
 		var panel_kind: String = panel.get("kind", "html")
-		var render_mode: String = panel.get("render_mode", "single")
-		var document_item := panel_kind == "godot_scene" or render_mode == "paired_dsl"
+		var document_item := panel_kind == "godot_scene" or _is_paired_html_panel(panel)
 		var claim := plugin_editor_registry.resolve_editor_kind(item_id)
 		if document_item and claim.get("plugin_id") != id:
 			# The registry owns the collision notice; do not repeat it here.
@@ -1080,7 +1079,38 @@ func _sync_plugin_editor_extensions(manager: PluginManager) -> void:
 var web_panel_startup_error := "The embedded browser is unavailable in this build."
 
 
-## Open a standalone HTML panel for both the plugin menus and MCP.
+func _is_paired_html_panel(panel: Dictionary) -> bool:
+	return panel.get("kind", "html") == "html" and panel.get("render_mode", "single") == "paired_dsl"
+
+
+## Open the declared panel selected by Plugin Manager or MCP.
+func open_plugin_panel(definition: PluginDefinition, panel: Dictionary, tab_title: String) -> Dictionary:
+	if editor_pane == null:
+		return {"error": "EditorPane unavailable"}
+	var plugin_id := definition.id
+	var panel_name: String = panel["name"]
+	var panel_kind: String = panel["kind"]
+	if _is_paired_html_panel(panel):
+		for item: Dictionary in definition.editor_items:
+			if item.get("panel") != panel_name:
+				continue
+			var created := await create_plugin_editor_when_ready({
+				"plugin_id": plugin_id, "editor_item_id": item["id"], "tab_title": tab_title})
+			if not created.get("success", false):
+				return created
+			return {"success": true, "tab_title": created["editor_name"]}
+		return {"error": "This panel needs a document, but the plugin has no New menu entry for it."}
+	match panel_kind:
+		"html":
+			return open_standalone_plugin_panel(plugin_id, panel_name, tab_title)
+		"godot_scene":
+			if editor_pane.add_plugin_scene_editor(plugin_id, panel_name, null, tab_title) == null:
+				return {"error": "Could not open panel '%s' for %s" % [panel_name, plugin_id]}
+			return {"success": true, "tab_title": tab_title}
+	return {"error": "Panel '%s' on plugin '%s' has unsupported kind '%s'" % [panel_name, plugin_id, panel_kind]}
+
+
+## Open a standalone HTML panel without a document.
 func open_standalone_plugin_panel(plugin_id: String, panel_name: String, tab_title: String) -> Dictionary:
 	if not web_panel_startup_error.is_empty():
 		return {"error": web_panel_startup_error}

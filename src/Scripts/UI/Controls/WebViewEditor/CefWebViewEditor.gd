@@ -981,8 +981,8 @@ func _handle_minerva_call(ipc_id: String, payload: Dictionary, generation: int, 
 func _handle_paired_document_ipc(ipc_id: String, message_type: String, payload: Dictionary,
 		generation: int) -> void:
 	if paired_source() == null:
-		_send_ipc_reply(ipc_id, PluginErrors.permission_denied(plugin_id,
-			"This view has no live paired document."), generation)
+		_send_ipc_reply(ipc_id, PluginErrors.refused_by_host(plugin_id,
+			PluginErrors.MISSING_PANEL_DOCUMENT), generation)
 		return
 	match message_type:
 		DOCUMENT_SNAPSHOT:

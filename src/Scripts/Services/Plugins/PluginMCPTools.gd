@@ -180,7 +180,7 @@ func handle_tool_call(tool_name: String, args: Dictionary) -> Dictionary:
 		"minerva_plugin_help":
 			return _handle_plugin_help(args)
 		"minerva_plugin_open_panel":
-			return _handle_plugin_open_panel(args)
+			return await _handle_plugin_open_panel(args)
 		"minerva_plugin_build_status":
 			return _handle_plugin_build_status(args)
 		"minerva_plugin_setup_dry_run":
@@ -923,7 +923,7 @@ func _get_event_broker() -> Variant:
 func _get_plugin_open_panel_tool_def() -> Dictionary:
 	return {
 		"name": "minerva_plugin_open_panel",
-		"description": "Open a plugin's UI panel as an editor tab — the MCP equivalent of the Plugin Manager's panel-open button. Works for both godot_scene and html (CEF) panels (ui.panels[] in the manifest). Returns {success, plugin_id, panel_name, panel_kind, tab_title} or {error}.",
+		"description": "Open a plugin's UI panel as an editor tab, like Open Panel in Plugin Manager. A paired HTML panel with a matching editor item starts a new document. Returns {success, plugin_id, panel_name, panel_kind, tab_title} or {error}.",
 		"input_schema": {
 			"type": "object",
 			"properties": {
@@ -965,44 +965,27 @@ func _handle_plugin_open_panel(args: Dictionary) -> Dictionary:
 	if panel_name.is_empty():
 		return {"error": "Plugin '%s' has no UI panels" % plugin_id}
 
-	# Resolve the panel kind.
-	var panel_kind: String = ""
-	for pd in def.ui_panels:
-		if pd is Dictionary and pd.get("name", "") == panel_name:
-			panel_kind = str(pd.get("kind", ""))
-			break
-	if panel_kind.is_empty():
+	var panel := PluginEditorRegistry.editor_item_panel(def.ui_panels, panel_name)
+	if panel.is_empty():
 		return {"error": "Panel '%s' not found on plugin '%s'" % [panel_name, plugin_id]}
 
 	var tab_title: String = str(args.get("tab_title", ""))
 	if tab_title.is_empty():
 		tab_title = "%s · %s" % [plugin_id, panel_name]
 
-	if SingletonObject == null or SingletonObject.editor_pane == null:
+	if SingletonObject == null:
 		return {"error": "EditorPane unavailable"}
 
-	match panel_kind:
-		"godot_scene":
-			var ep = SingletonObject.editor_pane
-			if not ep.has_method("add_plugin_scene_editor"):
-				return {"error": "EditorPane lacks add_plugin_scene_editor"}
-			var editor = ep.add_plugin_scene_editor(plugin_id, panel_name, null, tab_title)
-			if editor == null:
-				return {"error": "add_plugin_scene_editor returned null"}
-		"html":
-			var opened := SingletonObject.open_standalone_plugin_panel(plugin_id, panel_name, tab_title)
-			if not opened.get("success", false):
-				return opened
-			tab_title = opened.tab_title
-		_:
-			return {"error": "Panel '%s' on plugin '%s' has unsupported kind '%s'" % [panel_name, plugin_id, panel_kind]}
+	var opened := await SingletonObject.open_plugin_panel(def, panel, tab_title)
+	if not opened.get("success", false):
+		return opened
 
 	return {
 		"success": true,
 		"plugin_id": plugin_id,
 		"panel_name": panel_name,
-		"panel_kind": panel_kind,
-		"tab_title": tab_title,
+		"panel_kind": panel["kind"],
+		"tab_title": opened["tab_title"],
 	}
 
 

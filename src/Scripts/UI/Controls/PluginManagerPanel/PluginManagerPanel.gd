@@ -1496,19 +1496,12 @@ func _on_open_panel_pressed() -> void:
 		_show_status("Plugin panel is missing a name: %s" % _selected_plugin_id)
 		return
 
-	var panel_kind: String = panel_entry.get("kind", "html")
-	var tab_title: String = def.name + " Panel"
-	if panel_kind == "godot_scene":
-		var editor_pane = SingletonObject.editor_pane
-		if editor_pane == null or editor_pane.add_plugin_scene_editor(_selected_plugin_id, panel_name, null, tab_title) == null:
-			_show_status("Could not open panel '%s' for %s" % [panel_name, _selected_plugin_id])
-			return
-	else:
-		var opened := SingletonObject.open_standalone_plugin_panel(_selected_plugin_id, panel_name, tab_title)
-		if not opened.get("success", false):
-			_show_status(str(opened.error))
-			return
-	_show_status("Opened panel for %s" % _selected_plugin_id)
+	var plugin_id: String = def.id
+	var opened := await SingletonObject.open_plugin_panel(def, panel_entry, def.name + " Panel")
+	if not opened.get("success", false):
+		_show_status(str(opened.error))
+		return
+	_show_status("Opened panel for %s" % plugin_id)
 
 
 func _on_autostart_toggled(enabled: bool) -> void:
