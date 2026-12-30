@@ -1084,7 +1084,8 @@ func _is_paired_html_panel(panel: Dictionary) -> bool:
 
 
 ## Open the declared panel selected by Plugin Manager or MCP.
-func open_plugin_panel(definition: PluginDefinition, panel: Dictionary, tab_title: String) -> Dictionary:
+func open_plugin_panel(definition: PluginDefinition, panel: Dictionary, tab_title: String,
+		default_tab_title: String) -> Dictionary:
 	if editor_pane == null:
 		return {"error": "EditorPane unavailable"}
 	var plugin_id := definition.id
@@ -1100,13 +1101,14 @@ func open_plugin_panel(definition: PluginDefinition, panel: Dictionary, tab_titl
 				return created
 			return {"success": true, "tab_title": created["editor_name"]}
 		return {"error": "This panel needs a document, but the plugin has no New menu entry for it."}
+	var title := default_tab_title if tab_title.is_empty() else tab_title
 	match panel_kind:
 		"html":
-			return open_standalone_plugin_panel(plugin_id, panel_name, tab_title)
+			return open_standalone_plugin_panel(plugin_id, panel_name, title)
 		"godot_scene":
-			if editor_pane.add_plugin_scene_editor(plugin_id, panel_name, null, tab_title) == null:
+			if editor_pane.add_plugin_scene_editor(plugin_id, panel_name, null, title) == null:
 				return {"error": "Could not open panel '%s' for %s" % [panel_name, plugin_id]}
-			return {"success": true, "tab_title": tab_title}
+			return {"success": true, "tab_title": title}
 	return {"error": "Panel '%s' on plugin '%s' has unsupported kind '%s'" % [panel_name, plugin_id, panel_kind]}
 
 

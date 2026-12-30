@@ -1497,7 +1497,7 @@ func _on_open_panel_pressed() -> void:
 		return
 
 	var plugin_id: String = def.id
-	var opened := await SingletonObject.open_plugin_panel(def, panel_entry, def.name + " Panel")
+	var opened := await SingletonObject.open_plugin_panel(def, panel_entry, "", def.name + " Panel")
 	if not opened.get("success", false):
 		_show_status(str(opened.error))
 		return

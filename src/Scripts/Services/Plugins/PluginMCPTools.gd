@@ -929,7 +929,7 @@ func _get_plugin_open_panel_tool_def() -> Dictionary:
 			"properties": {
 				"plugin_id": {"type": "string", "description": "Plugin id (e.g. 'scansort', 'codetools')."},
 				"panel_name": {"type": "string", "description": "Panel name as declared in the plugin's manifest ui.panels[]. Defaults to the first godot_scene panel, else the first declared panel."},
-				"tab_title": {"type": "string", "description": "Optional tab title. Defaults to '<plugin_id> · <panel_name>'."},
+				"tab_title": {"type": "string", "description": "Optional tab title. Defaults to the editor item's name for a new document or '<plugin_id> · <panel_name>' otherwise."},
 			},
 			"required": ["plugin_id"],
 		},
@@ -970,13 +970,11 @@ func _handle_plugin_open_panel(args: Dictionary) -> Dictionary:
 		return {"error": "Panel '%s' not found on plugin '%s'" % [panel_name, plugin_id]}
 
 	var tab_title: String = str(args.get("tab_title", ""))
-	if tab_title.is_empty():
-		tab_title = "%s · %s" % [plugin_id, panel_name]
 
 	if SingletonObject == null:
 		return {"error": "EditorPane unavailable"}
 
-	var opened := await SingletonObject.open_plugin_panel(def, panel, tab_title)
+	var opened := await SingletonObject.open_plugin_panel(def, panel, tab_title, "%s · %s" % [plugin_id, panel_name])
 	if not opened.get("success", false):
 		return opened
 
