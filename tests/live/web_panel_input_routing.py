@@ -184,6 +184,7 @@ def main() -> int:
         pages.click("First", FIRST_TAB, BLANK, "BODY")
         pages.click("Second", SECOND_TAB, FIELD, "TEXTAREA")
         x("key", "b")
+        pages.settle()
         x("key", "Return", "c")
         pages.settle()
         pages.click("First", FIRST_TAB, BLANK, "BODY")
