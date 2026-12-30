@@ -2,7 +2,7 @@
 # Refuse stale engines; this successful producer is the build-time dependency.
 set -euo pipefail
 producer="${CEF_PRODUCER_RUN:?CEF producer run is required}"
-source_sha=08afebc60dc3231ca5d0e7fa7a340ede94e174c1
+source_sha=9de13f6e30b8f83538965f31287cc2dd5c9a1d42
 git fetch --no-recurse-submodules --no-tags origin "$source_sha"
 for path in vendor/godot_cef patches/godot_cef scripts/build-godot-cef.sh src/addons/godot_cef; do
   expected="$(git rev-parse "$source_sha:$path")"
