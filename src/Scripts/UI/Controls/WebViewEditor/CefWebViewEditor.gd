@@ -67,8 +67,6 @@ func configure_plugin_panel(owner_plugin_id: String, panel_name: String, broker:
 	plugin_id = owner_plugin_id
 	plugin_panel_name = panel_name
 	_panel_broker = broker
-	if is_inside_tree() and _supports_dictation():
-		set_process_input(true)
 
 
 func bind_paired_source(source: Control, buffer: DocumentBuffer, history: Callable) -> void:
@@ -151,7 +149,6 @@ func _ready() -> void:
 	clip_contents = true
 	_apply_editor_style()
 	_build_ui()
-	set_process_input(OS.get_name() == "Linux" or _input_trace_enabled() or _supports_dictation())
 	get_viewport().gui_focus_changed.connect(_on_host_focus_changed)
 	var host_focus := get_viewport().gui_get_focus_owner()
 	if host_focus != null:
@@ -170,6 +167,12 @@ func _input(event: InputEvent) -> void:
 	if _svc == null or _sv == null or not is_visible_in_tree():
 		return
 	var key := event as InputEventKey
+	if key != null and key.pressed and key.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT] \
+			and _has_copy_focus():
+		# Host GUI focus navigation runs before the container forwards unhandled keys.
+		_sv.push_input(key)
+		get_viewport().set_input_as_handled()
+		return
 	if key != null and key.pressed and not key.echo and key.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE] \
 			and _is_active_copy_panel() and _sv.gui_get_focus_owner() != null and _supports_dictation():
 		_dictation_gesture_at = Time.get_ticks_msec()
