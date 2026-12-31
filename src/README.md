@@ -126,7 +126,7 @@ settle pending writes.
 | [Zig](https://ziglang.org) | 0.15.2 | MIT | Build tool for ghostty shim | Auto-installed by `build-extensions.sh` |
 | [SCons](https://scons.org) | 4.x | MIT | Build tool for C++ extension | Auto-installed via pip by `build-extensions.sh` |
 | [jsoncons](https://github.com/danielaparker/jsoncons) | Pinned `bcb44594` + Minerva patch | Boost-1.0 | Isolated MCP JSON Schema and numeric validation helper | Verified source archive; built by both extension setup scripts |
-| [Bun](https://bun.sh) | 1.x | MIT | Stream Deck plugin compiler (optional) | User installs: `curl -fsSL https://bun.sh/install \| bash` |
+| [Bun](https://bun.sh) | 1.4.5 | MIT | Stream Deck plugin compiler | Fetched and SHA-256 checked by `scripts/build-streamdeck-plugin.py` (pins in `plugins/elgato/toolchain.json`) |
 
 The table lists each dependency's license. FFmpeg libraries are used unmodified and dynamically linked under LGPL 2.1.
 
