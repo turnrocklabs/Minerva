@@ -16,6 +16,7 @@ extends BaseProvider
 
 ## Path to claude CLI executable
 var cli_path: String = "claude"
+var system_prompt: String
 
 
 func _init():
@@ -43,7 +44,7 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary = {}
 	var prompt_text := _format_conversation(prompt)
 
 	# Add system prompt if present
-	var system_text: String = additional_params.get("system", "")
+	var system_text: String = additional_params.get("system", system_prompt)
 	if not system_text.is_empty():
 		prompt_text = "[SYSTEM]: %s\n\n%s" % [system_text, prompt_text]
 
@@ -119,7 +120,6 @@ func _run_claude_cli(prompt_text: String) -> Dictionary:
 		args.append(model_name)
 
 	print("[ClaudeCode] Prompt length: %d chars" % prompt_text.length())
-	print("[ClaudeCode] Running: claude %s" % " ".join(args).left(100))
 
 	var generation: int = _cancel_generation
 	var was_in_tree := is_inside_tree()
