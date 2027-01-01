@@ -3043,17 +3043,6 @@ func _blocked_by_trailing_user(last_msg: ChatHistoryItem, promoted: bool) -> boo
 	return last_msg != null and last_msg.Role == ChatHistoryItem.ChatRole.USER and not last_msg.RequestCancelled
 
 
-## Deferred agent sends resolve the original history after intervening tab changes.
-func send_agent_message(history: ServiceHistory, text: String) -> void:
-	var tab: int = SingletonObject.ChatList.find(history)
-	if tab >= 0 and tab < get_tab_count() and not history.Deleted and not history.Archived and not is_tab_hidden(tab):
-		current_tab = tab
-		if current_chat() == history and not is_tab_hidden(tab):
-			execute_regular_chat(text)
-			return
-	push_warning("[AgentSend] Target chat is not open: %s" % (history.HistoryId if history != null else "missing"))
-
-
 ## `promoted` marks a message the outgoing queue just handed over (see
 ## _drain_outgoing_queue): it has already left the queue as DISPATCHED, so this
 ## call must send it or the message is lost with a receipt that says otherwise.
@@ -3293,8 +3282,9 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 		if _q_card == null and chi.HcpData.has("passthrough_question_options"):
 			_passthrough_add_waiting_notice(history, model_msg_node)
 
-	# Notify trigger system that this agent chat is fully done (all tool rounds complete)
-	if history.IsAgentChat:
+	# Ordinary agent sends notify supervisors and triggers. A Sequential line
+	# ends its own chat turn without reporting completion of the agent's work.
+	if history.IsAgentChat and not sequential:
 		SingletonObject.agent_chat_finished.emit(history.HistoryId, history.AgentDefinitionId)
 
 	_release_chat_turn(history, turn_token)

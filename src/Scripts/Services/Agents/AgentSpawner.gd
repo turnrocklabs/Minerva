@@ -118,7 +118,7 @@ static func spawn_agent(agent_def: AgentDefinition, initial_message: String = ""
 
 	# 7. Send initial message if provided
 	if not initial_message.is_empty() and chats:
-		chats.call_deferred("send_agent_message", history, initial_message)
+		chats.call_deferred("execute_regular_chat", initial_message)
 
 	print("[AgentSpawner] Spawned agent '%s' (history_id=%s)" % [agent_def.name, history.HistoryId])
 	return {"history": history}

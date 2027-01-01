@@ -1326,11 +1326,7 @@ func _on_worker_chat_finished(history_id: String, _agent_definition_id: String) 
 ## Build a synthetic user message and inject it into the parent (supervisor) chat,
 ## waking the supervisor with information about what the worker did.
 func _inject_completion_into_parent(worker, reason: String, message: String, chat_history) -> void:
-	var chat_pane: ChatPane = SingletonObject.Chats
-	if chat_pane == null:
-		push_warning("[WorkerCompletion] Chat pane not available")
-		return
-	var parent_chat: ServiceHistory = chat_pane.find_chat_by_id(worker.parent_chat_id)
+	var parent_chat = MCPToolUtils.find_chat_by_id(worker.parent_chat_id)
 	if not parent_chat:
 		push_warning("[WorkerCompletion] Parent chat not found: %s" % worker.parent_chat_id)
 		return
@@ -1380,10 +1376,21 @@ func _inject_completion_into_parent(worker, reason: String, message: String, cha
 		synthetic += "\nWorker's last response:\n%s" % last_response
 
 	# Send the synthetic message to the parent chat, waking the supervisor
+	var chat_pane = SingletonObject.Chats
+	if not chat_pane:
+		push_warning("[WorkerCompletion] Chat pane not available")
+		return
+
+	var tab_idx := MCPToolUtils.find_chat_tab_index(worker.parent_chat_id)
+	if tab_idx == -1:
+		push_warning("[WorkerCompletion] Parent chat tab not found: %s" % worker.parent_chat_id)
+		return
+
 	var original_tab: int = chat_pane.current_tab
-	chat_pane.send_agent_message(parent_chat, synthetic)
-	if chat_pane.current_tab != original_tab:
-		chat_pane.call_deferred("set_current_tab", original_tab)
+	chat_pane.current_tab = tab_idx
+	print("[WorkerCompletion] Injecting completion for worker '%s' into parent chat '%s'" % [worker.worker_name, parent_chat.HistoryName])
+	chat_pane.execute_regular_chat(synthetic)
+	chat_pane.call_deferred("set_current_tab", original_tab)
 
 #endregion
 
