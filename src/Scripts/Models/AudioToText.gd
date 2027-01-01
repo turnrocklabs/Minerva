@@ -61,6 +61,7 @@ class PTTRequest:
 	var voice_gateway = null
 	var clear_before: bool = false     # pre-clear target before recording (AISettings pattern)
 	var insert_mode: int = InsertMode.APPEND
+	var delivery_error: Callable       # optional; returns a reason to withhold the transcript
 
 
 ## The currently active PTT request, if start_ptt initiated the recording. Consulted by
@@ -730,18 +731,25 @@ func _finish_transcription(text: String, successful_empty: bool = false, error_m
 		SingletonObject.ErrorDisplay("Transcription Failed", reason)
 	else:
 		_set_ptt_state(PTTState.READY, {"mic_button": _btn})
-		var target := _insert_native_transcript(text, active_req)
-		if target != null:
-			target.grab_focus()
-			insertion_status = "success"
-		elif not text.is_empty():
+		var refusal := ""
+		if not text.is_empty() and active_req != null and active_req.delivery_error.is_valid():
+			refusal = active_req.delivery_error.call()
+		if not refusal.is_empty():
 			insertion_status = "target_unavailable"
-		if insertion_status == "success":
-			_emit_feedback(FeedbackState.DELIVERED, target)
-		elif insertion_status == "target_unavailable":
-			_emit_feedback(FeedbackState.ERROR, null, "Transcript target is unavailable")
+			text = ""
+			_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": refusal})
+			SingletonObject.create_toast_notification(refusal, ToastNotification.Type.WARNING)
 		else:
-			_emit_feedback(FeedbackState.IDLE)
+			var target := _insert_native_transcript(text, active_req)
+			if target != null:
+				target.grab_focus()
+				insertion_status = "success"
+				_emit_feedback(FeedbackState.DELIVERED, target)
+			elif not text.is_empty():
+				insertion_status = "target_unavailable"
+				_emit_feedback(FeedbackState.ERROR, null, "Transcript target is unavailable")
+			else:
+				_emit_feedback(FeedbackState.IDLE)
 	if _ptt_submit_started_msec > 0:
 		print("[VoiceSTT] operation=%s stage=ui_insert elapsed_ms=%d status=%s characters=%d" % [
 			_ptt_diagnostic_id, Time.get_ticks_msec() - _ptt_submit_started_msec, insertion_status, text.length()])

@@ -62,7 +62,6 @@ var _engagement_state_label: Label = null
 var _voice_feedback_manual_active := false
 var _voice_feedback_background_text := "Voice Off"
 var _voice_feedback_background_color := Color(0.5, 0.5, 0.5)
-var _ptt_chat_id := ""
 
 ## Default max tool call rounds (fallback if per-chat setting is 0)
 const DEFAULT_MAX_TOOL_CALL_ROUNDS: int = 25
@@ -6038,36 +6037,46 @@ func _on_token_estimation_timer_timeout():
 	update_token_estimation()
 
 func _on_btn_microphone_pressed():
-	var req := AudioToTexts.PTTRequest.new()
-	req.target = %txtMainUserInput
-	req.mic_button = %btnMicrophone
-	req.stop_button = %AudioStop1
-	req.voice_gateway = _voice_gateway
-	var err: int = SingletonObject.AtT.start_ptt(req)
+	var err := start_chat_ptt(%AudioStop1)
 	if err != OK:
 		push_warning("ChatPane PTT failed: %s" % error_string(err))
+
+
+func start_chat_ptt(stop_button: BaseButton = null) -> int:
+	var req := AudioToTexts.PTTRequest.new()
+	req.target = txt_main_user_input
+	req.mic_button = get_mic_button()
+	req.stop_button = stop_button
+	req.voice_gateway = _voice_gateway
+	var left_pane := SingletonObject.chat
+	var view := left_pane.get_left_view() if is_instance_valid(left_pane) else ""
+	req.delivery_error = _ptt_delivery_error.bind(current_chat(), view)
+	return SingletonObject.AtT.start_ptt(req)
+
+
+func _ptt_delivery_error(origin: ChatHistory, origin_view: String) -> String:
+	var left_pane := SingletonObject.chat
+	var view := left_pane.get_left_view() if is_instance_valid(left_pane) else ""
+	if origin_view == "hidden" or view == "hidden":
+		return "Dictation discarded because the left pane was hidden."
+	if origin_view == "autocoder" or view == "autocoder":
+		return "Dictation discarded because Autocoder was in front."
+	if origin == null or view.is_empty() or view != origin_view or current_chat() != origin \
+			or not is_visible_in_tree() or current_tab >= get_tab_count() or is_tab_hidden(current_tab):
+		return "Dictation discarded because its chat was out of view."
+	return ""
 
 
 ## After transcription completes, auto-send if configured in Voice Preferences.
 func _on_voice_transcription_completed(text: String) -> void:
 	SingletonObject.AtT.stop_ptt()
 
-	var origin := _ptt_chat_id
-	_ptt_chat_id = ""
-	if text.is_empty() or origin.is_empty() or origin != _current_ptt_chat_id() \
-			or not SingletonObject.AtT.is_ptt_target(txt_main_user_input):
+	if text.is_empty() or not SingletonObject.AtT.is_ptt_target(txt_main_user_input):
 		return
 
 	var cfg := SingletonObject.get_voice_config()
 	if cfg.auto_send_transcription:
 		_on_send_message_button_item_selected(0)
-
-
-func _current_ptt_chat_id() -> String:
-	if current_tab < 0 or current_tab >= SingletonObject.ChatList.size():
-		return ""
-	var history: ChatHistory = SingletonObject.ChatList[current_tab]
-	return history.HistoryId if history != null else ""
 
 
 ## Create a voice status label placed outside the collapsible area so it remains visible when collapsed.
@@ -6316,7 +6325,6 @@ func _on_ptt_feedback_changed(state: AudioToTexts.FeedbackState, target: Control
 		AudioToTexts.FeedbackState.IDLE:
 			_set_voice_indicator(_voice_feedback_background_text, _voice_feedback_background_color, true)
 		AudioToTexts.FeedbackState.HELD:
-			_ptt_chat_id = _current_ptt_chat_id() if target == txt_main_user_input else ""
 			_set_voice_indicator("PTT held", Color(0.2, 0.9, 0.2), true)
 		AudioToTexts.FeedbackState.TRANSCRIBING:
 			_set_voice_indicator("PTT transcribing", Color(0.2, 0.9, 0.2), true)

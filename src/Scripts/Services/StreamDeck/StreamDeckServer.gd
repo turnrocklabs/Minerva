@@ -256,26 +256,8 @@ func _handle_ptt_down(peer_id: int) -> void:
 		_send_error(peer_id, "ptt_down", "No active chat")
 		return
 
-	# Use the unique-name lookup (% prefix) rather than find_child — the TextEdit
-	# is marked unique_name_in_owner=true in Chat.tscn and sits a few levels down.
-	var txt_input: Control = chat_pane.get_node_or_null("%txtMainUserInput")
-	if txt_input == null:
-		_send_error(peer_id, "ptt_down", "txtMainUserInput not found in ChatPane")
-		return
-
-	# Resolve the real UI mic button so pressing the Stream Deck key updates
-	# the ChatPane mic button too (bi-directional visual link via
-	# AudioToTexts.ptt_state_changed → MicButtonBinding).
-	var ui_mic_btn: BaseButton = chat_pane.get_node_or_null("%btnMicrophone")
-
-	var req := AudioToTexts.PTTRequest.new()
-	req.target = txt_input
-	req.mic_button = ui_mic_btn
-	req.voice_gateway = chat_pane.get("_voice_gateway")
-	req.insert_mode = AudioToTexts.InsertMode.APPEND
-
 	print("[StreamDeck] PTT DOWN: calling start_ptt (recording_active=%s)" % SingletonObject.AtT.effect.is_recording_active())
-	var result: int = SingletonObject.AtT.start_ptt(req)
+	var result: int = chat_pane.start_chat_ptt()
 	print("[StreamDeck] PTT DOWN: start_ptt returned %s, recording_active=%s" % [result, SingletonObject.AtT.effect.is_recording_active()])
 
 	if result != OK:
@@ -287,19 +269,7 @@ func _handle_ptt_down(peer_id: int) -> void:
 
 
 func _handle_ptt_up(peer_id: int) -> void:
-	if not _peer_ptt_active.get(peer_id, false):
-		print("[StreamDeck] PTT UP: ignored, no active PTT for peer %d" % peer_id)
-		return
-
-	print("[StreamDeck] PTT UP: calling _StartConverting (recording_active=%s)" % SingletonObject.AtT.effect.is_recording_active())
-	var result = SingletonObject.AtT._StartConverting()
-	print("[StreamDeck] PTT UP: _StartConverting returned %s, recording_active=%s" % [result, SingletonObject.AtT.effect.is_recording_active()])
-
-	_peer_ptt_active[peer_id] = false
-	_broadcast({"event": "ptt_active", "active": false})
-
-	# Release gateway side of PTT (recording teardown is handled by _StartConverting above).
-	SingletonObject.AtT.stop_ptt()
+	_release_ptt(peer_id)
 
 
 func _handle_set_input_device(peer_id: int, device: String) -> void:
