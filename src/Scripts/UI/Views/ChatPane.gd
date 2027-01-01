@@ -1999,7 +1999,7 @@ func _copy_newest_chat_model(chats: Array[ChatHistory]) -> BaseProvider:
 		var chat_history := chats[index]
 		var model := chat_history.provider
 		if chat_history.Deleted or model == null \
-				or model is PluginProvider or model is HumanProvider or not ModelResolver.unavailable_message(model).is_empty():
+				or model is PluginProvider or model is HumanProvider or not _dispatch_refusal(model, []).is_empty():
 			continue
 		var selection := ModelResolver.copy_selection(model)
 		if selection.success:
