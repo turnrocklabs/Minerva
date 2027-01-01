@@ -285,7 +285,7 @@ func _set_left_view_layout(enabled: bool) -> void:
 	_v_split_container.split_offset = _chat_split_offset
 
 
-func _restore_left_view_chat(history: ChatHistory) -> void:
+func _restore_left_view_chat(history: ServiceHistory) -> void:
 	var question := ""
 	var answer := ""
 	var error := ""
@@ -337,6 +337,10 @@ func left_view_turn_started(history: ChatHistory, text: String) -> void:
 
 
 func left_view_turn_finished(history: ServiceHistory, report: ChatEventPayloads.TurnReport, outcome: String) -> void:
+	if report.recovered_core_reply and outcome == ChatEventPayloads.OUTCOME_OK and is_active_left_view_chat(history):
+		_restore_left_view_chat(history)
+		_finish_left_view_tone(history, report.token, false)
+		return
 	var reply := report.reply
 	var message: String = reply.Message if reply != null else ""
 	var error: String = report.error
