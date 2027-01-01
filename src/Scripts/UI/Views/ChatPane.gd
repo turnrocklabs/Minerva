@@ -2235,7 +2235,7 @@ func _build_history_list_with_system_prompt(history: ChatHistory, provider: Base
 ## Format a chat item, handling system prompt injection for providers that don't support system prompts.
 func _format_with_system_prompt_handling(chat: ChatHistoryItem, provider: BaseProvider, system_prompt: String, already_prepended: bool, agent_mode: bool = false) -> Variant:
 	# Core retains this panel's stopped placeholder until remote cancellation settles.
-	if chat.source_for_prompt().has_meta("stopped_left_view_job"):
+	if chat.source_for_prompt().has_meta("stopped_left_view_job") and not chat.source_for_prompt().PendingJob.is_empty():
 		return null
 	# Skip system prompt messages when agent mode is enabled OR provider doesn't support system prompts
 	# (in agent mode, we set provider.system_prompt separately)
@@ -2890,8 +2890,6 @@ func _note_turn_termination(history: ServiceHistory, turn_token: int, reason: St
 ## Record why turn `turn_token` ended. The chat-wide termination_reason keeps
 ## its other readers; the event reads the token-guarded report instead.
 func _terminate_turn(history: ServiceHistory, turn_token: int, reason: String, message: String) -> void:
-	if history.request_turn_token != turn_token:
-		return
 	history.termination_reason = reason
 	history.termination_message = message
 	var report: ChatEventPayloads.TurnReport = _turn_report(history, turn_token)
@@ -3986,7 +3984,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 
 		# Add to history for API continuity (but hidden from UI)
 		history.HistoryItemList.append(continuation_chi)
-		if not unverified_notice.is_empty() or _turn_uses_left_view(history, turn_token):
+		if not unverified_notice.is_empty() or _turn_uses_left_view(history, turn_token) \
+				or (is_instance_valid(SingletonObject.chat) and SingletonObject.chat.is_active_left_view_chat(history)):
 			_note_turn_reply(history, turn_token, continuation_chi)
 
 		# Final update to accumulator
