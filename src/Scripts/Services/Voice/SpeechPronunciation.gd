@@ -56,7 +56,8 @@ func spoken(text: String) -> String:
 	var start := 0
 	for found: RegExMatch in _pattern.search_all(text):
 		parts.append(text.substr(start, found.get_start() - start))
-		parts.append(_respellings[found.get_string().to_lower()])
+		var replacement: String = _respellings.get(found.get_string().to_lower(), found.get_string())
+		parts.append(replacement)
 		start = found.get_end()
 	parts.append(text.substr(start))
 	return "".join(parts)
