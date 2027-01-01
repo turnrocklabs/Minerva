@@ -61,6 +61,7 @@ func _run() -> void:
 	_editor_script = load("res://Scripts/UI/Controls/Editor.gd")
 
 	await _save_and_reopen(profile.path_join("project.minproj"))
+	await _keep_chats_created_during_restore(profile.path_join("chat-restore.minproj"))
 	await _menu._new_project()
 	await _reopen_paired_project(profile.path_join("paired.minproj"))
 	await _menu._new_project()
@@ -138,6 +139,46 @@ func _save_and_reopen(path: String) -> void:
 		"panel change survives saving and reopening")
 	displayed = _displayed_picture()
 	_check(displayed != null and displayed.image.get_size() == CHAT_SIZE, "reopened chat picture retains its original dimensions")
+
+
+func _keep_chats_created_during_restore(path: String) -> void:
+	var existing: Array[Dictionary] = []
+	for title in ["Saved first", "Saved second"]:
+		var history = load("res://Scripts/Models/ChatHistory.gd").new(_singleton.API_MODEL_PROVIDER_SCRIPTS[0].new())
+		history.HistoryName = title
+		existing.append(history.Serialize())
+	var project := {"ChatList": existing, "active_chatindex": 1, "Editors": [
+		{"type": _editor_script.Type.TEXT, "name": "First text", "content": "first"},
+		{"type": _editor_script.Type.TEXT, "name": "Second text", "content": "second"},
+	]}
+	for by_tool: bool in [false, true]:
+		await _menu._new_project()
+		if not _check(_write(path, JSON.stringify(project)), "write a project with saved chats and editors"):
+			return
+		var attempt := {"during_restore": false}
+		_add_chat_during_restore.call_deferred(attempt, by_tool)
+		if not await _open(path):
+			return
+		var expected := ["Saved first", "Saved second", "Tool chat" if by_tool else "Chat"]
+		var actual: Array = _singleton.ChatList.map(func(chat) -> String: return chat.HistoryName)
+		var selected: int = _singleton.Chats.current_tab
+		var saved_ok: bool = await _menu.save_project()
+		var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+		var saved_names: Array = saved.get("ChatList", []).map(func(chat: Dictionary) -> String:
+			return chat.get("HistoryName", ""))
+		_check(attempt.during_restore and actual == expected and selected == (1 if by_tool else 2)
+			and saved_ok and saved_names == expected,
+			"chat added by %s during editor restore keeps all chats on the next save" % ("tool" if by_tool else "New Chat"))
+
+
+func _add_chat_during_restore(attempt: Dictionary, by_tool: bool) -> void:
+	# The opener resumes first and reaches the editor's own process_frame wait.
+	await process_frame
+	attempt.during_restore = _singleton.project_opening and _pane.get_open_editors().is_empty()
+	if by_tool:
+		await _singleton.mcp_manager.minerva_server.call_tool("minerva_create_chat", {"name": "Tool chat"})
+	else:
+		_singleton.Chats._on_new_chat()
 
 
 func _reopen_paired_project(path: String) -> void:
