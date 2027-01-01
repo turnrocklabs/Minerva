@@ -1,6 +1,8 @@
 class_name Chat
 extends Control
 
+const MultiSendButton = preload("res://Scripts/UI/Views/multi_send_button.gd")
+
 @onready var _autocoder_manager: Control = %AutocoderManager
 @onready var _v_split_container: VSplitContainer = %VSplitContainer
 
@@ -9,6 +11,7 @@ extends Control
 
 @onready var tc_chats: Control = %tcChats
 @onready var chat_controls: Control = %ChatControls
+@onready var _send_button: MultiSendButton = %btnChat
 @onready var _left_panel: VBoxContainer = %LeftViewPanel
 
 @onready var tc_notes: Control = %tcNotes
@@ -256,7 +259,7 @@ func _set_left_view_layout(enabled: bool) -> void:
 	if enabled == (not _left_layout_restore.is_empty()):
 		return
 	var composer: Control = %VBoxContainer
-	%btnChat.overhang_allowed = not enabled
+	_send_button.overhang_allowed = not enabled
 	if enabled:
 		var controls_to_hide: Array[Control] = [%VBoxContainer2, history_option_button, %SendMessageButton]
 		for child: Node in _left_panel.get_parent().get_children():
@@ -423,21 +426,24 @@ func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: Spe
 static func _left_view_timings(raw: Variant) -> Dictionary:
 	if not raw is Dictionary:
 		return {}
-	var timing := _numeric_timing_fields(raw, ["duration_ms", "sample_rate"])
-	timing["words_available"] = raw.get("words_available") == true
+	var metadata: Dictionary = raw
+	var timing := _numeric_timing_fields(metadata, ["duration_ms", "sample_rate"])
+	timing["words_available"] = metadata.get("words_available") == true
 	var cues: Array[Dictionary] = []
-	var raw_cues: Variant = raw.get("cues")
+	var raw_cues: Variant = metadata.get("cues")
 	if raw_cues is Array:
 		for raw_cue: Variant in raw_cues:
 			if not raw_cue is Dictionary:
 				continue
-			var cue := _numeric_timing_fields(raw_cue, ["start_ms", "end_ms"])
+			var source_cue: Dictionary = raw_cue
+			var cue := _numeric_timing_fields(source_cue, ["start_ms", "end_ms"])
 			var words: Array[Dictionary] = []
-			var raw_words: Variant = raw_cue.get("words")
+			var raw_words: Variant = source_cue.get("words")
 			if raw_words is Array:
 				for raw_word: Variant in raw_words:
 					if raw_word is Dictionary:
-						var word := _numeric_timing_fields(raw_word, ["s", "e"])
+						var source_word: Dictionary = raw_word
+						var word := _numeric_timing_fields(source_word, ["s", "e"])
 						if word.size() == 2:
 							words.append(word)
 			cue["words"] = words
@@ -450,8 +456,10 @@ static func _numeric_timing_fields(source: Dictionary, fields: Array[String]) ->
 	var timing := {}
 	for field: String in fields:
 		var value: Variant = source.get(field)
-		if (value is int or value is float) and is_finite(float(value)) and float(value) >= 0.0:
-			timing[field] = value
+		if value is int or value is float:
+			var number: float = value
+			if is_finite(number) and number >= 0.0:
+				timing[field] = value
 	return timing
 
 

@@ -2230,6 +2230,9 @@ func _build_history_list_with_system_prompt(history: ChatHistory, provider: Base
 
 ## Format a chat item, handling system prompt injection for providers that don't support system prompts.
 func _format_with_system_prompt_handling(chat: ChatHistoryItem, provider: BaseProvider, system_prompt: String, already_prepended: bool, agent_mode: bool = false) -> Variant:
+	# Core retains a placeholder until a stopped job's remote cancellation settles.
+	if not chat.source_for_prompt().PendingJob.is_empty():
+		return null
 	# Skip system prompt messages when agent mode is enabled OR provider doesn't support system prompts
 	# (in agent mode, we set provider.system_prompt separately)
 	if chat.Role == ChatHistoryItem.ChatRole.SYSTEM:
@@ -2978,7 +2981,7 @@ func _clear_outgoing_queue(history: ChatHistory) -> void:
 ## it: a promoted message has already left the queue as DISPATCHED and its
 ## pending bubble is gone, so declining to send it loses the message behind a
 ## receipt that says it ran.
-func _blocked_by_trailing_user(last_msg, promoted: bool) -> bool:
+func _blocked_by_trailing_user(last_msg: ChatHistoryItem, promoted: bool) -> bool:
 	if promoted:
 		return false
 	return last_msg != null and last_msg.Role == ChatHistoryItem.ChatRole.USER and not last_msg.RequestCancelled
@@ -3043,7 +3046,7 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 	# Track this request so the stop button works
 	# (callers like AgentSpawner, TriggerManager, and MCP tools bypass the UI button handler)
 	var turn_token: int = _begin_chat_turn(history, origin)
-	var last_msg = history.HistoryItemList.back() if not history.HistoryItemList.is_empty() else null
+	var last_msg: ChatHistoryItem = history.HistoryItemList.back() if not history.HistoryItemList.is_empty() else null
 
 	# Reset termination tracking for this new turn
 	history.termination_reason = ""
@@ -4016,7 +4019,7 @@ func execute_sequential_chat(text_input: String, turn_token: int, promoted: bool
 	if not promoted and not ensure_chat_open():
 		return
 	var history: ChatHistory = SingletonObject.ChatList[current_tab]
-	var last_msg = history.HistoryItemList.back() if not history.HistoryItemList.is_empty() else null
+	var last_msg: ChatHistoryItem = history.HistoryItemList.back() if not history.HistoryItemList.is_empty() else null
 	# Check if we need to do chain of messages
 	_inputs = get_separated_messages(text_input)
 	
