@@ -550,12 +550,10 @@ func _action_message_existing(_trig: TriggerDefinition, agent_def: AgentDefiniti
 
 	# Find the most recent existing chat for this agent definition
 	var target_history: ChatHistory = null
-	var target_idx: int = -1
 	for i in range(SingletonObject.ChatList.size() - 1, -1, -1):
 		var chat: ChatHistory = SingletonObject.ChatList[i]
 		if chat.AgentDefinitionId == agent_def.id:
 			target_history = chat
-			target_idx = i
 			break
 
 	# If no existing chat found, spawn a new one (without message) then send message
@@ -568,16 +566,14 @@ func _action_message_existing(_trig: TriggerDefinition, agent_def: AgentDefiniti
 			push_error("[TriggerManager] MESSAGE_EXISTING: Could not spawn fallback agent '%s': %s" % [agent_def.name, spawned.error])
 			return
 		target_history = spawned.history
-		target_idx = SingletonObject.ChatList.find(target_history)
 
 	# Track as active
 	_active_trigger_chats[trigger_id] = target_history.HistoryId
 
-	# Switch to the target chat tab and send the message
+	# Keep the target that was selected for this firing.
 	var chats = SingletonObject.Chats
-	if chats and target_idx >= 0:
-		chats.current_tab = target_idx
-		chats.call_deferred("execute_regular_chat", message)
+	if chats:
+		chats.call_deferred("send_agent_message", target_history, message)
 		print("[TriggerManager] Fired trigger '%s' -> messaged existing agent '%s'" % [trigger_id, agent_def.name])
 
 #endregion Trigger Callbacks
@@ -861,12 +857,10 @@ func _fire_batch_next(trigger_id: String) -> void:
 				call_deferred("_fire_batch_next", trigger_id)
 		TriggerDefinition.ActionType.MESSAGE_EXISTING:
 			var target_history: ChatHistory = null
-			var target_idx: int = -1
 			for i in range(SingletonObject.ChatList.size() - 1, -1, -1):
 				var chat: ChatHistory = SingletonObject.ChatList[i]
 				if chat.AgentDefinitionId == agent_def.id:
 					target_history = chat
-					target_idx = i
 					break
 			if not target_history:
 				var at := revision(trigger_id)
@@ -879,12 +873,10 @@ func _fire_batch_next(trigger_id: String) -> void:
 					call_deferred("_fire_batch_next", trigger_id)
 					return
 				target_history = spawned.history
-				target_idx = SingletonObject.ChatList.find(target_history)
 			batch.active_history_id = target_history.HistoryId
 			var chats = SingletonObject.Chats
-			if chats and target_idx >= 0:
-				chats.current_tab = target_idx
-				chats.call_deferred("execute_regular_chat", message)
+			if chats:
+				chats.call_deferred("send_agent_message", target_history, message)
 
 
 func _on_batch_completed(trigger_id: String) -> void:

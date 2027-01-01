@@ -605,7 +605,7 @@ func _test_pending_bubble_remove() -> void:
 
 func _test_wiring_is_present() -> void:
 	var source: = FileAccess.get_file_as_string(CHATPANE_PATH)
-	var body_start: = source.find("func execute_regular_chat(")
+	var body_start: = source.find("func _execute_regular_chat(")
 	var gate: = source.find("_queue_if_busy(history, text", body_start)
 	var activate: = source.find("_begin_chat_turn(history, origin)", body_start)
 	check("F2: the real execute_regular_chat gates on the queue before starting a turn",
@@ -652,13 +652,18 @@ func _test_wiring_is_present() -> void:
 		body.count("_release_chat_turn(history, turn_token)") >= 3,
 		"found %d" % body.count("_release_chat_turn(history, turn_token)"))
 
-	# The other entry points reach the gate because they call execute_regular_chat.
+	# The other entry points reach the same gate, including deferred agent sends.
 	for path in ["res://Scripts/Services/MCP/Modules/MCPChatTools.gd",
-			"res://Scripts/Services/MCP/Modules/MCPAgentTools.gd",
-			"res://Scripts/Services/Agents/TriggerManager.gd"]:
+			"res://Scripts/Services/MCP/Modules/MCPAgentTools.gd"]:
 		var text: = FileAccess.get_file_as_string(path)
 		check("F6: %s still funnels through execute_regular_chat" % path.get_file(),
 			text.find("execute_regular_chat") != -1)
+	var trigger_source := FileAccess.get_file_as_string("res://Scripts/Services/Agents/TriggerManager.gd")
+	var agent_start := source.find("func send_agent_message(")
+	var agent_send := source.find("_execute_regular_chat(text, {}, false, {}, history)", agent_start)
+	check("F6: deferred existing-agent triggers funnel through execute_regular_chat",
+		trigger_source.count('call_deferred("send_agent_message", target_history,') == 2
+		and agent_start >= 0 and agent_send > agent_start and agent_send < body_start)
 
 #endregion
 
