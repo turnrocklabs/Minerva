@@ -162,6 +162,12 @@ func _run() -> void:
 		not after_project_switch.get("success", true)
 		and str(after_project_switch.get("error", "")).contains("disabled for this chat")
 		and probe.seen.size() == before_project_refusal)
+	var plugins: Script = load("res://Scripts/Services/Plugins/PluginManager.gd")
+	var detached := Context.create("internal", blocked_history.HistoryId)
+	detached.caller_history = blocked_history
+	var metadata: Dictionary = plugins._plugin_chat_metadata(detached, "codetools")
+	check("managed stdio metadata retains the trusted ID after the project changes",
+		metadata == {"imrans-lab/minerva-chat": {"chat_id": blocked_history.HistoryId}})
 	so.ChatList.erase(allowed_history)
 	check("model refusal uses the caller's chat, while nested dispatch retains caller identity",
 		results.a.chat == "chat-A" and results.a.agent == "" and results.a.origin == "internal"

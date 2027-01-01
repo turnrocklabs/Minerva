@@ -435,9 +435,8 @@ func get_tools_for_chat(history, format: String = "anthropic",
 
 		all_filtered.append(tool_dict)
 
-	# Without search, the model needs the full set of tools allowed by the chat.
-	if ("StaticToolMode" in history and history.StaticToolMode) \
-			or _is_tool_disabled(history, "minerva_tool_search"):
+	# Static tool mode: worker has a pre-locked tool set — skip auto_tool_management entirely
+	if "StaticToolMode" in history and history.StaticToolMode:
 		return all_filtered
 
 	# Auto tool management: return only tool_search with dynamic description
@@ -446,7 +445,6 @@ func get_tools_for_chat(history, format: String = "anthropic",
 		if advance_budget:
 			budget.advance_turn()
 
-		var result: Array[Dictionary] = []
 		# Collect categories from filtered tools for the dynamic description
 		var categories: Dictionary = {}
 		for tool_dict in all_filtered:
@@ -467,9 +465,9 @@ func get_tools_for_chat(history, format: String = "anthropic",
 		else:
 			var function_schema: Dictionary = search_schema["function"]
 			function_schema["description"] = search_desc
-		result.append(search_schema)
 
-		# Previously activated tools still use the same per-chat filters.
+		# Return tool_search + any already-activated tools from budget manager
+		var result: Array[Dictionary] = [search_schema]
 		for active_schema in budget.get_active_schemas():
 			var active_name: String = active_schema.get("name", "")
 			if active_name == "minerva_tool_search":
@@ -611,8 +609,8 @@ func _execute_tool_with_context(tool_name: String, arguments: Dictionary, contex
 	var caller_chat_id: String = context.caller_chat_id
 	SingletonObject.verbose_log("[MCP] execute_tool called: %s" % tool_name)
 
-	# Model requests arrive here with the host's chat ID and a canonical tool name.
-	if context.origin == "internal" and not caller_chat_id.is_empty():
+	# Search already filters discoveries for the caller and supplies the discovery UI.
+	if context.origin == "internal" and not caller_chat_id.is_empty() and tool_name != "minerva_tool_search":
 		var history := context.caller_history as ServiceHistory
 		if history == null:
 			history = MCPToolUtils.find_chat_by_id(caller_chat_id)

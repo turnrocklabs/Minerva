@@ -104,14 +104,16 @@ func _run() -> void:
 	var context_script: Script = load("res://Scripts/Services/MCP/MCPExecutionContext.gd")
 	var reply: Dictionary = await manager.execute_tool("minerva_tool_search",
 		{"names": ["minerva_create_note_tab"]}, "", context_script.create("http"))
+	var before_switch := _tool_names(manager, history)
 	history.DisabledTools.append("minerva_tool_search")
-	var remaining: Array[String] = []
-	for schema: Dictionary in manager.get_tools_for_chat(history, "anthropic", false):
-		remaining.append(str(schema.get("name", "")))
-	var refused: Dictionary = await manager.execute_tool("minerva_tool_search",
-		{"names": ["minerva_create_note_tab"]}, history.HistoryId)
-	_check("a disabled search stays out of the chat schema and external discovery cannot activate a chat tool",
-		"minerva_tool_search" not in remaining and "minerva_create_note" in remaining
+	var remaining := _tool_names(manager, history)
+	var query := {"names": ["minerva_create_note", "minerva_delete_note"]}
+	var discovery: Dictionary = await manager.execute_tool("minerva_tool_search", query, history.HistoryId)
+	var refused: Dictionary = await manager.execute_tool("minerva_delete_note", {}, history.HistoryId)
+	_check("disabling search keeps the released discovery set and the disabled tool remains refused",
+		before_switch == remaining and "minerva_tool_search" in remaining and "minerva_create_note" in remaining
+		and discovery.get("success", false) and discovery.get("results", []).size() == 2
+		and discovery["results"][1].get("status") == "unavailable"
 		and not refused.get("success", true) and str(refused.get("error", "")).contains("disabled for this chat")
 		and reply.get("activated", [null]).is_empty()
 		and str(reply.get("results", [])).contains("Activation requires a live Minerva chat"))
@@ -129,12 +131,19 @@ func _run() -> void:
 	if fresh == null:
 		printerr("Could not spawn fixture agent: ", spawned.get("error"))
 	var restorer: Script = load("res://Scripts/Models/ServiceHistory.gd")
+	var fresh_ok := await _gets_allowed_note_tool(manager, fresh)
 	var restored = restorer.Deserialize(fresh.Serialize()) if fresh != null else null
 	host.set_provider_enabled(openai, was_enabled)
-	_check("fresh and restored allow-listed agents receive their allowed tool without search",
-		_has_only_allowed_note_tool(manager, fresh) and _has_only_allowed_note_tool(manager, restored))
-	if restored != null and is_instance_valid(restored.provider):
-		restored.provider.free()
+	if fresh != null:
+		host.ChatList.erase(fresh)
+	var restored_ok := false
+	if restored != null:
+		host.ChatList.append(restored)
+		restored_ok = await _gets_allowed_note_tool(manager, restored)
+		host.ChatList.erase(restored)
+		if is_instance_valid(restored.provider):
+			restored.provider.free()
+	_check("fresh and restored allow-listed agents discover only their allowed tool", fresh_ok and restored_ok)
 
 	scene.queue_free()
 	await process_frame
@@ -143,11 +152,19 @@ func _run() -> void:
 	quit(1 if _failed > 0 or _passed == 0 else 0)
 
 
-func _has_only_allowed_note_tool(manager, history) -> bool:
-	if history == null or history.StaticToolMode:
-		return false
+func _tool_names(manager, history) -> Array:
 	var schemas: Array[Dictionary] = manager.get_tools_for_chat(history, "anthropic", false)
-	return schemas.size() == 1 and schemas[0].get("name") == "minerva_create_note"
+	return schemas.map(func(schema: Dictionary) -> String: return schema.get("name", ""))
+
+
+func _gets_allowed_note_tool(manager, history) -> bool:
+	if history == null or history.StaticToolMode or _tool_names(manager, history) != ["minerva_tool_search"]:
+		return false
+	var reply: Dictionary = await manager.execute_tool("minerva_tool_search",
+		{"names": ["minerva_create_note", "minerva_delete_note"]}, history.HistoryId)
+	var results: Array = reply.get("results", [])
+	return results.size() == 2 and results[1].get("status") == "unavailable" \
+		and _tool_names(manager, history) == ["minerva_tool_search", "minerva_create_note"]
 
 
 func _check(label: String, condition: bool) -> void:

@@ -1325,15 +1325,14 @@ func check_backend_tool(id: String, tool: String, arguments: Dictionary, caller:
 static func _plugin_chat_metadata(context: MCPExecutionContext, plugin_id: String) -> Dictionary:
 	if context == null or context.caller_chat_id.is_empty():
 		return {}
-	var history: ServiceHistory = MCPToolUtils.find_chat_by_id(context.caller_chat_id)
-	if history == null:
-		return {}
-	var metadata := {"imrans-lab/minerva-chat": {"chat_id": history.HistoryId}}
+	var metadata := {"imrans-lab/minerva-chat": {"chat_id": context.caller_chat_id}}
 	if plugin_id == "codetools":
-		var directory := history.WorkspaceDirectory
-		if directory.is_empty() and history.PassthroughMode:
-			directory = history.PassthroughCwd
-		metadata["imrans-lab/codetools-workspace"] = {"chat_id": history.HistoryId, "directory": directory}
+		var history: ServiceHistory = MCPToolUtils.find_chat_by_id(context.caller_chat_id)
+		if history != null:
+			var directory := history.WorkspaceDirectory
+			if directory.is_empty() and history.PassthroughMode:
+				directory = history.PassthroughCwd
+			metadata["imrans-lab/codetools-workspace"] = {"chat_id": history.HistoryId, "directory": directory}
 	return metadata
 
 
