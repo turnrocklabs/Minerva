@@ -1149,6 +1149,7 @@ func _list_chats(_args: Dictionary) -> Dictionary:
 			"name": history.HistoryName,
 			"message_count": history.HistoryItemList.size(),
 			"is_agent": history.IsAgentChat,
+			"agent_mode": history.AgentModeEnabled,
 			"group_id": history.ChatGroupId,
 			"group": SingletonObject.chat_groups.get_name(history.ChatGroupId),
 			"archived": history.Archived,
@@ -1161,7 +1162,8 @@ func _list_chats(_args: Dictionary) -> Dictionary:
 			entry["agent_definition_id"] = history.AgentDefinitionId
 			entry["max_tool_rounds"] = history.MaxToolCallRounds
 		result.append(entry)
-	return {"success": true, "chats": result, "count": result.size()}
+	return {"success": true, "chats": result, "count": result.size(),
+		"directory_epoch": SingletonObject.chat_directory_epoch}
 
 
 #region Chat group tools (DCR 01a017494904)

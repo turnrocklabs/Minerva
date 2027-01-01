@@ -14,6 +14,8 @@ const CHANGE_RENAMED := "renamed"
 const CHANGE_REGROUPED := "regrouped"
 const CHANGE_CLOSED := "closed"
 const CHANGE_RESTORED := "restored"
+const CHANGE_AGENT_MODE := "agent_mode_changed"
+const CHANGE_RESET := "reset"
 
 ## termination_reason values that end a turn as a failure.
 const ERROR_TERMINATIONS := ["error", "quota_exhausted", "unsupported_operation_loop"]
@@ -104,6 +106,7 @@ static func directory_changed(history: ServiceHistory, change: String, group_id:
 	return {
 		"chat_id": str(history.HistoryId),
 		"change": change,
+		"agent_mode": history.AgentModeEnabled,
 		"name": str(history.HistoryName),
 		"group_id": group_id,
 	}

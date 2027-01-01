@@ -39,6 +39,7 @@ func update_last_save_path(new_path: String) -> void:
 func _new_project():
 	if _project_change_blocked():
 		return
+	_start_chat_directory_replacement()
 	# Clear all service histories
 	SingletonObject.ChatList.clear()
 	SingletonObject.chat_groups.clear()
@@ -73,7 +74,17 @@ func _new_project():
 		SingletonObject.project_identity.start_new_implicit()
 
 	await get_tree().process_frame
+	if SingletonObject.Chats:
+		SingletonObject.Chats.emit_directory_reset()
 	SingletonObject.updated_save_state.emit("", true)
+
+
+func _start_chat_directory_replacement() -> void:
+	SingletonObject.chat_directory_epoch += 1
+	var broker: CapabilityBroker = SingletonObject.plugin_capability_broker
+	if broker != null and broker.chat_target != null:
+		broker.chat_target.clear_project_view_contexts()
+
 
 func open_project(path: = ""):
 	if path.is_empty():
@@ -622,7 +633,8 @@ func open_project_given_path(project_path: String) -> int:
 		return ERR_FILE_CORRUPT
 	var project_data: Dictionary = json
 	SingletonObject.project_opening = true
-	
+	_start_chat_directory_replacement()
+
 	# Clear existing content
 	for i in SingletonObject.notes_container.get_tab_count():
 		SingletonObject.notes_container.remove_tab(i, false)
@@ -650,6 +662,8 @@ func open_project_given_path(project_path: String) -> int:
 	SingletonObject.updated_save_state.emit(project_path.get_file(), true)
 	self.save_path = project_path
 	SingletonObject.current_project_path = project_path
+	if SingletonObject.Chats:
+		SingletonObject.Chats.emit_directory_reset()
 	return OK
 
 func _notification(what):

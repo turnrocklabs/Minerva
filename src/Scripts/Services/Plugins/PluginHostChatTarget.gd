@@ -45,12 +45,25 @@ var _view_context: Dictionary[String, Dictionary] = {}
 
 func view_context(plugin_id: String, view_id: String) -> String:
 	var views: Dictionary = _view_context.get(plugin_id, {})
-	return views.get(view_id, "")
+	var entry: Dictionary = views.get(view_id, {})
+	return entry.get("text", "")
+
+
+func clear_project_view_contexts() -> void:
+	for views: Dictionary in _view_context.values():
+		for view_id: String in views.keys():
+			var entry: Dictionary = views[view_id]
+			if entry.get("project_scoped", false):
+				views.erase(view_id)
 
 
 func _set_view_context(plugin_id: String, args: Dictionary) -> Dictionary:
 	if not args.get("view_id") is String or not args.get("text") is String:
 		return PluginErrors.schema_validation_failed(plugin_id, "view_id and text must be strings")
+	var scoped: bool = args.get("project_scoped", false) == true or args.has("directory_epoch")
+	if scoped and (SingletonObject.project_opening
+			or args.get("directory_epoch", SingletonObject.chat_directory_epoch) != SingletonObject.chat_directory_epoch):
+		return PluginErrors.schema_validation_failed(plugin_id, "The chat directory changed")
 	var view_id: String = args.view_id
 	var text: String = args.text
 	if text.to_utf8_buffer().size() > MAX_VIEW_CONTEXT_BYTES:
@@ -69,7 +82,7 @@ func _set_view_context(plugin_id: String, args: Dictionary) -> Dictionary:
 			if text.is_empty():
 				views.erase(view_id)
 			else:
-				views[view_id] = text
+				views[view_id] = {"text": text, "project_scoped": scoped}
 			return PluginErrors.success({})
 	return PluginErrors.schema_validation_failed(plugin_id, "Choose a left view declared by your plugin")
 

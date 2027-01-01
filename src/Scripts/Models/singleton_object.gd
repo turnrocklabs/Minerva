@@ -89,6 +89,7 @@ var config_file = ConfigFile.new()
 # annotation refs (DCR 019e9f602391 P1). Initialized in _ready after config load.
 var project_identity: ProjectIdentity
 var project_opening: bool = false
+var chat_directory_epoch := 0
 
 # In-memory edit journal backing the code-review diff (work item 019ea01719a2):
 # tracks agent + human edits per file via DocumentRegistry. Init in _ready.

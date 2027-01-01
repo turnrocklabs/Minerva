@@ -4454,6 +4454,10 @@ func _add_plugin_activity_card(item: ChatHistoryItem, reply_node: Control) -> vo
 
 func render_history(chat_history: ChatHistory):
 
+	var report_change := _on_history_agent_mode_changed.bind(chat_history)
+	if not chat_history.agent_mode_changed.is_connected(report_change):
+		chat_history.agent_mode_changed.connect(report_change)
+
 	# Create wrapper VBoxContainer to hold header and scroll container
 	var wrapper = VBoxContainer.new()
 	wrapper.name = chat_history.HistoryName if not chat_history.HistoryName.is_empty() else "Chat"
@@ -5016,6 +5020,8 @@ func archive_current_chat() -> void:
 		history.Archived = true
 		SingletonObject.create_toast_notification("Chat archived: %s" % history.HistoryName)
 	_apply_archive_filter()
+	_emit_directory_change(history, ChatEventPayloads.CHANGE_CLOSED if history.Archived
+		else ChatEventPayloads.CHANGE_RESTORED)
 
 
 func set_show_archived(show_archived: bool) -> void:
@@ -5037,9 +5043,20 @@ signal chat_groups_changed()
 ## once per turn, by _release_chat_turn or, for a stopped turn, _cancel_chat_turn.
 signal chat_turn_completed(payload: Dictionary)
 
-## A chat was created, renamed, regrouped, closed or restored
-## (ChatEventPayloads.directory_changed). Project load emits nothing.
+## A chat changed or the project replaced the whole directory.
 signal chat_directory_changed(payload: Dictionary)
+
+
+func _on_history_agent_mode_changed(_enabled: bool, history: ServiceHistory) -> void:
+	if not _initializing_pane and history in SingletonObject.ChatList:
+		_emit_directory_change(history, ChatEventPayloads.CHANGE_AGENT_MODE)
+
+
+func emit_directory_reset() -> void:
+	chat_directory_changed.emit({
+		"change": ChatEventPayloads.CHANGE_RESET,
+		"directory_epoch": SingletonObject.chat_directory_epoch,
+	})
 
 
 func _emit_directory_change(history: ServiceHistory, change: String) -> void:

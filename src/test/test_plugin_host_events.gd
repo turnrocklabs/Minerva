@@ -23,7 +23,7 @@ extends SceneTree
 ##    so the harness pane replaces only execute_regular_chat's body; the turn
 ##    gate, _release_chat_turn, _cancel_chat_turn and the signal are ChatPane's.
 ## D. chat.directory_changed from a real Chat.tscn pane: created, renamed,
-##    regrouped, closed, restored — each once, and delivered to the plugin.
+##    regrouped, agent switch, closed and restored — delivered to the plugin.
 ## E. Production execute_regular_chat through the public send path and a
 ##    deterministic provider: success/error, the real Stop control, and a turn
 ##    completing while its chat is soft-deleted or restored.
@@ -1185,18 +1185,32 @@ func _test_directory_events() -> void:
 	pane.set_chat_group(history, gid)
 	check("D5: moving a chat to the group it is in emits nothing", seen.is_empty(), str(seen))
 
+	history.AgentModeEnabled = true
+	history.AgentModeEnabled = true
+	history.AgentModeEnabled = false
+	check("D5b: agent mode emits only when the switch changes",
+		_changes(seen) == ["agent_mode_changed", "agent_mode_changed"]
+		and seen[0]["agent_mode"] and not seen[1]["agent_mode"], str(seen))
+	seen.clear()
+
 	pane.delete_chat(history)
 	pane.restore_chat(history)
 	check("D6: closing and restoring emit closed then restored",
 		_changes(seen) == ["closed", "restored"] and seen[0]["group_id"] == gid
 			and seen[0]["chat_id"] == str(history.HistoryId), str(seen))
 
+	seen.clear()
+	pane.current_tab = _so.ChatList.find(history)
+	pane.archive_current_chat()
+	check("D6b: archiving emits the same close notice", _changes(seen) == ["closed"], str(seen))
+
 	var delivered: Array = await _events(SUBSCRIBER, DIRECTORY)
 	var delivered_changes: Array = []
 	for entry: Dictionary in delivered:
 		delivered_changes.append(entry["message"]["params"]["payload"]["change"])
 	check("D7: the subscriber received each change once, in order",
-		delivered_changes == ["created", "renamed", "regrouped", "closed", "restored"], str(delivered_changes))
+		delivered_changes == ["created", "renamed", "regrouped",
+			"agent_mode_changed", "agent_mode_changed", "closed", "restored", "closed"], str(delivered_changes))
 	check("D8: the ungranted plugin received none", (await _events(UNGRANTED, DIRECTORY)).is_empty())
 
 	_so.ChatList.erase(history)

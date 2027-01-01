@@ -95,7 +95,23 @@ func _save_and_reopen(path: String) -> void:
 	item.Images.assign([picture])
 	history.HistoryItemList.assign([item])
 	_singleton.ChatList.append(history)
-	if not _check(await _menu.save_project_as(path), "save fixture project") or not await _open(path):
+	if not _check(await _menu.save_project_as(path), "save fixture project"):
+		return
+	var notices: Array[Dictionary] = []
+	var collect_notice := func(payload: Dictionary) -> void: notices.append(payload)
+	_singleton.Chats.chat_directory_changed.connect(collect_notice)
+	var context_target = _singleton.plugin_capability_broker.chat_target
+	var prior_epoch: int = _singleton.chat_directory_epoch
+	var old_context := {"view_id": "fixture", "text": "Previous project", "directory_epoch": prior_epoch}
+	context_target.handle(PLUGIN_ID, "host.chat.view_context", old_context)
+	var previous_visible: bool = context_target.view_context(PLUGIN_ID, "fixture") == "Previous project"
+	var opened := await _open(path)
+	_singleton.Chats.chat_directory_changed.disconnect(collect_notice)
+	var delayed: Dictionary = context_target.handle(PLUGIN_ID, "host.chat.view_context", old_context)
+	_check(previous_visible and notices == [{"change": "reset", "directory_epoch": prior_epoch + 1}]
+		and not delayed.get("success", true) and context_target.view_context(PLUGIN_ID, "fixture").is_empty(),
+		"project open sends one directory reset and clears old project context")
+	if not opened:
 		return
 
 	editor = _editor_named(TEXT_TITLE)
