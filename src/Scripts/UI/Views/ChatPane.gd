@@ -4586,9 +4586,7 @@ func _ready():
 	_voice_gateway.connected_to_gateway.connect(_on_gateway_connected)
 	_voice_gateway.disconnected_from_gateway.connect(_on_gateway_disconnected)
 	_voice_gateway.gateway_start_failed.connect(_on_gateway_start_failed)
-	_voice_gateway.wake_word_detected.connect(func(conf: float):
-		print("[ChatPane] Wake word detected (%.3f)" % conf)
-	)
+	_voice_gateway.wake_word_detected.connect(_on_gateway_wake_word)
 
 
 	# Always-listening toggle switch with state label — top bar
@@ -6207,12 +6205,15 @@ var _voice_tearing_down := false
 var _tts_busy: bool:
 	get: return _speech_operation != null and not _speech_operation.done
 
-## Stop only this pane's current summary/synthesis/playback operation.
+## Stop the pane's current speech, including speech requested by a linked view.
 func cancel_tts() -> void:
 	var active := _speech_operation
 	_speech_operation = null
 	if active != null:
 		active.cancel()
+	var chat: Chat = SingletonObject.chat
+	if is_instance_valid(chat):
+		chat.cancel_left_view_speech()
 	_update_stop_button()
 
 func _enter_tree() -> void:
@@ -6379,6 +6380,26 @@ func _set_voice_indicator(text: String, color: Color = Color(0.5, 0.5, 0.5), fro
 		_engagement_state_label.add_theme_color_override("font_color", color)
 
 
+## Keep the detector's own playback suppression in sync with the linked view.
+func notify_left_view_playback(playing: bool) -> void:
+	if is_instance_valid(_voice_gateway):
+		if playing:
+			_voice_gateway.call("notify_tts_started")
+		else:
+			_voice_gateway.call("notify_tts_finished", true)
+
+
+func _on_gateway_wake_word(confidence: float) -> void:
+	print("[ChatPane] Wake word detected (%.3f)" % confidence)
+	_interrupt_left_view_speech()
+
+
+func _interrupt_left_view_speech() -> void:
+	var chat: Chat = SingletonObject.chat
+	if is_instance_valid(chat) and chat.is_left_view_speaking():
+		cancel_tts()
+
+
 func _on_gateway_feedback_changed(state: VoiceGatewayClient.FeedbackState) -> void:
 	match state:
 		VoiceGatewayClient.FeedbackState.OFF:
@@ -6394,6 +6415,7 @@ func _on_gateway_feedback_changed(state: VoiceGatewayClient.FeedbackState) -> vo
 		VoiceGatewayClient.FeedbackState.WAKE_WORD_HEARD:
 			_set_voice_indicator("Wake word heard", Color(0.2, 0.9, 0.2))
 		VoiceGatewayClient.FeedbackState.RECORDING:
+			_interrupt_left_view_speech()
 			_set_voice_indicator("Recording", Color(0.2, 0.9, 0.2))
 		VoiceGatewayClient.FeedbackState.TRANSCRIBING:
 			_set_voice_indicator("Transcribing", Color(0.2, 0.9, 0.2))
@@ -6849,9 +6871,6 @@ func _on_audio_stop_1_pressed() -> void:
 	_gateway_stream_generations.clear()
 	for operation: VoiceOperation in voice_operations:
 		operation.cancel()
-	var chat: Chat = SingletonObject.chat
-	if chat != null:
-		chat.cancel_left_view_speech()
 	cancel_tts()
 	_voice_llm_busy = false
 	if is_instance_valid(SingletonObject.AtT):

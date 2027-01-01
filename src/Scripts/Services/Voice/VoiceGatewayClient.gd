@@ -571,7 +571,9 @@ func notify_tts_started() -> void:
 	feedback_changed.emit(FeedbackState.SPEAKING)
 
 
-func notify_tts_finished() -> void:
+func notify_tts_finished(discard_preroll: bool = false) -> void:
+	if discard_preroll:
+		_pre_vad_buffer.clear()
 	_tts_playing = false
 	if engagement_state == "ENGAGED":
 		_start_idle_timer()

@@ -361,7 +361,6 @@ func left_view_speech(plugin_id: String, panel_key: String, args: Dictionary) ->
 	var style: String = str(args.get("style", ""))
 	if not style.is_empty() and not style.is_valid_identifier():
 		return PluginErrors.schema_validation_failed(plugin_id, "Speech style must be a single name.")
-	cancel_left_view_speech()
 	pane.cancel_tts()
 	var operation := SpeechOperation.new()
 	_left_voice = operation
@@ -402,13 +401,15 @@ func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: Spe
 	var volume: float = SingletonObject.get_voice_config().tts_volume
 	var metadata: Dictionary = spoken.value
 	var timings: Dictionary = metadata.timings if metadata.get("timings") is Dictionary else {}
-	operation.playback_began.connect(_track_left_speech.bind(history, operation, seconds, timings), CONNECT_ONE_SHOT)
+	operation.playback_began.connect(_track_left_speech.bind(history, pane, operation, seconds, timings), CONNECT_ONE_SHOT)
 	operation.play(pane._tts_player, audio, volume)
 
 
-func _track_left_speech(history: ChatHistory, operation: SpeechOperation, seconds: float, timings: Dictionary) -> void:
+func _track_left_speech(history: ChatHistory, pane: ChatPane, operation: SpeechOperation,
+		seconds: float, timings: Dictionary) -> void:
 	if not is_inside_tree():
 		return
+	pane.notify_left_view_playback(true)
 	var started_at := Time.get_ticks_msec()
 	_notify_left_view_chat(history, {"kind": "speech_started", "seconds": seconds, "timings": timings})
 	var heard := 0.0
@@ -428,6 +429,8 @@ func _left_speech_finished(outcome: Dictionary, history: ChatHistory, operation:
 		_left_voice = null
 	var pane: ChatPane = SingletonObject.Chats
 	if is_instance_valid(pane):
+		if operation.playback_started:
+			pane.notify_left_view_playback(false)
 		pane._update_stop_button()
 	var cancelled: bool = outcome.get("error_code") == "cancelled"
 	_notify_left_view_chat(history, {"kind": "speech_ended", "cancelled": cancelled,
