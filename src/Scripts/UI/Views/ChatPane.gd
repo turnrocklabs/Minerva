@@ -3044,11 +3044,14 @@ func _blocked_by_trailing_user(last_msg: ChatHistoryItem, promoted: bool) -> boo
 
 
 ## Deferred agent sends resolve the original history after intervening tab changes.
-func send_agent_message(history: ChatHistory, text: String) -> void:
+func send_agent_message(history: ServiceHistory, text: String) -> void:
 	var tab: int = SingletonObject.ChatList.find(history)
-	if tab >= 0:
+	if tab >= 0 and tab < get_tab_count() and not history.Deleted and not history.Archived and not is_tab_hidden(tab):
 		current_tab = tab
-		execute_regular_chat(text)
+		if current_chat() == history and not is_tab_hidden(tab):
+			execute_regular_chat(text)
+			return
+	push_warning("[AgentSend] Target chat is not open: %s" % (history.HistoryId if history != null else "missing"))
 
 
 ## `promoted` marks a message the outgoing queue just handed over (see
