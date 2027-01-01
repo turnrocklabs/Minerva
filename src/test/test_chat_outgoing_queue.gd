@@ -374,18 +374,20 @@ func _test_queue_semantics() -> void:
 	# question card starts before a notification that arrived first.
 	var deferred_first = queue.enqueue("chat-3", "notify", ChatOutgoingQueue.Mode.REGULAR,
 		{}, true)
+	var sequential = queue.enqueue("chat-3", "line two", ChatOutgoingQueue.Mode.SEQUENTIAL)
 	var human = queue.enqueue("chat-3", "answer")
-	check("A9: a deferred entry is queued like any other",
-		str(queue.pending_texts("chat-3")) == str(PackedStringArray(["notify", "answer"])),
+	check("A9: background and Sequential entries keep their ordinary queue positions",
+		str(queue.pending_texts("chat-3")) == str(PackedStringArray(["notify", "line two", "answer"])),
 		str(queue.pending_texts("chat-3")))
 	check("A10: a drain that excludes deferred entries skips to the human's message",
 		queue.pop_next("chat-3", false) == human)
 	check("A11: the deferred entry is still queued, in its place",
-		queue.pending_count("chat-3") == 1 and queue.peek("chat-3") == deferred_first)
+		queue.pending_count("chat-3") == 2 and queue.peek("chat-3") == deferred_first)
 	check("A12: with nothing else eligible, an excluding drain takes nothing",
-		queue.pop_next("chat-3", false) == null and queue.pending_count("chat-3") == 1)
+		queue.pop_next("chat-3", false) == null and queue.pending_count("chat-3") == 2)
 	check("A13: and an ordinary drain takes it",
-		queue.pop_next("chat-3") == deferred_first and not queue.has_pending("chat-3"))
+		queue.pop_next("chat-3") == deferred_first and queue.pop_next("chat-3") == sequential
+		and not queue.has_pending("chat-3"))
 
 #endregion
 
@@ -1042,8 +1044,8 @@ func _test_a_promoted_message_is_sent_past_the_last_user_guard() -> void:
 
 #region L — the promotion exemption must cover every executor the queue promotes into
 
-## The queue promotes into three executors, one per Mode, and each one that
-## carries a "last item is a user message" guard needs the same exemption: the
+## The queue promotes ordinary and Sequential lines through the regular
+## executor, and Parallel through its own. Promoted turns need the guard exemption: the
 ## entry is already recorded as DISPATCHED and its bubble is already gone, so a
 ## guard bail loses the message behind an honest-looking receipt. This is the
 ## SEQUENTIAL door onto the same trailing USER item section K uses.
@@ -1063,9 +1065,10 @@ func _test_a_promoted_sequential_message_is_sent_past_the_guard() -> void:
 	orphan.rendered_node = chat.VBox.add_history_item(orphan)
 
 	var token: int = pane._begin_chat_turn(chat)
-	check("L1: the sequential message is queued behind the live turn",
-		pane._queue_if_busy(chat, "promote me", ChatOutgoingQueue.Mode.SEQUENTIAL))
-	var entry_id: int = pane._outgoing_queue.newest_id(chat.HistoryId)
+	pane._send_sequential_text(chat, "promote me\n\nthen this", 1, {})
+	check("L1: nonempty sequential lines are queued behind the live turn",
+		pane._outgoing_queue.pending_texts(chat.HistoryId) == PackedStringArray(["promote me", "then this"]))
+	var entry_id: int = pane._outgoing_queue.peek(chat.HistoryId).id
 
 	pane._release_chat_turn(chat, token)
 	for _i in range(10):
@@ -1095,14 +1098,13 @@ func _test_a_promoted_sequential_message_is_sent_past_the_guard() -> void:
 	direct_chat.HistoryItemList.append(pending)
 	pending.rendered_node = direct_chat.VBox.add_history_item(pending)
 
-	direct_pane.execute_sequential_chat("direct send",
-		direct_pane._begin_chat_turn(direct_chat))
+	direct_pane._send_sequential_text(direct_chat, "direct send\nreserved tail", 1, {})
 	for _i in range(6):
 		await process_frame
 	check("L5: a direct sequential send onto an unanswered user message starts nothing",
 		direct_pane.real_generates.is_empty(), str(direct_pane.real_generates))
-	check("L6: and it releases the turn it claimed",
-		not direct_chat.is_request_active)
+	check("L6: refusal releases the turn and removes its reserved tail",
+		not direct_chat.is_request_active and not direct_pane._outgoing_queue.has_pending(direct_chat.HistoryId))
 
 	direct_pane.blocked = false
 	_teardown(direct_pane, [direct_chat])

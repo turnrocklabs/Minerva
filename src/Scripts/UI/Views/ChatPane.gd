@@ -1024,10 +1024,13 @@ func create_user_history_item(text: String) -> ChatHistoryItem:
 							   text)
 
 # Handle human provider message creation
-func handle_human_provider_message(history: ChatHistory, user_history_item: ChatHistoryItem, send_id: int = 0) -> void:
-	# Get working memory/notes
-	var current_history = SingletonObject.ChatList[SingletonObject.Chats.current_tab]
-	var working_memory: Array = await SingletonObject.notes_container.to_prompt(current_history.provider, false, current_history.HistoryId)
+func handle_human_provider_message(history: ChatHistory, user_history_item: ChatHistoryItem,
+		send_id: int = 0, turn_token: int = -1) -> void:
+	var notes_history: ChatHistory = history if turn_token >= 0 else SingletonObject.ChatList[SingletonObject.Chats.current_tab]
+	var working_memory: Array = await SingletonObject.notes_container.to_prompt(notes_history.provider, false, notes_history.HistoryId)
+	if turn_token >= 0 and (_turn_stopped(history, turn_token) or not is_instance_valid(history.VBox)):
+		_settle_box_send(history, send_id, "stopped")
+		return
 	
 	# Append working memory to the user history item
 	if working_memory:
@@ -1308,6 +1311,8 @@ func update_ui_after_response(user_history_item: ChatHistoryItem, user_msg_node:
 							 bot_response: BotResponse, history: ChatHistory, turn_token: int = -1, origin: Dictionary = {}) -> void:
 	var speech_origin: Dictionary = _turn_origin(history, turn_token) if turn_token >= 0 else origin.duplicate(true)
 	var left_view_owned := _turn_uses_left_view(history, turn_token)
+	var report := _turn_report(history, turn_token)
+	var sequential := report != null and report.sequential
 	if not _are_ui_args_valid(user_history_item, user_msg_node, model_msg_node):
 		push_warning("[ChatPane] update_ui_after_response: late response dropped — UI node freed (bug 019e5bc8, likely stop+redispatch)")
 		return
@@ -1328,6 +1333,9 @@ func update_ui_after_response(user_history_item: ChatHistoryItem, user_msg_node:
 		user_history_item.notify_response(chi, history)
 
 		await get_tree().process_frame
+		if sequential and (_turn_stopped(history, turn_token) or not is_instance_valid(model_msg_node)
+				or not is_instance_valid(history.VBox)):
+			return
 		history.VBox.ensure_node_is_visible(model_msg_node)
 		model_msg_node.loading = false
 		model_msg_node.first_time_message = true
@@ -1349,7 +1357,7 @@ func update_ui_after_response(user_history_item: ChatHistoryItem, user_msg_node:
 ## Used for agent mode tool chains where we only want the signal at the end.
 func update_ui_after_response_no_signal(user_history_item: ChatHistoryItem, user_msg_node: Control,
 							 model_msg_node: Control, chi: ChatHistoryItem,
-							 bot_response: BotResponse, history: ChatHistory) -> void:
+							 bot_response: BotResponse, history: ChatHistory, sequential_turn: int = -1) -> void:
 	if not _are_ui_args_valid(user_history_item, user_msg_node, model_msg_node):
 		push_warning("[ChatPane] update_ui_after_response_no_signal: late response dropped — UI node freed (bug 019e5bc8, likely stop+redispatch)")
 		return
@@ -1369,6 +1377,9 @@ func update_ui_after_response_no_signal(user_history_item: ChatHistoryItem, user
 		# It will be emitted when the tool chain completes
 
 		await get_tree().process_frame
+		if sequential_turn >= 0 and (_turn_stopped(history, sequential_turn)
+				or not is_instance_valid(model_msg_node) or not is_instance_valid(history.VBox)):
+			return
 		history.VBox.ensure_node_is_visible(model_msg_node)
 		model_msg_node.loading = false
 		model_msg_node.first_time_message = true
@@ -2532,14 +2543,32 @@ func _on_send_message_button_item_selected(index: int, plugin_id: String = "") -
 			_settle_box_send(history, send_id)
 			execute_parallel_chat(filteredInput, _begin_chat_turn(history, origin))
 		2:
-			if filteredInput.strip_edges().is_empty():
-				_settle_box_send(history, send_id, "empty_input")
-				return
-			if _queue_if_busy(history, filteredInput, ChatOutgoingQueue.Mode.SEQUENTIAL, {}, origin):
-				_settle_box_send(history, send_id, "", true)
-				return
-			_settle_box_send(history, send_id)
-			execute_sequential_chat(filteredInput, _begin_chat_turn(history, origin))
+			_send_sequential_text(history, filteredInput, send_id, origin)
+
+
+func _send_sequential_text(history: ChatHistory, text: String, send_id: int, origin: Dictionary) -> void:
+	var lines: Array[String] = []
+	for line: String in get_separated_messages(text):
+		if not line.strip_edges().is_empty():
+			lines.append(line)
+	if lines.is_empty():
+		_settle_box_send(history, send_id, "empty_input")
+		return
+
+	var line_origin := _queued_chat_origin(history, origin)
+	line_origin["_sequential"] = true
+	var busy := history.is_request_active
+	var reserved: Array[ChatOutgoingQueue.Entry] = []
+	for index in range(0 if busy else 1, lines.size()):
+		reserved.append(_enqueue_outgoing(history, lines[index], ChatOutgoingQueue.Mode.SEQUENTIAL, {}, line_origin))
+	if busy:
+		_settle_box_send(history, send_id, "", true)
+		return
+
+	_sequential_box_sends[send_id] = {"text": text, "entries": reserved}
+	_box_send_id = send_id
+	execute_regular_chat(lines[0], {}, false, line_origin)
+	_box_send_id = 0
 
 
 #region Input-box send outcomes
@@ -2553,6 +2582,7 @@ signal user_message_dropped(history_id: String, send_id: int, reason: String)
 var _last_box_send_id := 0
 ## The box send handed to execute_regular_chat, until it claims it.
 var _box_send_id := 0
+var _sequential_box_sends: Dictionary[int, Dictionary] = {}
 
 
 func _claim_box_send() -> int:
@@ -2566,6 +2596,16 @@ func _claim_box_send() -> int:
 func _settle_box_send(history: ServiceHistory, send_id: int, dropped_reason: String = "", queued: bool = false) -> void:
 	if send_id <= 0:
 		return
+	var batch: Dictionary = _sequential_box_sends.get(send_id, {})
+	_sequential_box_sends.erase(send_id)
+	if not batch.is_empty() and not dropped_reason.is_empty():
+		for entry: ChatOutgoingQueue.Entry in batch.entries:
+			_outgoing_queue.remove(entry)
+			_free_pending_bubble(entry)
+		if dropped_reason != "stopped" and history != null and not history.Deleted and current_chat() == history:
+			var input: TextEdit = get_node_or_null("%txtMainUserInput")
+			if input != null:
+				input.text = batch.text if input.text.is_empty() else batch.text + "\n" + input.text
 	var history_id := str(history.HistoryId) if history != null else ""
 	if dropped_reason.is_empty():
 		user_message_admitted.emit(history_id, send_id, queued)
@@ -2720,11 +2760,25 @@ func _queue_if_busy(history: ChatHistory, text: String,
 		return false
 	if text.strip_edges().is_empty():
 		return false
-	var entry: ChatOutgoingQueue.Entry = _outgoing_queue.enqueue(
-		history.HistoryId, text, mode, generation_options, false, origin)
-	entry.bubble = _add_pending_bubble(history, entry)
+	_enqueue_outgoing(history, text, mode, generation_options, origin)
 	print("[ChatPane] Chat busy — queued message (%d pending)" % _outgoing_queue.pending_count(history.HistoryId))
 	return true
+
+
+func _queued_chat_origin(history: ChatHistory, origin: Dictionary) -> Dictionary:
+	var queued_origin := origin.duplicate(true)
+	var chat: Chat = SingletonObject.chat
+	if is_instance_valid(chat) and chat.uses_left_view_chat_panel(history):
+		queued_origin["_left_view_owned"] = true
+	return queued_origin
+
+
+func _enqueue_outgoing(history: ChatHistory, text: String, mode: ChatOutgoingQueue.Mode,
+		generation_options: Dictionary, origin: Dictionary, deferred: bool = false) -> ChatOutgoingQueue.Entry:
+	var entry: ChatOutgoingQueue.Entry = _outgoing_queue.enqueue(
+		history.HistoryId, text, mode, generation_options, deferred, _queued_chat_origin(history, origin))
+	entry.bubble = _add_pending_bubble(history, entry)
+	return entry
 
 
 ## Queue `text` as a BACKGROUND message: it waits its turn behind anything the
@@ -2734,9 +2788,7 @@ func _queue_if_busy(history: ChatHistory, text: String,
 ## blocked agent is waiting on. Returns the queue entry.
 func enqueue_background_message(history: ChatHistory, text: String,
 		generation_options: Dictionary = {}) -> ChatOutgoingQueue.Entry:
-	var entry: ChatOutgoingQueue.Entry = _outgoing_queue.enqueue(
-		history.HistoryId, text, ChatOutgoingQueue.Mode.REGULAR, generation_options, true)
-	entry.bubble = _add_pending_bubble(history, entry)
+	var entry := _enqueue_outgoing(history, text, ChatOutgoingQueue.Mode.REGULAR, generation_options, {}, true)
 	print("[ChatPane] Background message deferred (%d pending)" % _outgoing_queue.pending_count(history.HistoryId))
 	return entry
 
@@ -2755,12 +2807,16 @@ func _add_pending_bubble(history: ChatHistory, entry: ChatOutgoingQueue.Entry) -
 	return bubble
 
 
-func _on_pending_bubble_removal_requested(bubble: PendingMessageBubble,
+func _on_pending_bubble_removal_requested(_bubble: PendingMessageBubble,
 		entry: ChatOutgoingQueue.Entry) -> void:
 	_outgoing_queue.remove(entry)
+	_free_pending_bubble(entry)
+
+
+func _free_pending_bubble(entry: ChatOutgoingQueue.Entry) -> void:
+	if is_instance_valid(entry.bubble):
+		entry.bubble.queue_free()
 	entry.bubble = null
-	if is_instance_valid(bubble):
-		bubble.queue_free()
 
 
 ## Claim the chat for a new turn and return that turn's token. The caller MUST
@@ -2773,8 +2829,12 @@ func _begin_chat_turn(history: ChatHistory, origin: Dictionary = {}) -> int:
 	history.is_request_active = true
 	var report := ChatEventPayloads.TurnReport.new(history.request_turn_token)
 	var chat: Chat = SingletonObject.chat
-	report.left_view_owned = is_instance_valid(chat) and chat.uses_left_view_chat_panel(history)
+	report.left_view_owned = origin.get("_left_view_owned", false) == true \
+		or (is_instance_valid(chat) and chat.uses_left_view_chat_panel(history))
+	report.sequential = origin.get("_sequential", false) == true
 	report.origin = origin.duplicate(true)
+	report.origin.erase("_left_view_owned")
+	report.origin.erase("_sequential")
 	_turn_reports[history.HistoryId] = report
 	_update_stop_button()
 	return history.request_turn_token
@@ -2934,31 +2994,27 @@ func _turn_origin(history: ServiceHistory, turn_token: int) -> Dictionary:
 ## (human) messages are eligible: a deferred background message promoted now
 ## would hold the chat's single turn while the agent behind it stays blocked.
 func _drain_outgoing_queue(history: ChatHistory) -> void:
-	if history == null or history.is_request_active:
+	if history == null or history.is_request_active or SingletonObject.project_opening:
+		return
+	var tab_index: int = SingletonObject.ChatList.find(history)
+	if tab_index == -1:
 		return
 	var entry: ChatOutgoingQueue.Entry = _outgoing_queue.pop_next(
 		history.HistoryId, not history.is_awaiting_question_answer())
 	if entry == null:
 		return
-	if is_instance_valid(entry.bubble):
-		entry.bubble.queue_free()
-	entry.bubble = null
-	var tab_index: int = SingletonObject.ChatList.find(history)
-	if tab_index == -1:
-		push_warning("[ChatPane] Queued message dropped — its chat is no longer open")
-		_outgoing_queue.note_dropped(entry)
-		return
-	# The execute_* paths all read the CURRENT tab, so promote on the queued
-	# chat's tab and restore the user's tab next frame (the MCP send idiom).
+	_free_pending_bubble(entry)
+	# The execute_* paths read the current tab before their first await.
 	var original_tab: int = current_tab
 	current_tab = tab_index
-	match entry.mode:
-		ChatOutgoingQueue.Mode.PARALLEL:
-			execute_parallel_chat(entry.text, _begin_chat_turn(history, entry.origin), true)
-		ChatOutgoingQueue.Mode.SEQUENTIAL:
-			execute_sequential_chat(entry.text, _begin_chat_turn(history, entry.origin), true)
-		_:
-			execute_regular_chat(entry.text, entry.generation_options, true, entry.origin)
+	if entry.mode == ChatOutgoingQueue.Mode.PARALLEL:
+		execute_parallel_chat(entry.text, _begin_chat_turn(history, entry.origin), true)
+	else:
+		var before: int = history.request_turn_token
+		execute_regular_chat(entry.text, entry.generation_options, true, entry.origin)
+		if entry.mode == ChatOutgoingQueue.Mode.SEQUENTIAL and history.request_turn_token == before:
+			_outgoing_queue.note_dropped(entry)
+			_drain_outgoing_queue.call_deferred(history)
 	if original_tab != tab_index:
 		call_deferred("set_current_tab", original_tab)
 
@@ -2970,8 +3026,7 @@ func _clear_outgoing_queue(history: ChatHistory) -> void:
 	if history == null:
 		return
 	for entry: ChatOutgoingQueue.Entry in _outgoing_queue.clear(history.HistoryId):
-		if is_instance_valid(entry.bubble):
-			entry.bubble.queue_free()
+		_free_pending_bubble(entry)
 
 #endregion Outgoing message queue
 
@@ -2993,15 +3048,17 @@ func _blocked_by_trailing_user(last_msg: ChatHistoryItem, promoted: bool) -> boo
 ## call must send it or the message is lost with a receipt that says otherwise.
 func execute_regular_chat(text: String, generation_options: Dictionary = {}, promoted: bool = false, origin: Dictionary = {}) -> void:
 	var send_id := _claim_box_send()
+	var sequential: bool = origin.get("_sequential", false)
 	if not SingletonObject.project_open_blocker(true).is_empty():
+		_settle_box_send(null, send_id, "project_opening")
 		return
 	print("[ChatPane] execute_regular_chat called, text length: %d" % text.length())
 	var _history: ChatHistory = SingletonObject.ChatList[current_tab]
 	var chat: Chat = SingletonObject.chat
 	var active_left_view := chat != null and chat.is_active_left_view_chat(_history)
-	if active_left_view and (_history.provider == null or _history.provider is HumanProvider):
+	if _history.provider == null or (active_left_view and _history.provider is HumanProvider):
 		SingletonObject.create_toast_notification("Choose a model before sending.", ToastNotification.Type.WARNING)
-		if send_id > 0:
+		if send_id > 0 and not _sequential_box_sends.has(send_id):
 			chat.txt_main_user_input.text = text
 		_settle_box_send(_history, send_id, "model_not_available")
 		return
@@ -3017,9 +3074,13 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 		var core_provider := SingletonObject.ChatList[current_tab].provider as CoreProvider
 		# Only use HCP chat for non-OpenAI services (ETSU, etc.)
 		if not core_provider._is_openai_compatible_service():
+			if sequential:
+				SingletonObject.create_toast_notification("Use the form to send this request.", ToastNotification.Type.WARNING)
+				_settle_box_send(_history, send_id, "form_required")
+				return
 			if active_left_view:
 				SingletonObject.create_toast_notification("Choose a conversational model for this view.", ToastNotification.Type.WARNING)
-				if send_id > 0:
+				if send_id > 0 and not _sequential_box_sends.has(send_id):
 					chat.txt_main_user_input.text = text
 				_settle_box_send(_history, send_id, "model_not_available")
 				return
@@ -3032,6 +3093,7 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 
 	# A promoted send already has a destination even when its tab is hidden.
 	if not promoted and not ensure_chat_open():
+		_settle_box_send(_history, send_id, "no_chat")
 		return
 
 	var history: ChatHistory = SingletonObject.ChatList[current_tab]
@@ -3057,7 +3119,12 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 	user_history_item.provider = history.provider
 	# if we're using the human provider, handle it here
 	if user_history_item.provider is HumanProvider:
-		handle_human_provider_message(history, user_history_item, send_id)
+		if sequential:
+			await handle_human_provider_message(history, user_history_item, send_id, turn_token)
+			if _turn_stopped(history, turn_token) or history not in SingletonObject.ChatList:
+				return
+		else:
+			handle_human_provider_message(history, user_history_item, send_id)
 		for i in SingletonObject.notes_container.get_tab_count():
 			SingletonObject.notes_container.disable_notes(i)
 
@@ -3184,17 +3251,25 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 
 		# Update UI with the assistant's response (but DON'T emit response_arrived yet)
 		# We'll emit it when the tool chain completes
-		update_ui_after_response_no_signal(user_history_item, user_msg_node, model_msg_node, chi, bot_response, history)
+		update_ui_after_response_no_signal(user_history_item, user_msg_node, model_msg_node,
+			chi, bot_response, history, turn_token if sequential else -1)
 
 		# Handle tool execution and continue conversation
 		# Pass the initial model CHI as accumulator and user_history_item for final signal
 		await handle_tool_calls(history, bot_response.tool_calls, 0, chi, user_history_item, null, turn_token)
+		if sequential and _turn_stopped(history, turn_token):
+			return
 	else:
 		print("[ChatPane] NOT entering tool call branch - skipping tool execution")
 		if history.AgentModeEnabled and bot_response != null and str(bot_response.error).is_empty():
 			history.termination_reason = "completed"
 			history.termination_message = ""
-		update_ui_after_response(user_history_item, user_msg_node, model_msg_node, chi, bot_response, history, turn_token)
+		if sequential:
+			await update_ui_after_response(user_history_item, user_msg_node, model_msg_node, chi, bot_response, history, turn_token)
+			if _turn_stopped(history, turn_token):
+				return
+		else:
+			update_ui_after_response(user_history_item, user_msg_node, model_msg_node, chi, bot_response, history, turn_token)
 		# W4 (chat-passthrough): a question turn (terminal agent hit a permission
 		# dialog or an AskUserQuestion chooser) gets a clickable option card right
 		# under the bot message.
@@ -3474,9 +3549,10 @@ func _get_last_model_history_item(history: ChatHistory) -> ChatHistoryItem:
 
 ## Add tool_result blocks for tools that were not executed (due to cancellation, limits, etc.)
 ## This ensures the conversation can continue without API errors about missing tool_results.
-func _add_unexecuted_tool_results(history: ChatHistory, tool_calls: Array, reason: String) -> void:
-	var model_chi = _get_last_model_history_item(history)
-	var error_result = JSON.stringify({"error": "Tool not executed: %s" % reason})
+func _add_unexecuted_tool_results(history: ChatHistory, tool_calls: Array, reason: String,
+		stopped_model: ChatHistoryItem = null) -> void:
+	var model_chi := stopped_model if stopped_model != null else _get_last_model_history_item(history)
+	var error_result := JSON.stringify({"error": "Tool not executed: %s" % reason})
 
 	for tool_call in tool_calls:
 		var tool_id: String = tool_call.get("id", "")
@@ -3493,11 +3569,11 @@ func _add_unexecuted_tool_results(history: ChatHistory, tool_calls: Array, reaso
 				"result": error_result
 			}
 			model_chi.ToolExecutions.append(execution_entry)
-			if model_chi.rendered_node:
+			if is_instance_valid(model_chi.rendered_node):
 				model_chi.rendered_node.update_tool_execution(tool_id, error_result, true)
 
 		# Create hidden tool result history item for API continuity
-		var tool_result_item = ChatHistoryItem.new()
+		var tool_result_item := ChatHistoryItem.new()
 		tool_result_item.Role = ChatHistoryItem.ChatRole.TOOL
 		tool_result_item.ToolCallId = tool_id
 		tool_result_item.ToolName = tool_name
@@ -3505,23 +3581,36 @@ func _add_unexecuted_tool_results(history: ChatHistory, tool_calls: Array, reaso
 		tool_result_item.provider = history.provider
 		tool_result_item.Visible = false  # Hidden - shown in parent message
 
-		history.HistoryItemList.append(tool_result_item)
+		if stopped_model != null:
+			_insert_stopped_tool_result(history, stopped_model, tool_result_item)
+		else:
+			history.HistoryItemList.append(tool_result_item)
 		print("[Agent] Added unexecuted tool_result for: %s (reason: %s)" % [tool_name, reason])
+
+
+## Keep delayed results beside the model call they answer, including if a
+## replacement turn has already put a new user message at the end.
+func _insert_stopped_tool_result(history: ChatHistory, model: ChatHistoryItem, result: ChatHistoryItem) -> void:
+	var index: int = history.HistoryItemList.find(model) + 1
+	while index < history.HistoryItemList.size() and history.HistoryItemList[index].Role == ChatHistoryItem.ChatRole.TOOL:
+		index += 1
+	history.HistoryItemList.insert(index, result)
 
 
 ## Clean up UI state after agent mode finishes (success or error).
 ## Re-enables notes and cleans up detached proxies.
 ## Note: Does NOT touch is_request_active — that is managed by the request lifecycle
 ## (incremented in execute_regular_chat, decremented after await handle_tool_calls returns).
-func _finish_agent_mode() -> void:
+func _finish_agent_mode(history: ChatHistory = null) -> void:
 	# Disable notes in containers
 	for i in SingletonObject.notes_container.get_tab_count():
 		SingletonObject.notes_container.disable_notes(i)
 	for i in SingletonObject.drawer_notes_container.get_tab_count():
 		SingletonObject.drawer_notes_container.disable_notes(i)
 
-	var _history: ChatHistory = SingletonObject.ChatList[current_tab]
-	SingletonObject.clear_consumed_proxies(_history.HistoryId)
+	if history == null:
+		history = SingletonObject.ChatList[current_tab]
+	SingletonObject.clear_consumed_proxies(history.HistoryId)
 
 
 ## Resolve mutable locators against the objects alive now. The recovery guard
@@ -3633,9 +3722,11 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 	if unsupported_guard == null:
 		unsupported_guard = UnsupportedOperationGuard.new()
 
+	var report := _turn_report(history, turn_token)
+	var sequential := report != null and report.sequential
 	# Helper to finish with signal emission
 	var finish_with_signal = func():
-		_finish_agent_mode()
+		_finish_agent_mode(history if sequential else null)
 		# Emit response_arrived to trigger completion sound
 		if user_history_item and accumulator_chi:
 			user_history_item.notify_response(accumulator_chi, history)
@@ -3662,7 +3753,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 	print("[Agent] Round %d: Processing %d tool calls" % [current_round, tool_calls.size()])
 
 	# Use accumulator if provided, otherwise get the last MODEL item
-	var model_chi: ChatHistoryItem = accumulator_chi if accumulator_chi else _get_last_model_history_item(history)
+	var round_model := _get_last_model_history_item(history)
+	var model_chi: ChatHistoryItem = accumulator_chi if accumulator_chi else round_model
 
 	if model_chi.DisplayMessage.is_empty():
 		model_chi.DisplayMessage = model_chi.Message
@@ -3736,6 +3828,10 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 				if reusable:
 					_batch_cache[call_hash] = result
 
+		var stopped := turn_token >= 0 and _turn_stopped(history, turn_token)
+		# Retry may have replaced the old transcript while the tool was running.
+		if stopped and not history.HistoryItemList.has(round_model):
+			return
 		print("[Agent] Tool result: %s" % str(result).left(200))
 
 		var already_existed: bool = result.get("already_existed", false)
@@ -3775,7 +3871,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			model_chi.rendered_node.update_tool_execution(tool_id, result_str, is_error)
 
 		# Create tool result history item (hidden - for API continuity only)
-		var tool_result_item = ChatHistoryItem.new()
+		var tool_result_item := ChatHistoryItem.new()
 		tool_result_item.Role = ChatHistoryItem.ChatRole.TOOL
 		tool_result_item.ToolCallId = tool_id
 		tool_result_item.ToolName = tool_name
@@ -3787,7 +3883,10 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 		tool_result_item.Visible = false  # Don't render separately - shown in parent message
 
 		# Add to history (this is critical - must happen before continuation)
-		history.HistoryItemList.append(tool_result_item)
+		if stopped:
+			_insert_stopped_tool_result(history, round_model, tool_result_item)
+		else:
+			history.HistoryItemList.append(tool_result_item)
 		history.tool_memory_manager.record_telemetry(history, {
 			"last_tool_name": tool_name,
 			"last_tool_artifact_note_id": artifact_note_id,
@@ -3805,6 +3904,11 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			await get_tree().process_frame
 			frame = Engine.get_process_frames()
 			frame_work_started = Time.get_ticks_usec()
+
+		if stopped or (turn_token >= 0 and _turn_stopped(history, turn_token)):
+			if history.HistoryItemList.has(round_model):
+				_add_unexecuted_tool_results(history, tool_calls.slice(i + 1), "Cancelled by user", round_model)
+			return
 
 		if bool(result.get("terminate_tool_loop", false)):
 			if i + 1 < tool_calls.size():
@@ -3861,6 +3965,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 
 	# Get LLM's response to tool results
 	var continuation_response: BotResponse = await generate_content_from_provider(history, continuation_list)
+	if sequential and _turn_stopped(history, turn_token):
+		return
 
 	if not continuation_response:
 		print("[Agent] ERROR: No continuation response received")
@@ -3882,6 +3988,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			if turn_token >= 0 and _turn_stopped(history, turn_token):
 				return
 			continuation_response = await generate_content_from_provider(history, continuation_list)
+			if sequential and _turn_stopped(history, turn_token):
+				return
 			if continuation_response:
 				model_chi.add_recorded_cost(continuation_response.recorded_cost_usd)
 			if continuation_response and not continuation_response.error:
@@ -3963,8 +4071,13 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			model_chi.rendered_node.loading_append = false
 			model_chi.rendered_node.render()
 			await get_tree().process_frame
-			# Use bottom scroll to follow the growing content (tool calls)
-			history.VBox.ensure_node_bottom_is_visible(model_chi.rendered_node)
+			if is_instance_valid(history.VBox) and is_instance_valid(model_chi.rendered_node):
+				history.VBox.ensure_node_bottom_is_visible(model_chi.rendered_node)
+
+		if turn_token >= 0 and _turn_stopped(history, turn_token):
+			if history.HistoryItemList.has(continuation_chi):
+				_add_unexecuted_tool_results(history, continuation_response.tool_calls, "Cancelled by user", continuation_chi)
+			return
 
 		# Check for cancellation before recursion
 		if SingletonObject.is_cancelled(history.HistoryId):
@@ -4017,83 +4130,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 
 ## `promoted` carries the outgoing queue's exemption through to the shared
 ## trailing-USER decision (see _blocked_by_trailing_user).
-func execute_sequential_chat(text_input: String, turn_token: int, promoted: bool = false) -> void:
-	if text_input.is_empty(): return
-	if not promoted and not ensure_chat_open():
-		return
-	var history: ChatHistory = SingletonObject.ChatList[current_tab]
-	var last_msg: ChatHistoryItem = history.HistoryItemList.back() if not history.HistoryItemList.is_empty() else null
-	# Check if we need to do chain of messages
-	_inputs = get_separated_messages(text_input)
-	
-	for i in _inputs:
-		if SingletonObject.is_cancelled(history.HistoryId):
-			SingletonObject.clear_cancelled(history.HistoryId)
-			_note_turn_outcome(history, turn_token, ChatEventPayloads.OUTCOME_CANCELLED)
-			_release_chat_turn(history, turn_token)
-			return
-		var user_history_item = create_user_history_item(i)
-		
-		# In execute_sequential_chat function, update this part:
-		if user_history_item.provider is HumanProvider:
-			handle_human_provider_message(history, user_history_item)
-			for j in SingletonObject.notes_container.get_tab_count():
-				SingletonObject.notes_container.disable_notes(j)
-
-			for j in SingletonObject.drawer_notes_container.get_tab_count():
-				SingletonObject.drawer_notes_container.disable_notes(j)
-			
-			SingletonObject.clear_consumed_proxies(history.HistoryId)
-
-			_silence_turn(history, turn_token)
-			_release_chat_turn(history, turn_token)
-			return # if user is using Human provider we finish here
-		
-		if _blocked_by_trailing_user(last_msg, promoted):
-			_silence_turn(history, turn_token)
-			_release_chat_turn(history, turn_token)
-			return
-		
-		# make a chat request
-		var history_list: = await create_prompt(user_history_item, true, null, Callable(), history, turn_token)
-		if _turn_stopped(history, turn_token):
-			return
-		# first pass `user_history_item` to `create_prompt` so it gets all the notes, and now add it to history
-		history.HistoryItemList.append(user_history_item)
-		user_history_item.EstimatedTokenCost = int(history.provider.estimate_tokens_from_prompt(history_list))
-		
-		# rerender the message since we changed the history item
-		var user_msg_node: = history.VBox.add_history_item(user_history_item)
-		user_msg_node.first_time_message = true
-		history.VBox.ensure_node_is_visible(user_msg_node)
-		user_msg_node.render()
-		# Add empty history item, to show the loading state
-		var dummy_item: = ChatHistoryItem.new(ChatHistoryItem.PartType.TEXT,
-											ChatHistoryItem.ChatRole.MODEL,
-											"")
-		dummy_item.provider = history.provider
-		
-		var model_msg_node = create_model_message_node(history, dummy_item)
-		var bot_response: BotResponse = await generate_content_from_provider(history, history_list)
-
-		var chi = process_bot_response(bot_response, history.provider)
-		var turn_reply: ChatHistoryItem = chi
-		var turn_response: BotResponse = bot_response
-		_note_turn_response(history, turn_token, turn_reply, turn_response)
-		update_ui_after_response(user_history_item, user_msg_node, model_msg_node, chi, bot_response, history, turn_token)
-	_release_chat_turn(history, turn_token)
-
-	for i in SingletonObject.notes_container.get_tab_count():
-		SingletonObject.notes_container.disable_notes(i)
-
-	for i in SingletonObject.drawer_notes_container.get_tab_count():
-		SingletonObject.drawer_notes_container.disable_notes(i)
-	
-	SingletonObject.clear_consumed_proxies(history.HistoryId)
-
 var parallel_loading: = preload("res://Scenes/multi_message_loading.tscn")
 const ChatParallelRun: = preload("res://Scripts/Models/ChatParallelRun.gd")
-var _inputs: Array[String] = []
 ## The parallel run being STARTED. It is read once per worker, at the moment
 ## that worker connects its response handler, and bound into that handler — so
 ## every response pairs, counts and releases inside the run it belongs to, not
@@ -4821,6 +4859,9 @@ func _on_btn_test_pressed():
 
 
 func clear_all_chats():
+	for entry: ChatOutgoingQueue.Entry in _outgoing_queue.clear_all():
+		_free_pending_bubble(entry)
+	_sequential_box_sends.clear()
 	# This pane (the tcChats TabContainer) holds the chat tabs AS its children, but
 	# _ready() also parents lifetime-of-pane infrastructure here: the TTS player and
 	# always-listening Voice Support. Those are created ONCE in _ready and never
@@ -5586,6 +5627,8 @@ func delete_chat(history: ServiceHistory) -> bool:
 	history.DeletedAt = int(Time.get_unix_time_from_system())
 	history.DeletedSeq = _next_delete_seq()
 	history.Deleted = true
+	for entry: ChatOutgoingQueue.Entry in _outgoing_queue.clear_sequential(history.HistoryId):
+		_free_pending_bubble(entry)
 	history.LeftViewPluginId = ""
 	history.LeftViewId = ""
 	# Soft-delete leaves the request running and the history restorable. Its
@@ -6101,7 +6144,7 @@ func _update_compact_button() -> void:
 	if not _compact_button:
 		return
 	var history: ChatHistory = current_chat()
-	if history == null:
+	if history == null or history.provider == null:
 		_compact_button.disabled = true
 		return
 	var context := GenerationOptions.context_for(history.provider)
@@ -6939,6 +6982,7 @@ func _on_audio_stop_1_pressed() -> void:
 			_update_stop_button()
 			return
 
+		_clear_outgoing_queue(history)
 		# Passthrough providers can interrupt their terminal operation while the
 		# same request keeps listening for its partial answer and completion.
 		if _try_interrupt_plugin_turn(history):
@@ -6955,7 +6999,6 @@ func _on_audio_stop_1_pressed() -> void:
 				report.submitted_user.RequestCancelled = true
 			if report.pending_core_item != null:
 				report.pending_core_item.set_meta("stopped_left_view_job", true)
-			_clear_outgoing_queue(history)
 
 		# Emit signal with current tab's identity - only matching providers will cancel
 		SingletonObject.stop_all_requests.emit(history.HistoryId)
@@ -7011,7 +7054,6 @@ func _try_interrupt_plugin_turn(history: ChatHistory) -> bool:
 	if not history.provider.interrupt_active_request():
 		return false
 	_note_turn_outcome(history, history.request_turn_token, ChatEventPayloads.OUTCOME_CANCELLED)
-	_clear_outgoing_queue(history)
 	return true
 
 

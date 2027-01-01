@@ -38,6 +38,7 @@ class TurnReport:
 	var submitted_user: ChatHistoryItem = null
 	var pending_core_item: ChatHistoryItem = null
 	var left_view_owned: bool = false
+	var sequential: bool = false
 	## Set only by an explicit stop; it outranks everything else.
 	var outcome: String = ""
 	## This turn's termination_reason, recorded under its own token.

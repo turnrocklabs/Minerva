@@ -102,7 +102,7 @@ func peek(history_id: String) -> Entry:
 
 ## Remove and return the oldest ELIGIBLE pending entry, or null when the chat
 ## has nothing eligible queued. With `include_deferred` false, background
-## entries are passed over (they keep their place) and the oldest ordinary
+## and Sequential entries are passed over (they keep their place) and the oldest ordinary
 ## entry is taken instead — that is how a human's answer to a question card
 ## starts before a notification that arrived first.
 func pop_next(history_id: String, include_deferred: bool = true) -> Entry:
@@ -112,7 +112,7 @@ func pop_next(history_id: String, include_deferred: bool = true) -> Entry:
 	var index: int = -1
 	for i in range(queue.size()):
 		var candidate: Entry = queue[i]
-		if include_deferred or not candidate.deferred:
+		if include_deferred or (not candidate.deferred and candidate.mode != Mode.SEQUENTIAL):
 			index = i
 			break
 	if index == -1:
@@ -173,6 +173,25 @@ func clear(history_id: String) -> Array:
 	_pending.erase(history_id)
 	for entry: Entry in dropped:
 		_record_outcome(entry, Outcome.DROPPED)
+	return dropped
+
+
+## Project replacement invalidates the pending messages of every old history.
+func clear_all() -> Array:
+	var dropped: Array = []
+	for history_id: String in _pending.keys():
+		dropped.append_array(clear(history_id))
+	return dropped
+
+
+## Closing a chat drops only the remaining lines of Sequential sends.
+func clear_sequential(history_id: String) -> Array[Entry]:
+	var dropped: Array[Entry] = []
+	var pending: Array = _pending.get(history_id, [])
+	for entry: Entry in pending.duplicate():
+		if entry.mode == Mode.SEQUENTIAL:
+			remove(entry)
+			dropped.append(entry)
 	return dropped
 
 
