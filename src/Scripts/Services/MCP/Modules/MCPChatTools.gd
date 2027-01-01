@@ -655,10 +655,11 @@ func _set_chat_model(args: Dictionary) -> Dictionary:
 	if chat_id.is_empty():
 		return MCPToolUtils.error("chat_id is required")
 
-	var history := MCPToolUtils.find_chat_by_id(chat_id) as ChatHistory
-	if not history:
+	var chat_index := MCPToolUtils.find_chat_tab_index(chat_id)
+	if chat_index < 0:
 		return MCPToolUtils.error("Chat not found: %s" % chat_id)
 
+	var history: ChatHistory = SingletonObject.ChatList[chat_index]
 	if history.PassthroughMode:
 		return MCPToolUtils.error("Chat %s is a passthrough chat — its provider is locked to its bound terminal and cannot be changed" % chat_id)
 

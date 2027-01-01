@@ -1223,13 +1223,6 @@ func _resume_core_jobs(history: ChatHistory) -> void:
 		if not history.provider is CoreProvider:
 			continue
 		var token: int = _begin_chat_turn(history)
-		var user: ChatHistoryItem = null
-		for earlier: ChatHistoryItem in history.HistoryItemList:
-			if earlier == item:
-				break
-			if earlier.Role == ChatHistoryItem.ChatRole.USER:
-				user = earlier
-		_turn_report(history, token).submitted_user = user
 		history.provider.chat_id = history.HistoryId
 		var response: BotResponse = await _generate_core_job(history, history.provider, [], {}, item)
 		_record_reply_cost(SingletonObject.cost_tracker, response, history.HistoryId)
@@ -1249,12 +1242,19 @@ func _resume_core_jobs(history: ChatHistory) -> void:
 			item.rendered_node.loading = false
 			item.rendered_node.loading_append = false
 			item.rendered_node.render()
-		if history.AgentModeEnabled and response.error.is_empty() and response.has_tool_calls() and user != null:
-			if history.provider.has_method("set_tools"):
-				var tools: Array[Dictionary] = SingletonObject.get_mcp_manager().get_tools_for_chat(history)
-				history.provider.set_tools(tools)
-			_configure_tool_memory_manager(history)
-			await handle_tool_calls(history, response.tool_calls, 0, item, user, null, token)
+		if history.AgentModeEnabled and response.error.is_empty() and response.has_tool_calls():
+			var user: ChatHistoryItem = null
+			for earlier: ChatHistoryItem in history.HistoryItemList:
+				if earlier == item:
+					break
+				if earlier.Role == ChatHistoryItem.ChatRole.USER:
+					user = earlier
+			if user != null:
+				if history.provider.has_method("set_tools"):
+					var tools: Array[Dictionary] = SingletonObject.get_mcp_manager().get_tools_for_chat(history)
+					history.provider.set_tools(tools)
+				_configure_tool_memory_manager(history)
+				await handle_tool_calls(history, response.tool_calls, 0, item, user, null, token)
 		_release_chat_turn(history, token)
 
 
@@ -7009,7 +7009,7 @@ func _on_audio_stop_1_pressed() -> void:
 		if report != null:
 			# The provider may settle synchronously and consume the report during Stop.
 			var pending_item := report.pending_core_item
-			if report.submitted_user != null and (report.left_view_owned or pending_item != null):
+			if report.left_view_owned and report.submitted_user != null:
 				report.submitted_user.RequestCancelled = true
 			if pending_item != null:
 				pending_item.RequestCancelled = true
