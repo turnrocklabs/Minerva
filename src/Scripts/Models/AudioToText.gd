@@ -85,8 +85,15 @@ var _web_ptt_gateway: VoiceGatewayClient
 var _web_ptt_error: String = ""
 
 
+func is_recording() -> bool:
+	if not effect is AudioEffectRecord:
+		return false
+	var recorder: AudioEffectRecord = effect
+	return recorder.is_recording_active()
+
+
 func has_pending_dictation() -> bool:
-	return (effect != null and effect.is_recording_active()) \
+	return is_recording() \
 		or ptt_state in [PTTState.LISTENING, PTTState.TRANSCRIBING] \
 		or _web_ptt_completion.is_valid()
 

@@ -482,7 +482,8 @@ func deserialize_project(data: Dictionary) -> int:
 	var saved_chat_tab: Variant = data.get("active_chatindex", 0)
 	if SingletonObject.Chats and (saved_chat_tab is int or saved_chat_tab is float):
 		if saved_chat_tab >= 0 and saved_chat_tab < SingletonObject.Chats.get_tab_count():
-			SingletonObject.Chats.current_tab = int(saved_chat_tab)
+			var current_chat_tab: int = saved_chat_tab
+			SingletonObject.Chats.current_tab = current_chat_tab
 
 	# Restore notes pane tab
 	var current_notes_history_tab = data.get("active_notes_history_index", 0)

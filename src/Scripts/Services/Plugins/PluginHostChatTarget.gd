@@ -44,7 +44,8 @@ var _view_context: Dictionary[String, Dictionary] = {}
 
 
 func view_context(plugin_id: String, view_id: String) -> String:
-	return _view_context.get(plugin_id, {}).get(view_id, "")
+	var views: Dictionary = _view_context.get(plugin_id, {})
+	return views.get(view_id, "")
 
 
 func _set_view_context(plugin_id: String, args: Dictionary) -> Dictionary:
@@ -54,10 +55,15 @@ func _set_view_context(plugin_id: String, args: Dictionary) -> Dictionary:
 	var text: String = args.text
 	if text.to_utf8_buffer().size() > MAX_VIEW_CONTEXT_BYTES:
 		return PluginErrors.schema_validation_failed(plugin_id, "Left-view context exceeds 8 KiB")
-	var definition: PluginDefinition = SingletonObject.plugin_manager.get_db().get_by_id(plugin_id)
+	var manager: PluginManager = SingletonObject.plugin_manager
+	if manager == null:
+		return PluginErrors.schema_validation_failed(plugin_id, "Choose a left view declared by your plugin")
+	var database: PluginDB = manager.get_db()
+	var definition: PluginDefinition = database.get_by_id(plugin_id)
 	if definition != null:
 		for panel: Dictionary in definition.ui_panels:
-			if panel.get("left_view", {}).get("id") != view_id:
+			var view: Dictionary = panel.get("left_view", {})
+			if view.get("id") != view_id:
 				continue
 			var views: Dictionary = _view_context.get_or_add(plugin_id, {})
 			if text.is_empty():

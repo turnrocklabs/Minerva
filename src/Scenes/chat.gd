@@ -66,7 +66,8 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if _view_manager == null and SingletonObject.plugin_manager != null:
 		_view_manager = SingletonObject.plugin_manager
-		_view_manager.get_db().plugins_changed.connect(_refresh_left_views)
+		var database: PluginDB = _view_manager.get_db()
+		database.plugins_changed.connect(_refresh_left_views)
 		_view_manager.plugin_state_changed.connect(_left_plugin_state_changed)
 		_view_manager.plugin_status_changed.connect(_check_left_generation)
 		_refresh_left_views()
@@ -87,19 +88,22 @@ func _defer_left_view_update() -> void:
 func _refresh_left_views() -> void:
 	var previous := _left_views.duplicate()
 	_left_views.clear()
-	for definition: PluginDefinition in _view_manager.get_db().get_all():
+	var database: PluginDB = _view_manager.get_db()
+	for definition: PluginDefinition in database.get_all():
 		if definition.state not in [PluginDefinition.State.INSTALLED, PluginDefinition.State.STARTING, PluginDefinition.State.RUNNING]:
 			continue
 		for panel: Dictionary in definition.ui_panels:
 			if panel.has("left_view"):
 				var view: Dictionary = panel.left_view
-				_left_views[definition.id.path_join(view.id)] = {
+				var view_id: String = view.id
+				_left_views[definition.id.path_join(view_id)] = {
 					"plugin": definition.id, "panel": panel.name,
 					"id": view.id, "label": view.label, "prompt": view.prompt,
 					"definition": definition,
 				}
 	for key: String in _left_mounts.keys():
-		if not _left_views.has(key) or _left_views[key].definition != previous.get(key, {}).get("definition"):
+		var previous_view: Dictionary = previous.get(key, {})
+		if not _left_views.has(key) or _left_views[key].definition != previous_view.get("definition"):
 			_remember_retired_chat(key.get_slice("/", 0))
 			_unmount_left_view(key)
 	if _left_mounts.is_empty():
@@ -134,9 +138,11 @@ func _check_left_generation(plugin_id: String) -> void:
 	_checking_left_generation = true
 	for key: String in _left_mounts.keys():
 		if key.begins_with(plugin_id + "/"):
-			var generation := _view_manager.resolve_scene_generation(plugin_id, _left_views[key].panel)
+			var panel_name: String = _left_views[key].panel
+			var generation := _view_manager.resolve_scene_generation(plugin_id, panel_name)
+			var directory: String = generation.get("directory", "")
 			var mount: Control = _left_mounts[key]
-			if generation.get("ok", false) and not mount.scene_file_path.begins_with(generation.directory + "/"):
+			if generation.get("ok", false) and not mount.scene_file_path.begins_with(directory + "/"):
 				_retire_left_plugin(plugin_id)
 				break
 	_checking_left_generation = false
@@ -208,10 +214,12 @@ func _sync_left_view() -> void:
 	_left_panel.visible = _left_views.has(key)
 	if _left_panel.visible and not _left_mounts.has(key):
 		var view: Dictionary = _left_views[key]
+		var plugin_id: String = view.plugin
+		var panel_name: String = view.panel
 		_left_mounts[key] = PluginScenePanelHost.instantiate_into(
-			_left_panel, view.plugin, view.panel, null, "left:" + key)
+			_left_panel, plugin_id, panel_name, null, "left:" + key)
 		if view.definition.state == PluginDefinition.State.INSTALLED:
-			var started := await _view_manager.start_plugin(view.plugin)
+			var started := await _view_manager.start_plugin(plugin_id)
 			if started.has("error"):
 				push_warning("Could not start '%s' for its chat view: %s" % [view.plugin, started.error])
 
@@ -245,7 +253,11 @@ func choose_left_view(key: String, from_tool: bool = false) -> Dictionary:
 					return {"error": "More than one chat is linked to " + view.label}
 				history = candidate
 		if history == null:
-			history = pane.create_view_chat(view.label, view.plugin, view.id, view.prompt)
+			var label: String = view.label
+			var plugin_id: String = view.plugin
+			var view_id: String = view.id
+			var prompt: String = view.prompt
+			history = pane.create_view_chat(label, plugin_id, view_id, prompt)
 		_retired_history = null
 		if history.Archived:
 			pane.set_show_archived(true)

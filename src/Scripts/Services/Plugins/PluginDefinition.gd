@@ -1075,16 +1075,18 @@ static func _parse_panel_entry(panel: Dictionary, ipc_allowlist: Array[String]) 
 	}
 
 	if panel.has("left_view"):
-		var left_view: Variant = panel.left_view
-		if kind != "godot_scene" or not left_view is Dictionary:
+		if kind != "godot_scene" or not panel.left_view is Dictionary:
 			return {"error": "panel_left_view_invalid", "detail": {"name": panel_name}}
-		var id: Variant = left_view.get("id")
-		var label: Variant = left_view.get("label")
-		var prompt: Variant = left_view.get("prompt", "")
-		if not id is String or not id.is_valid_identifier() or not label is String \
-				or label.strip_edges().is_empty() or not prompt is String:
+		var left_view: Dictionary = panel.left_view
+		if not left_view.get("id") is String or not left_view.get("label") is String \
+				or not left_view.get("prompt", "") is String:
 			return {"error": "panel_left_view_invalid", "detail": {"name": panel_name}}
-		result["left_view"] = {"id": id, "label": label.strip_edges(), "prompt": prompt}
+		var view_id: String = left_view.id
+		var label: String = left_view.label
+		label = label.strip_edges()
+		if not view_id.is_valid_identifier() or label.is_empty():
+			return {"error": "panel_left_view_invalid", "detail": {"name": panel_name}}
+		result["left_view"] = {"id": view_id, "label": label, "prompt": left_view.get("prompt", "")}
 
 	if kind == "godot_scene":
 		# entry_scene required

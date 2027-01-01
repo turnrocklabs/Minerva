@@ -38,7 +38,8 @@ func get_tool_names() -> Array[String]:
 
 
 func register_tools() -> void:
-	server._register_tool("minerva_left_pane_view",
+	var tool_server: MinervaMCPServer = server
+	tool_server._register_tool("minerva_left_pane_view",
 		"Read the active left-pane view and available views, or select one by ID.",
 		{"type": "object", "properties": {
 			"view": {"type": "string", "description": "View ID to select. Omit to read the current view."},
@@ -499,7 +500,8 @@ func handle(tool_name: String, arguments: Dictionary) -> Dictionary:
 			if arguments.has("view"):
 				if not arguments.view is String:
 					return MCPToolUtils.error("The view ID must be text.")
-				return chat.choose_left_view(arguments.view, true)
+				var view_id: String = arguments.view
+				return chat.choose_left_view(view_id, true)
 			return {"view": chat.get_left_view(), "plugin_views": chat.get_plugin_left_views(),
 				"built_in_views": ["chat", "autocoder", "hidden"]}
 		"minerva_get_chat_history":
@@ -808,7 +810,7 @@ func _set_system_prompt(args: Dictionary) -> Dictionary:
 	if chat_id.is_empty():
 		return MCPToolUtils.error("chat_id is required")
 
-	var history = MCPToolUtils.find_chat_by_id(chat_id)
+	var history: ServiceHistory = MCPToolUtils.find_chat_by_id(chat_id)
 	if not history:
 		return MCPToolUtils.error("Chat not found: %s" % chat_id)
 

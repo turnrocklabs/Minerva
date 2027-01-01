@@ -1995,27 +1995,23 @@ func create_view_chat(label: String, plugin_id: String = "", view_id: String = "
 
 
 func _copy_newest_chat_model(chats: Array[ChatHistory]) -> BaseProvider:
-	var selected_model: BaseProvider
-	var selected_time := -1.0
 	for index in range(chats.size() - 1, -1, -1):
 		var chat_history := chats[index]
 		var model := chat_history.provider
-		if chat_history.Deleted or chat_history.ChatCreatedAt <= selected_time or model == null \
+		if chat_history.Deleted or model == null \
 				or model is PluginProvider or model is HumanProvider or not ModelResolver.unavailable_message(model).is_empty():
 			continue
 		var selection := ModelResolver.copy_selection(model)
 		if selection.success:
-			if selected_model != null:
-				selected_model.free()
-			selected_model = selection.provider
-			selected_time = chat_history.ChatCreatedAt
-	return selected_model
+			return selection.provider
+	return null
 
 
 func left_view_switch_blocker() -> String:
 	if not get_user_input_text().is_empty():
 		return "The composer has unsent text."
-	if (is_instance_valid(SingletonObject.AtT) and SingletonObject.AtT.has_pending_dictation()) \
+	var capture: AudioToTexts = SingletonObject.AtT
+	if (capture != null and capture.has_pending_dictation()) \
 			or (_voice_gateway != null and _voice_gateway.has_pending_dictation()) \
 			or not _gateway_transcriptions.is_empty() or not _voice_utterance_queue.is_empty():
 		return "Dictation is still in progress."
@@ -2025,11 +2021,11 @@ func left_view_switch_blocker() -> String:
 		return "Plugin dictation is still in progress."
 	var history := current_chat()
 	var history_id: String = history.HistoryId if history != null else ""
-	for container: NotesContainer in [SingletonObject.notes_container, SingletonObject.drawer_notes_container]:
-		if container == null:
+	for note_tabs: NotesContainer in [SingletonObject.notes_container, SingletonObject.drawer_notes_container]:
+		if note_tabs == null:
 			continue
-		for index in container.get_tab_count():
-			for note: Note in container.get_notes(index):
+		for index in note_tabs.get_tab_count():
+			for note: Note in note_tabs.get_notes(index):
 				if note.enabled and not note.file.is_empty() and note.is_linked_to_chat(history_id):
 					return "The composer has files waiting to be sent."
 	for proxy: Note.Proxy in SingletonObject.detached_note_proxies:
@@ -6093,14 +6089,15 @@ func _on_token_estimation_timer_timeout():
 	update_token_estimation()
 
 func _on_btn_microphone_pressed():
-	var err := start_chat_ptt(%AudioStop1)
+	var stop_button: BaseButton = %AudioStop1
+	var err := start_chat_ptt(stop_button)
 	if err != OK:
 		push_warning("ChatPane PTT failed: %s" % error_string(err))
 
 
 func start_chat_ptt(stop_button: BaseButton = null) -> int:
 	var capture := SingletonObject.AtT
-	if capture.effect == null or not capture.effect.is_recording_active():
+	if not capture.is_recording():
 		var blocker := foreground_chat_blocker()
 		if not blocker.is_empty():
 			SingletonObject.create_toast_notification(blocker, ToastNotification.Type.WARNING)

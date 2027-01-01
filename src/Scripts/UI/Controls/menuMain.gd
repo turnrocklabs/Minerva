@@ -543,20 +543,22 @@ func _setup_chats_submenu() -> void:
 
 func _refresh_chats_submenu(menu: PopupMenu) -> void:
 	var chat: Chat = SingletonObject.chat
-	var active: String = chat.get_left_view() if chat != null else ""
+	var active_view: String = chat.get_left_view() if chat != null else ""
 	var entries: Array[Dictionary] = [{"id": "chat", "label": "Chat"}, {"id": "autocoder", "label": "Autocoder"}]
 	if chat != null:
 		entries.append_array(chat.get_plugin_left_views())
 	menu.clear()
 	for entry: Dictionary in entries:
-		menu.add_radio_check_item(entry.label)
+		var label: String = entry.label
+		var view_id: String = entry.id
+		menu.add_radio_check_item(label)
 		var index: int = menu.item_count - 1
-		menu.set_item_metadata(index, entry.id)
-		menu.set_item_checked(index, active == entry.id)
+		menu.set_item_metadata(index, view_id)
+		menu.set_item_checked(index, active_view == view_id)
 	menu.add_separator()
 	menu.add_radio_check_item("Hide Pane")
 	menu.set_item_metadata(menu.item_count - 1, "hidden")
-	menu.set_item_checked(menu.item_count - 1, active == "hidden")
+	menu.set_item_checked(menu.item_count - 1, active_view == "hidden")
 
 
 func _on_chats_submenu_id_pressed(id: int) -> void:
@@ -566,7 +568,8 @@ func _on_chats_submenu_id_pressed(id: int) -> void:
 	var menu: PopupMenu = view.get_node("ChatsSubmenu")
 	var result := chat.choose_left_view(str(menu.get_item_metadata(menu.get_item_index(id))))
 	if result.has("error"):
-		SingletonObject.create_toast_notification(result.error, ToastNotification.Type.WARNING)
+		var message: String = result.error
+		SingletonObject.create_toast_notification(message, ToastNotification.Type.WARNING)
 
 
 func _nudge_pull_all() -> void:

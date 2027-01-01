@@ -45,6 +45,10 @@ var submitted := PackedByteArray()
 func _ready() -> void:
 	pass
 
+func is_recording() -> bool:
+	var recorder: CaptureEffect = effect
+	return recorder != null and recorder.is_recording_active()
+
 func _start_mic() -> void:
 	pass
 
