@@ -206,11 +206,15 @@ func _check_known_voice(voice: String, backend: String, voice_name: String = "")
 	return VoiceSelection.resolve(voices, voice_name, voice, backend)
 
 func synthesize_result(text: String, voice: String = "", backend: String = "kokoro", operation: VoiceOperation = null,
-		voice_name: String = "", word_timings: bool = false) -> Dictionary:
+		voice_name: String = "", word_timings: bool = false, style: String = "",
+		pronunciation: SpeechPronunciation = null) -> Dictionary:
 	var selection := _check_known_voice(voice, backend, voice_name)
 	if not selection.success:
 		return selection
-	var data := {"text": text, "backend": backend}
+	var spoken := _spoken_text(text, pronunciation)
+	if not style.is_empty():
+		spoken = "<speak><s style=\"%s\">%s</s></speak>" % [style, spoken.xml_escape()]
+	var data := {"text": spoken, "backend": backend}
 	var selector: String = voice_name if not voice_name.is_empty() else voice
 	if not selector.is_empty():
 		data["voice_id"] = selector
@@ -357,10 +361,20 @@ func transcribe_auto(audio_wav: PackedByteArray, voice_config: VoiceConfig) -> S
 	var result := await transcribe_auto_result(audio_wav, voice_config)
 	return result.get("text", "")
 
-func synthesize_auto_result(text: String, voice_config: VoiceConfig, operation: VoiceOperation = null) -> Dictionary:
+
+func _spoken_text(text: String, pronunciation: SpeechPronunciation = null) -> String:
+	if pronunciation == null:
+		var preferences: PreferencesPopup = SingletonObject.preferences_popup
+		if is_instance_valid(preferences):
+			pronunciation = preferences.saved_name_pronunciation()
+	return text if pronunciation == null else pronunciation.spoken(text)
+
+func synthesize_auto_result(text: String, voice_config: VoiceConfig, operation: VoiceOperation = null,
+		pronunciation: SpeechPronunciation = null) -> Dictionary:
 	if voice_config.tts_provider != VoiceConfig.TTSProvider.VOICE_SERVICE:
 		return failure("voice_disabled", "Speech synthesis is disabled.")
-	return await synthesize_result(text, voice_config.voice_id, voice_config.tts_backend, operation, voice_config.voice_name)
+	return await synthesize_result(text, voice_config.voice_id, voice_config.tts_backend, operation,
+		voice_config.voice_name, false, "", pronunciation)
 
 func synthesize_auto_playback_result(text: String, voice_config: VoiceConfig, operation: SpeechOperation, player: AudioStreamPlayer) -> Dictionary:
 	var admission := VoiceFeature.admit(operation)
@@ -394,7 +408,7 @@ func synthesize_auto_playback_result(text: String, voice_config: VoiceConfig, op
 		_tts_sequence += 1
 		_log_tts("tts-%d" % _tts_sequence, "not_advertised", Time.get_ticks_msec(), voice_config.tts_backend, "oneshot")
 		return await _play_one_shot(text, voice, voice_config.tts_backend, operation, player, voice_config.tts_volume)
-	var data := {"text": text, "voice_id": voice, "backend": voice_config.tts_backend}
+	var data := {"text": _spoken_text(text), "voice_id": voice, "backend": voice_config.tts_backend}
 	var request: TTSStreamRequest = Core.prepare_audio_stream(service, action, 120.0)
 	_tts_sequence += 1
 	var diagnostic_id := "tts-%d" % _tts_sequence

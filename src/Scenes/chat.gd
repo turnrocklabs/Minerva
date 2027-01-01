@@ -359,22 +359,20 @@ func left_view_speech(plugin_id: String, panel_key: String, args: Dictionary) ->
 	var voice: String = args.voice
 	var backend: String = args.backend
 	var style: String = str(args.get("style", ""))
-	if not style.is_empty():
-		if not style.is_valid_identifier():
-			return PluginErrors.schema_validation_failed(plugin_id, "Speech style must be a single name.")
-		text = "<speak><s style=\"%s\">%s</s></speak>" % [style, text.xml_escape()]
+	if not style.is_empty() and not style.is_valid_identifier():
+		return PluginErrors.schema_validation_failed(plugin_id, "Speech style must be a single name.")
 	cancel_left_view_speech()
 	pane.cancel_tts()
 	var operation := SpeechOperation.new()
 	_left_voice = operation
 	operation.finished.connect(_left_speech_finished.bind(history, operation), CONNECT_ONE_SHOT)
 	pane._update_stop_button()
-	_play_left_view_speech(history, pane, operation, text, voice, backend)
+	_play_left_view_speech(history, pane, operation, text, voice, backend, style)
 	return PluginErrors.success({})
 
 
 func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: SpeechOperation,
-		text: String, voice: String, backend: String) -> void:
+		text: String, voice: String, backend: String, style: String = "") -> void:
 	var voice_client: VoiceServiceClient = SingletonObject.get_voice_client()
 	var listed := await voice_client.list_voices_result(backend, operation)
 	if not operation.can_start():
@@ -389,7 +387,7 @@ func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: Spe
 		return
 	var selected: Dictionary = chosen.voice
 	var voice_id: String = selected.id
-	var spoken := await voice_client.synthesize_result(text, voice_id, backend, operation, "", true)
+	var spoken := await voice_client.synthesize_result(text, voice_id, backend, operation, "", true, style)
 	if not operation.can_start():
 		return
 	if not spoken.get("success", false):
@@ -409,15 +407,17 @@ func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: Spe
 
 
 func _track_left_speech(history: ChatHistory, operation: SpeechOperation, seconds: float, timings: Dictionary) -> void:
+	if not is_inside_tree():
+		return
 	var started_at := Time.get_ticks_msec()
 	_notify_left_view_chat(history, {"kind": "speech_started", "seconds": seconds, "timings": timings})
 	var heard := 0.0
-	while operation.can_start():
-		var position := operation.audible_position()
-		var estimated := position < 0.0
+	while operation.can_start() and is_inside_tree():
+		var reported_seconds := operation.audible_position()
+		var estimated := reported_seconds < 0.0
 		if estimated:
-			position = float(Time.get_ticks_msec() - started_at) / 1000.0
-		heard = clampf(position, heard, seconds)
+			reported_seconds = float(Time.get_ticks_msec() - started_at) / 1000.0
+		heard = clampf(reported_seconds, heard, seconds)
 		_notify_left_view_chat(history, {"kind": "speech_position", "seconds": heard,
 			"paused": operation.is_playback_paused(), "estimated": estimated})
 		await get_tree().create_timer(1.0 / 30.0).timeout

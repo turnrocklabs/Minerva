@@ -80,7 +80,13 @@ const AUTH_PRESET_CUSTOM_IDX = 2 # Index of the "Custom" option in the OptionBut
 	SingletonObject.API_PROVIDER.CHATGPT: %ChatGPTCheckButton,
 }
 
-var config_file = ConfigFile.new()
+
+@onready var _first_pronunciation: LineEdit = %leFirstPronunciation
+@onready var _last_pronunciation: LineEdit = %leLastPronunciation
+@onready var _name_speech_status: Label = %NameSpeechStatus
+@onready var _hear_name: Button = %HearName
+
+var config_file := ConfigFile.new()
 var _staged_verbose_logging := false
 
 
@@ -197,6 +203,10 @@ func set_field_values():
 	_fields["first_name"].text = config_file.get_value("USER", "first_name", "Not")
 	_fields["last_name"].text = config_file.get_value("USER", "last_name", "Available")
 
+	_first_pronunciation.text = str(config_file.get_value("USER", "first_pronunciation", ""))
+	_last_pronunciation.text = str(config_file.get_value("USER", "last_pronunciation", ""))
+	_name_speech_status.hide()
+
 	_fields["google_vertex"].text = config_file.get_value("API KEYS", "google_vertex", "")
 	_fields["anthropic"].text = config_file.get_value("API KEYS", "anthropic", "")
 	_fields["openai"].text = config_file.get_value("API KEYS", "openai", "")
@@ -255,6 +265,12 @@ func _refresh_graphics_preference() -> void:
 
 
 func _on_btn_save_prefs_pressed():
+	var pronunciation := _draft_name_pronunciation()
+	if not pronunciation.problem.is_empty():
+		var tabs: TabContainer = $MarginContainer/VBoxContainer/TabContainer
+		tabs.current_tab = 0
+		_show_name_speech_status(pronunciation.problem)
+		return
 	if not await _confirm_voice_deactivation():
 		return
 	_apply_staged_verbose_logging()
@@ -268,6 +284,9 @@ func _save_confirmed_preferences() -> void:
 		SingletonObject.save_to_config_file("Graphics", "open_images_in_graphics", preference.button_pressed)
 	config_file.set_value("USER", "first_name", _fields["first_name"].text)
 	config_file.set_value("USER", "last_name", _fields["last_name"].text)
+
+	config_file.set_value("USER", "first_pronunciation", _first_pronunciation.text.strip_edges())
+	config_file.set_value("USER", "last_pronunciation", _last_pronunciation.text.strip_edges())
 
 	config_file.set_value("API KEYS", "google_vertex", _fields["google_vertex"].text)
 	config_file.set_value("API KEYS", "anthropic", _fields["anthropic"].text)
@@ -3642,65 +3661,87 @@ func _show_voice_inventory(cfg: VoiceConfig) -> void:
 		_voice_status_label.text += "; %s" % selection.error_message
 
 
+func saved_name_pronunciation() -> SpeechPronunciation:
+	return SpeechPronunciation.from_account(str(config_file.get_value("USER", "first_name", "")),
+		str(config_file.get_value("USER", "first_pronunciation", "")),
+		str(config_file.get_value("USER", "last_name", "")),
+		str(config_file.get_value("USER", "last_pronunciation", "")))
+
+
+func _draft_name_pronunciation() -> SpeechPronunciation:
+	var first: LineEdit = %leFirstName
+	var last: LineEdit = %leLastName
+	return SpeechPronunciation.from_account(first.text, _first_pronunciation.text, last.text, _last_pronunciation.text)
+
+
+func _show_name_speech_status(message: String) -> void:
+	_name_speech_status.text = message
+	_name_speech_status.show()
+
+
+func _on_hear_name_pressed() -> void:
+	var pronunciation := _draft_name_pronunciation()
+	if not pronunciation.problem.is_empty():
+		_show_name_speech_status(pronunciation.problem)
+		return
+	var first: LineEdit = %leFirstName
+	var last: LineEdit = %leLastName
+	var name_to_read := (first.text.strip_edges() + " " + last.text.strip_edges()).strip_edges()
+	if name_to_read.is_empty():
+		_show_name_speech_status("Enter a name to hear it.")
+		return
+	_name_speech_status.show()
+	_preview_voice_text(name_to_read, _name_speech_status, _hear_name, pronunciation)
+
+
 func _on_voice_preview_pressed() -> void:
+	_preview_voice_text("Hello! This is a preview of the selected voice.", _voice_status_label, _voice_preview_btn)
+
+
+func _preview_voice_text(text: String, status: Label, button: Button, pronunciation: SpeechPronunciation = null) -> void:
 	_cancel_voice_preview()
 	var cfg := SingletonObject.get_voice_config()
 	if cfg.voice_id.is_empty() and cfg.voice_name.is_empty():
-		_voice_status_label.text = "Select a voice first"
+		status.text = "Select a voice first."
 		return
-
 	if not Core.client._connected:
-		_voice_status_label.text = "Core not connected — cannot preview"
+		status.text = "Connect to Core to hear the preview."
 		return
 
-	_voice_preview_btn.disabled = true
-	_voice_preview_btn.text = "Playing..."
-	_voice_status_label.text = "Generating preview..."
-
+	var button_text := button.text
+	button.disabled = true
+	button.text = "Playing…"
+	status.text = "Generating preview…"
 	var client := SingletonObject.get_voice_client()
 	var operation := VoiceOperation.new()
 	_voice_preview_operation = operation
-	var outcome := await client.synthesize_auto_result(
-		"Hello! This is a preview of the selected voice.",
-		cfg,
-		operation
-	)
+	var outcome := await client.synthesize_auto_result(text, cfg, operation, pronunciation)
+	button.disabled = false
+	button.text = button_text
 	if _voice_preview_operation != operation:
 		return
 	_voice_preview_operation = null
-
 	if not outcome.success:
-		_voice_status_label.text = "Preview failed: %s" % outcome.error_message
-		_voice_preview_btn.disabled = false
-		_voice_preview_btn.text = "Preview"
+		status.text = str(outcome.error_message)
 		return
-
 	var wav_data: PackedByteArray = outcome.audio
-	# Play the WAV audio
-	print("[Preview] WAV data: %d bytes, header: %s" % [wav_data.size(), wav_data.slice(0, 4).get_string_from_ascii()])
 	var stream := VoiceServiceClient.decode_audio(wav_data)
 	if stream == null:
-		_voice_status_label.text = "Preview failed: audio could not be decoded"
-		_voice_preview_btn.disabled = false
-		_voice_preview_btn.text = "Preview"
+		status.text = "The preview audio could not be decoded."
 		return
-	print("[Preview] Stream: rate=%d, stereo=%s, format=%d, data=%d bytes" % [stream.mix_rate, stream.stereo, stream.format, stream.data.size()])
-
 	var player := AudioStreamPlayer.new()
 	_voice_preview_player = player
 	player.stream = stream
 	player.volume_db = linear_to_db(cfg.tts_volume)
 	add_child(player)
-	player.play()
-	player.finished.connect(func():
+	player.finished.connect(func() -> void:
 		if _voice_preview_player == player:
 			_voice_preview_player = null
+			status.text = ""
 		player.queue_free()
 	)
-
-	_voice_status_label.text = "Playing preview..."
-	_voice_preview_btn.disabled = false
-	_voice_preview_btn.text = "Preview"
+	player.play()
+	status.text = "Playing preview…"
 
 
 func _cancel_voice_preview() -> void:
