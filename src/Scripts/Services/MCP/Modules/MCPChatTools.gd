@@ -497,6 +497,8 @@ func handle(tool_name: String, arguments: Dictionary) -> Dictionary:
 			if chat == null:
 				return MCPToolUtils.error("Left pane unavailable")
 			if arguments.has("view"):
+				if not arguments.view is String:
+					return MCPToolUtils.error("The view ID must be text.")
 				return chat.choose_left_view(arguments.view, true)
 			return {"view": chat.get_left_view(), "plugin_views": chat.get_plugin_left_views(),
 				"built_in_views": ["chat", "autocoder", "hidden"]}

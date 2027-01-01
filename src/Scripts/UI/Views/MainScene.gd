@@ -284,7 +284,6 @@ func _input(event) -> void:
 
 
 var _ledger_popup: PopupMenu
-var _showing_archived: bool = false
 
 func _on_btn_ledger_pressed() -> void:
 	if not _ledger_popup:
@@ -302,7 +301,8 @@ func _on_btn_ledger_pressed() -> void:
 			var history: ServiceHistory = SingletonObject.ChatList[idx]
 			var archive_idx = _ledger_popup.get_item_index(1)
 			_ledger_popup.set_item_text(archive_idx, "Restore Chat" if history.Archived else "Archive Chat")
-	_ledger_popup.set_item_checked(_ledger_popup.get_item_index(2), _showing_archived)
+	_ledger_popup.set_item_checked(_ledger_popup.get_item_index(2),
+		SingletonObject.Chats != null and SingletonObject.Chats.is_showing_archived())
 	_ledger_popup.popup(Rect2i(get_viewport().get_mouse_position(), Vector2i.ZERO))
 
 
@@ -315,9 +315,8 @@ func _on_ledger_menu_selected(id: int) -> void:
 			if SingletonObject.Chats:
 				SingletonObject.Chats.archive_current_chat()
 		2:  # Show Archived toggle
-			_showing_archived = not _showing_archived
 			if SingletonObject.Chats:
-				SingletonObject.Chats.set_show_archived(_showing_archived)
+				SingletonObject.Chats.set_show_archived(not SingletonObject.Chats.is_showing_archived())
 
 
 @onready var bottom_drawer_control: DrawerNotesManager = %BottomDrawerControl

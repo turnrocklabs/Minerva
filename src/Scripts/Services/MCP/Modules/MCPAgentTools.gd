@@ -909,6 +909,9 @@ func _spawn_worker(args: Dictionary, context: ExecutionContext) -> Dictionary:
 	if parent_resolution.has("error"):
 		return MCPToolUtils.error(parent_resolution["error"])
 	var parent_chat_id: String = parent_resolution["parent_chat_id"]
+	var parent: ServiceHistory = MCPToolUtils.find_chat_by_id(parent_chat_id)
+	if parent != null and not parent.LeftViewPluginId.is_empty() and not parent.LeftViewId.is_empty():
+		return MCPToolUtils.error("A linked plugin chat cannot supervise a worker.")
 
 	# 2b. Check budget before spawning
 	var over_budget := _worker_budget_refusal(parent_chat_id)

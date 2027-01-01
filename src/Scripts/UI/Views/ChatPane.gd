@@ -3624,7 +3624,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			# Every call still receives a result; later rounds pass through the
 			# recovery seam before any manager dispatch.
 			var call_hash: String = (tool_name + JSON.stringify(tool_args)).sha256_text()
-			if _batch_cache.has(call_hash):
+			var reusable: bool = tool_name != "minerva_left_pane_view"
+			if reusable and _batch_cache.has(call_hash):
 				result = _batch_cache[call_hash].duplicate()
 				result["_deduped"] = true
 				print("[Agent] Dedup: reusing result for %s" % tool_name)
@@ -3632,7 +3633,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 				result = await _execute_with_document_recovery(mcp_manager,
 					unsupported_guard, tool_name, tool_args, live_document_identity,
 					current_round, history.HistoryId, history, _turn_report(history, turn_token))
-				_batch_cache[call_hash] = result
+				if reusable:
+					_batch_cache[call_hash] = result
 
 		print("[Agent] Tool result: %s" % str(result).left(200))
 
@@ -4919,6 +4921,10 @@ func archive_current_chat() -> void:
 func set_show_archived(show_archived: bool) -> void:
 	_showing_archived = show_archived
 	_apply_archive_filter()
+
+
+func is_showing_archived() -> bool:
+	return _showing_archived
 
 
 #region Chat groups + tab filtering (DCR 01a017494904)

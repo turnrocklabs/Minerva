@@ -7,7 +7,6 @@ signal save_as_path_selected(path: String)
 
 var save_path: String
 var last_save_path: String
-var _opening_project := false
 var _quitting := false
 var _saving_project := false
 var _saving_before_quit := false
@@ -15,9 +14,9 @@ var _exit_during_save_dialog: ConfirmationDialog
 
 
 func _project_open_in_progress() -> bool:
-	if _opening_project:
+	if SingletonObject.project_opening:
 		SingletonObject.create_toast_notification("Wait for the project to finish opening.", ToastNotification.Type.WARNING)
-	return _opening_project
+	return SingletonObject.project_opening
 
 func _project_change_blocked() -> bool:
 	if _saving_project or _saving_before_quit:
@@ -624,7 +623,7 @@ func open_project_given_path(project_path: String) -> int:
 		push_error("Couldn't parse the project file at %s" % project_path)
 		return ERR_FILE_CORRUPT
 	var project_data: Dictionary = json
-	_opening_project = true
+	SingletonObject.project_opening = true
 	
 	# Clear existing content
 	for i in SingletonObject.notes_container.get_tab_count():
@@ -641,7 +640,7 @@ func open_project_given_path(project_path: String) -> int:
 
 	# Deserialize with error handling
 	var deserialize_result := await deserialize_project(project_data)
-	_opening_project = false
+	SingletonObject.project_opening = false
 	if deserialize_result != OK:
 		push_error("Error during project deserialization")
 		return deserialize_result

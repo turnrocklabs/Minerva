@@ -68,7 +68,6 @@ func _process(_delta: float) -> void:
 		_view_manager = SingletonObject.plugin_manager
 		_view_manager.get_db().plugins_changed.connect(_refresh_left_views)
 		_view_manager.plugin_state_changed.connect(_left_plugin_state_changed)
-		_view_manager.plugin_definition_changed.connect(_retire_left_plugin)
 		_view_manager.plugin_status_changed.connect(_check_left_generation)
 		_refresh_left_views()
 		set_process(false)
@@ -89,7 +88,7 @@ func _refresh_left_views() -> void:
 	var previous := _left_views.duplicate()
 	_left_views.clear()
 	for definition: PluginDefinition in _view_manager.get_db().get_all():
-		if definition.state not in [PluginDefinition.State.INSTALLED, PluginDefinition.State.RUNNING]:
+		if definition.state not in [PluginDefinition.State.INSTALLED, PluginDefinition.State.STARTING, PluginDefinition.State.RUNNING]:
 			continue
 		for panel: Dictionary in definition.ui_panels:
 			if panel.has("left_view"):
@@ -205,6 +204,8 @@ func _sync_left_view() -> void:
 
 
 func choose_left_view(key: String, from_tool: bool = false) -> Dictionary:
+	if SingletonObject.project_opening and _left_views.has(key):
+		return {"error": "Wait for the project to finish opening."}
 	if key == get_left_view():
 		return {"success": true, "view": key}
 	if key not in ["chat", "autocoder", "hidden"] and not _left_views.has(key):
@@ -214,9 +215,6 @@ func choose_left_view(key: String, from_tool: bool = false) -> Dictionary:
 		var reason: String = pane.left_view_switch_blocker()
 		if not reason.is_empty():
 			return {"error": reason}
-	var front := pane.current_chat()
-	if get_left_view() == "chat" and front != null:
-		_last_ordinary_chat_id = front.HistoryId
 	if key == "hidden":
 		SingletonObject.main_ui.set_chat_pane_visible(false)
 	elif key == "autocoder":
@@ -245,6 +243,8 @@ func choose_left_view(key: String, from_tool: bool = false) -> Dictionary:
 func _show_ordinary_chat(pane: ChatPane) -> void:
 	SingletonObject.main_ui.set_chat_pane_visible(true)
 	_switch_to_service_type(ServiceHistory.ServiceType.CHAT)
+	if not _left_views.has(get_left_view()):
+		return
 	var history: ChatHistory = pane.find_chat_by_id(_last_ordinary_chat_id) as ChatHistory
 	if history == null or history.Deleted or not _left_view_key(history).is_empty():
 		history = null

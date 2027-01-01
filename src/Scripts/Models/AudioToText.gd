@@ -582,6 +582,7 @@ func _on_ptt_stream_terminal(outcome: Dictionary, request) -> void:
 	var visible: Dictionary = SingletonObject.get_voice_client().normalize_stream_failure(outcome)
 	_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": visible.get("error_message", "Microphone streaming stopped.")})
 	stop_ptt()
+	_active_ptt_req = null
 	_complete_web_ptt("", _web_ptt_error)
 
 
@@ -660,6 +661,7 @@ func cancel_ptt_within(panel: Node) -> void:
 
 func _stop_capture() -> void:
 	_cancel_voice_transcription()
+	_active_ptt_req = null
 	stop_signal = true
 	if effect != null and effect.is_recording_active():
 		effect.set_recording_active(false)

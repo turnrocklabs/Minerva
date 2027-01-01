@@ -88,6 +88,7 @@ var config_file = ConfigFile.new()
 # Stable per-project identity (project_id + annotation_ref_seq) backing citeable
 # annotation refs (DCR 019e9f602391 P1). Initialized in _ready after config load.
 var project_identity: ProjectIdentity
+var project_opening: bool = false
 
 # In-memory edit journal backing the code-review diff (work item 019ea01719a2):
 # tracks agent + human edits per file via DocumentRegistry. Init in _ready.
