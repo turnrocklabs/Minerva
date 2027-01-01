@@ -44,6 +44,18 @@ func _last_id(client) -> String:
 
 func _left_view_named_speech(so, transport, config) -> void:
 	var view = load("res://Scenes/chat.gd").new()
+	var raw_timings := {"duration_ms": 300, "sample_rate": 24000, "words_available": true,
+		"raw_prompt": "Private hint", "cues": [{"start_ms": 0, "end_ms": 300,
+			"text": "Private hint", "style": "neutral", "words": [
+				{"w": "Private hint", "s": 20, "e": 240}, {"s": "Private hint", "e": 300}]}]}
+	var panel_timings: Dictionary = view._left_view_timings(raw_timings)
+	var panel_error: Dictionary = view._left_view_speech_outcome(
+		{"success": false, "error_code": "engine_failure", "error_message": "Could not read Private hint."})
+	check("left-view voice exposes numeric timings and safe errors only",
+		panel_timings == {"duration_ms": 300, "sample_rate": 24000, "words_available": true,
+			"cues": [{"start_ms": 0, "end_ms": 300, "words": [{"s": 20, "e": 240}]}]}
+		and panel_error == {"kind": "speech_ended", "cancelled": false,
+			"error": "Check the voice service and audio output."})
 	var pane = load("res://test/fixtures/voice_speech_pane.gd").new()
 	root.add_child(pane)
 	var player := AudioStreamPlayer.new()

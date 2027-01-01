@@ -33,10 +33,13 @@ class TurnReport:
 	var graphics_pictures: Array[Variant] = []
 	## The assistant reply this turn produced; null when it produced none.
 	var reply: ChatHistoryItem = null
+	var submitted_user: ChatHistoryItem = null
+	var left_view_owned: bool = false
 	## Set only by an explicit stop; it outranks everything else.
 	var outcome: String = ""
 	## This turn's termination_reason, recorded under its own token.
 	var termination: String = ""
+	var error: String = ""
 	## A Human-provider pseudo-turn or a refused send: no event at all.
 	var silent: bool = false
 	## Captured at submit and carried through the FIFO, never inferred from focus.

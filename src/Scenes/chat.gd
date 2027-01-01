@@ -226,12 +226,6 @@ func _sync_left_view() -> void:
 	for mounted_key: String in _left_mounts:
 		_left_mounts[mounted_key].visible = key == mounted_key
 	_left_panel.visible = _left_views.has(key)
-	_set_left_view_layout(_left_panel.visible)
-	var linked_history: ChatHistory = history if _left_panel.visible and not SingletonObject.project_opening else null
-	var history_changed := _left_display_history != linked_history
-	if history_changed:
-		cancel_left_view_speech()
-		_left_display_history = linked_history
 	var mounted := false
 	if _left_panel.visible and not _left_mounts.has(key):
 		var view: Dictionary = _left_views[key]
@@ -240,6 +234,13 @@ func _sync_left_view() -> void:
 		_left_mounts[key] = PluginScenePanelHost.instantiate_into(
 			_left_panel, plugin_id, panel_name, null, "left:" + key)
 		mounted = true
+	var takes_over_chat := uses_left_view_chat_panel(history)
+	_set_left_view_layout(takes_over_chat)
+	var linked_history: ChatHistory = history if takes_over_chat and not SingletonObject.project_opening else null
+	var history_changed := _left_display_history != linked_history
+	if history_changed:
+		cancel_left_view_speech()
+		_left_display_history = linked_history
 	if linked_history != null and (mounted or history_changed):
 		_restore_left_view_chat(linked_history)
 	if mounted:
@@ -255,6 +256,7 @@ func _set_left_view_layout(enabled: bool) -> void:
 	if enabled == (not _left_layout_restore.is_empty()):
 		return
 	var composer: Control = %VBoxContainer
+	%btnChat.overhang_allowed = not enabled
 	if enabled:
 		var controls_to_hide: Array[Control] = [%VBoxContainer2, history_option_button, %SendMessageButton]
 		for child: Node in _left_panel.get_parent().get_children():
@@ -306,9 +308,14 @@ func _notify_left_view_chat(history: ServiceHistory, event: Dictionary) -> void:
 		panel.call("on_left_chat", event)
 
 
+## Older panels sit above the ordinary chat. A panel with a chat handler takes over the conversation.
+func uses_left_view_chat_panel(history: ServiceHistory) -> bool:
+	var panel: Control = _left_mounts.get(_left_view_key(history))
+	return is_instance_valid(panel) and panel.has_method("on_left_chat")
+
+
 func is_active_left_view_chat(history: ServiceHistory) -> bool:
-	var key := _left_view_key(history)
-	return not key.is_empty() and key == get_left_view()
+	return uses_left_view_chat_panel(history) and _left_view_key(history) == get_left_view()
 
 
 func left_view_turn_started(history: ChatHistory, text: String) -> void:
@@ -319,11 +326,14 @@ func left_view_turn_started(history: ChatHistory, text: String) -> void:
 	_notify_left_view_chat(history, {"kind": "started", "question": text})
 
 
-func left_view_turn_finished(history: ServiceHistory, reply: ChatHistoryItem, outcome: String) -> void:
+func left_view_turn_finished(history: ServiceHistory, report: ChatEventPayloads.TurnReport, outcome: String) -> void:
+	var reply := report.reply
 	var message: String = reply.Message if reply != null else ""
-	var error: String = reply.Error if reply != null and not reply.Error.is_empty() else history.termination_message
+	var error: String = report.error
+	if error.is_empty() and reply != null:
+		error = reply.Error
 	_notify_left_view_chat(history, {"kind": "finished", "answer": message, "error": error,
-		"outcome": outcome})
+		"outcome": outcome, "turn_token": report.token})
 
 
 func is_left_view_speaking() -> bool:
@@ -343,6 +353,10 @@ func left_view_speech(plugin_id: String, panel_key: String, args: Dictionary) ->
 			or history.LeftViewPluginId != plugin_id or _left_view_key(history) != key \
 			or panel_key != "left:" + key or not _left_mounts.has(key):
 		return PluginErrors.permission_denied(plugin_id, "Speech requires the active left-view panel.")
+	# Bulk IPC dispatches later, after the queue may have promoted another turn.
+	var turn_token: Variant = args.get("turn_token")
+	if not turn_token is int or turn_token != history.request_turn_token or history.is_request_active:
+		return {"success": false, "error_code": "stale_turn", "error_message": "This reply has been superseded."}
 	if args.get("op") == "stop":
 		cancel_left_view_speech()
 		return PluginErrors.success({})
@@ -400,9 +414,45 @@ func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: Spe
 		operation.bind_output(devices.speech_output(pane._tts_player, {}, true))
 	var volume: float = SingletonObject.get_voice_config().tts_volume
 	var metadata: Dictionary = spoken.value
-	var timings: Dictionary = metadata.timings if metadata.get("timings") is Dictionary else {}
+	var timings := _left_view_timings(metadata.get("timings"))
 	operation.playback_began.connect(_track_left_speech.bind(history, pane, operation, seconds, timings), CONNECT_ONE_SHOT)
 	operation.play(pane._tts_player, audio, volume)
+
+
+## A voice service may include private pronunciation text alongside these timestamps.
+static func _left_view_timings(raw: Variant) -> Dictionary:
+	if not raw is Dictionary:
+		return {}
+	var timing := _numeric_timing_fields(raw, ["duration_ms", "sample_rate"])
+	timing["words_available"] = raw.get("words_available") == true
+	var cues: Array[Dictionary] = []
+	var raw_cues: Variant = raw.get("cues")
+	if raw_cues is Array:
+		for raw_cue: Variant in raw_cues:
+			if not raw_cue is Dictionary:
+				continue
+			var cue := _numeric_timing_fields(raw_cue, ["start_ms", "end_ms"])
+			var words: Array[Dictionary] = []
+			var raw_words: Variant = raw_cue.get("words")
+			if raw_words is Array:
+				for raw_word: Variant in raw_words:
+					if raw_word is Dictionary:
+						var word := _numeric_timing_fields(raw_word, ["s", "e"])
+						if word.size() == 2:
+							words.append(word)
+			cue["words"] = words
+			cues.append(cue)
+	timing["cues"] = cues
+	return timing
+
+
+static func _numeric_timing_fields(source: Dictionary, fields: Array[String]) -> Dictionary:
+	var timing := {}
+	for field: String in fields:
+		var value: Variant = source.get(field)
+		if (value is int or value is float) and is_finite(float(value)) and float(value) >= 0.0:
+			timing[field] = value
+	return timing
 
 
 func _track_left_speech(history: ChatHistory, pane: ChatPane, operation: SpeechOperation,
@@ -432,9 +482,22 @@ func _left_speech_finished(outcome: Dictionary, history: ChatHistory, operation:
 		if operation.playback_started:
 			pane.notify_left_view_playback(false)
 		pane._update_stop_button()
-	var cancelled: bool = outcome.get("error_code") == "cancelled"
-	_notify_left_view_chat(history, {"kind": "speech_ended", "cancelled": cancelled,
-		"error": str(outcome.get("error_message", "")) if not cancelled else ""})
+	_notify_left_view_chat(history, _left_view_speech_outcome(outcome))
+
+
+static func _left_view_speech_outcome(outcome: Dictionary) -> Dictionary:
+	var code: Variant = outcome.get("error_code")
+	var cancelled: bool = code == "cancelled"
+	var error := ""
+	if not (cancelled or outcome.get("success", false) == true):
+		match code:
+			"voice_unavailable", "voice_ambiguous", "voice_backend_unavailable":
+				error = "The requested voice is unavailable."
+			"turnrock_voice_disabled":
+				error = "Turn on Voice Support in Preferences."
+			_:
+				error = "Check the voice service and audio output."
+	return {"kind": "speech_ended", "cancelled": cancelled, "error": error}
 
 
 func _exit_tree() -> void:

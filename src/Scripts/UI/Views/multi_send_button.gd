@@ -9,6 +9,7 @@ var tween: Tween
 var timer: Timer
 
 var enabled: = true
+var overhang_allowed: bool = true
 
 func _ready() -> void:
 	timer = Timer.new()
@@ -20,7 +21,8 @@ func _ready() -> void:
 
 
 func _on_mouse_entered() -> void:
-	if not enabled: return
+	if not enabled or not overhang_allowed:
+		return
 
 	if tween  and tween.is_running():
 		return
@@ -34,7 +36,8 @@ func _on_mouse_entered() -> void:
 
 
 func _on_mouse_exited() -> void:
-	if not enabled: return
+	if not enabled or not overhang_allowed:
+		return
 	if !send_message_button.visible and !send_message_button.has_focus():
 		return
 	timer.start()

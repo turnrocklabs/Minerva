@@ -173,6 +173,7 @@ func _switch_left_pane_views() -> void:
 	var header: Control = chat_view.get_node("%VBoxContainer2")
 	var mic: Control = chat_view.get_node("%btnMicrophone")
 	var send: Control = chat_view.get_node("%btnChat")
+	var send_modes: Control = chat_view.get_node("%SendMessageButton")
 	var stop: Control = chat_view.get_node("%AudioStop1")
 	var model: Control = chat_view.get_node("%ProviderOptionButton")
 	var input: Control = chat_view.get_node("%txtMainUserInput")
@@ -190,6 +191,8 @@ func _switch_left_pane_views() -> void:
 		and not chats.is_visible_in_tree() and not inspector.is_visible_in_tree()
 		and mic.is_visible_in_tree() and send.is_visible_in_tree() and stop.is_visible_in_tree()
 		and model.is_visible_in_tree() and input.is_visible_in_tree(), "left view keeps only its panel and composer")
+	send.call("_on_mouse_entered")
+	_check(not send_modes.visible, "hover cannot reopen send modes in the left view")
 	if mounted != null:
 		chat_view.left_view_turn_started(linked, "Linked question")
 		chat_view.left_view_turn_started(ordinary, "Ordinary question")
@@ -199,9 +202,21 @@ func _switch_left_pane_views() -> void:
 		var item_script: GDScript = load("res://Scripts/Models/ChatHistoryItem.gd")
 		var item = item_script.new(item_script.PartType.TEXT, item_script.ChatRole.MODEL,
 			"A whole linked answer. ".repeat(200), true)
-		chat_view.left_view_turn_finished(linked, item, "completed")
+		var turn_token: int = chats._begin_chat_turn(linked)
+		chats._note_turn_reply(linked, turn_token, item)
+		linked.termination_message = "An earlier turn's error"
+		chats._release_chat_turn(linked, turn_token)
 		event = mounted.get_meta("left_chat_event", {})
-		_check(event.get("answer") == item.Message, "left panel gets the full finished answer")
+		_check(event.get("answer") == item.Message and event.get("turn_token") == turn_token
+			and event.get("error") == "", "the panel gets the whole reply and its own result")
+		var next_token: int = chats._begin_chat_turn(linked)
+		chats._terminate_turn(linked, turn_token, "cancelled", "A stopped turn settled late")
+		var late: Dictionary = chat_view.left_view_speech(PLUGIN_ID, "left:" + PLUGIN_ID + "/fixture",
+			{"op": "speak", "turn_token": turn_token})
+		_check(late.get("error_code") == "stale_turn" and linked.termination_message == "An earlier turn's error"
+			and not chat_view.is_left_view_speaking(), "a superseded turn cannot speak or change termination")
+		chats._silence_turn(linked, next_token)
+		chats._release_chat_turn(linked, next_token)
 	await server.call_tool("minerva_left_pane_view", {"view": "chat"})
 	await process_frame
 	await process_frame

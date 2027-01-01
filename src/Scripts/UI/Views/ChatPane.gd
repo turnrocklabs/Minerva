@@ -1085,6 +1085,7 @@ static func _dispatch_refusal(provider: BaseProvider, history_list: Array) -> Di
 
 # Generate content from provider
 func generate_content_from_provider(history: ChatHistory, history_list: Array, request_options: Variant = null, provider_override: BaseProvider = null, pending_item: ChatHistoryItem = null) -> Variant:
+	var turn_token := history.request_turn_token
 	var provider: BaseProvider = provider_override if provider_override != null else history.provider
 	print("[ChatPane] generate_content_from_provider called, provider: %s" % provider.provider_name)
 	var bot_response: BotResponse
@@ -1117,7 +1118,7 @@ func generate_content_from_provider(history: ChatHistory, history_list: Array, r
 		bot_response = await _generate_core_job(history, provider, history_list, optional_params, pending_item)
 	else:
 		bot_response = await provider.generate_content(history_list, optional_params)
-	if bot_response and not str(bot_response.error).is_empty():
+	if not _turn_stopped(history, turn_token) and bot_response and not str(bot_response.error).is_empty():
 		if provider_override == null or provider_override == history.provider:
 			ModelResolver.show_provider_refusal(str(bot_response.get_meta("error_code", "")), str(bot_response.error))
 		var failed_response: BotResponse = bot_response
@@ -1302,6 +1303,7 @@ func update_ui_after_response(user_history_item: ChatHistoryItem, user_msg_node:
 							 model_msg_node: Control, chi: ChatHistoryItem,
 							 bot_response: BotResponse, history: ChatHistory, turn_token: int = -1, origin: Dictionary = {}) -> void:
 	var speech_origin: Dictionary = _turn_origin(history, turn_token) if turn_token >= 0 else origin.duplicate(true)
+	var left_view_owned := _turn_uses_left_view(history, turn_token)
 	if not _are_ui_args_valid(user_history_item, user_msg_node, model_msg_node):
 		push_warning("[ChatPane] update_ui_after_response: late response dropped — UI node freed (bug 019e5bc8, likely stop+redispatch)")
 		return
@@ -1326,7 +1328,7 @@ func update_ui_after_response(user_history_item: ChatHistoryItem, user_msg_node:
 		model_msg_node.loading = false
 		model_msg_node.first_time_message = true
 
-		_speak_chat_reply(history, chi, user_history_item.Message, model_msg_node, turn_token, speech_origin)
+		_speak_chat_reply(history, chi, user_history_item.Message, model_msg_node, turn_token, speech_origin, left_view_owned)
 	else:
 		model_msg_node.queue_free()
 
@@ -2450,7 +2452,8 @@ func regenerate_response(chi: ChatHistoryItem) -> void:
 		# Emit response_arrived signal to trigger notification sound
 		chi.notify_response(existing_response, history)
 		_speak_chat_reply(history, existing_response, chi.Message,
-			existing_response.rendered_node, turn_token, _turn_origin(history, turn_token))
+			existing_response.rendered_node, turn_token, _turn_origin(history, turn_token),
+			_turn_uses_left_view(history, turn_token))
 
 		for i in SingletonObject.notes_container.get_tab_count():
 			SingletonObject.notes_container.disable_notes(i)
@@ -2761,6 +2764,8 @@ func _begin_chat_turn(history: ChatHistory, origin: Dictionary = {}) -> int:
 	history.request_turn_token += 1
 	history.is_request_active = true
 	var report := ChatEventPayloads.TurnReport.new(history.request_turn_token)
+	var chat: Chat = SingletonObject.chat
+	report.left_view_owned = is_instance_valid(chat) and chat.uses_left_view_chat_panel(history)
 	report.origin = origin.duplicate(true)
 	_turn_reports[history.HistoryId] = report
 	_update_stop_button()
@@ -2786,7 +2791,7 @@ func _release_chat_turn(history: ChatHistory, turn_token: int) -> void:
 	var report: ChatEventPayloads.TurnReport = _take_turn_report(history, turn_token)
 	if report != null and not report.silent:
 		_emit_turn_completed(history, report.reply, ChatEventPayloads.resolve_outcome(
-			report.outcome, report.termination, report.reply), report.origin)
+			report.outcome, report.termination, report.reply), report.origin, report)
 	_drain_outgoing_queue(history)
 
 
@@ -2813,8 +2818,10 @@ func _cancel_chat_turn(history: ChatHistory) -> void:
 	history.request_turn_token += 1
 	history.is_request_active = false
 	_clear_outgoing_queue(history)
+	if report != null and report.left_view_owned and report.submitted_user != null:
+		report.submitted_user.RequestCancelled = true
 	if report != null and not report.silent:
-		_emit_turn_completed(history, report.reply, ChatEventPayloads.OUTCOME_CANCELLED, report.origin)
+		_emit_turn_completed(history, report.reply, ChatEventPayloads.OUTCOME_CANCELLED, report.origin, report)
 
 
 #region Turn reports (chat_turn_completed)
@@ -2829,6 +2836,11 @@ var _turn_reports: Dictionary = {}
 func _turn_report(history: ServiceHistory, turn_token: int) -> ChatEventPayloads.TurnReport:
 	var report: ChatEventPayloads.TurnReport = _turn_reports.get(history.HistoryId)
 	return report if report != null and report.token == turn_token else null
+
+
+func _turn_uses_left_view(history: ChatHistory, turn_token: int) -> bool:
+	var report := _turn_report(history, turn_token)
+	return report != null and report.left_view_owned
 
 
 func _take_turn_report(history: ServiceHistory, turn_token: int) -> ChatEventPayloads.TurnReport:
@@ -2872,12 +2884,16 @@ func _note_turn_termination(history: ServiceHistory, turn_token: int, reason: St
 ## Record why turn `turn_token` ended. The chat-wide termination_reason keeps
 ## its other readers; the event reads the token-guarded report instead.
 func _terminate_turn(history: ServiceHistory, turn_token: int, reason: String, message: String) -> void:
+	if history.request_turn_token != turn_token:
+		return
 	history.termination_reason = reason
 	history.termination_message = message
-	_note_turn_termination(history, turn_token, reason)
 	var report: ChatEventPayloads.TurnReport = _turn_report(history, turn_token)
-	if report != null and report.reply != null and reason in ChatEventPayloads.ERROR_TERMINATIONS:
-		report.reply.Error = message
+	if report != null:
+		report.termination = reason
+		report.error = message
+		if report.reply != null and reason in ChatEventPayloads.ERROR_TERMINATIONS:
+			report.reply.Error = message
 
 
 func _note_turn_outcome(history: ServiceHistory, turn_token: int, outcome: String) -> void:
@@ -2892,11 +2908,12 @@ func _silence_turn(history: ServiceHistory, turn_token: int) -> void:
 		report.silent = true
 
 
-func _emit_turn_completed(history: ServiceHistory, reply: ChatHistoryItem, outcome: String, origin: Dictionary = {}) -> void:
+func _emit_turn_completed(history: ServiceHistory, reply: ChatHistoryItem, outcome: String,
+		origin: Dictionary = {}, report: ChatEventPayloads.TurnReport = null) -> void:
 	chat_turn_completed.emit(ChatEventPayloads.turn_completed(history, reply, outcome, origin))
 	var chat: Chat = SingletonObject.chat
-	if chat != null:
-		chat.left_view_turn_finished(history, reply, outcome)
+	if chat != null and report != null and report.left_view_owned:
+		chat.left_view_turn_finished(history, report, outcome)
 
 
 func _turn_origin(history: ServiceHistory, turn_token: int) -> Dictionary:
@@ -2964,7 +2981,7 @@ func _clear_outgoing_queue(history: ChatHistory) -> void:
 func _blocked_by_trailing_user(last_msg, promoted: bool) -> bool:
 	if promoted:
 		return false
-	return last_msg != null and last_msg.Role == ChatHistoryItem.ChatRole.USER
+	return last_msg != null and last_msg.Role == ChatHistoryItem.ChatRole.USER and not last_msg.RequestCancelled
 
 
 ## `promoted` marks a message the outgoing queue just handed over (see
@@ -3097,6 +3114,7 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 		return
 	# first pass `user_history_item` to `create_prompt` so it gets all the notes, and now add it to history
 	history.HistoryItemList.append(user_history_item)
+	_turn_report(history, turn_token).submitted_user = user_history_item
 	# Admitted only if generate_content_from_provider will dispatch it; a refused
 	# send still shows the message and the refusal, but nothing was sent.
 	_settle_box_send(history, send_id, str(_dispatch_refusal(history.provider, history_list).get("code", "")))
@@ -3962,7 +3980,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 
 		# Add to history for API continuity (but hidden from UI)
 		history.HistoryItemList.append(continuation_chi)
-		if not unverified_notice.is_empty() or not history.LeftViewId.is_empty():
+		if not unverified_notice.is_empty() or _turn_uses_left_view(history, turn_token):
 			_note_turn_reply(history, turn_token, continuation_chi)
 
 		# Final update to accumulator
@@ -3984,7 +4002,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 		var final_text: String = continuation_chi.Message if continuation_chi else model_chi.DisplayMessage
 		if not history.CallerDriven and not final_text.is_empty() and is_instance_valid(model_chi.rendered_node) and not _turn_stopped(history, turn_token) and not SingletonObject.is_cancelled(history.HistoryId):
 			var user_text := user_history_item.Message if user_history_item else ""
-			_voice_speak_response(final_text, user_text, model_chi.rendered_node, _turn_origin(history, turn_token), history)
+			_voice_speak_response(final_text, user_text, model_chi.rendered_node,
+				_turn_origin(history, turn_token), history, _turn_uses_left_view(history, turn_token))
 
 		_terminate_turn(history, turn_token, "completed" if unverified_notice.is_empty() else "error", unverified_notice)
 		finish_with_signal.call()
@@ -4050,7 +4069,9 @@ func execute_sequential_chat(text_input: String, turn_token: int, promoted: bool
 		
 		var model_msg_node = create_model_message_node(history, dummy_item)
 		var bot_response: BotResponse = await generate_content_from_provider(history, history_list)
-		
+		if _turn_stopped(history, turn_token):
+			return
+
 		var chi = process_bot_response(bot_response, history.provider)
 		var turn_reply: ChatHistoryItem = chi
 		var turn_response: BotResponse = bot_response
@@ -4226,7 +4247,9 @@ func create_message_new(inputs_idx: int) -> void:
 	
 	
 	var bot_response: BotResponse = await generate_content_from_provider(history, history_list)
-	
+	if _turn_stopped(history, run.turn_token):
+		return
+
 	# Create history item from bot response
 	var chi = process_bot_response(bot_response, history.provider)
 
@@ -4286,7 +4309,7 @@ func continue_response(partial_chi: ChatHistoryItem) -> ChatHistoryItem:
 		return partial_chi
 	var bot_response: BotResponse = await generate_content_from_provider(history, history_list, request, provider)
 
-	if not bot_response:
+	if _turn_stopped(history, turn_token) or not bot_response:
 		return partial_chi
 	partial_chi.add_recorded_cost(bot_response.recorded_cost_usd)
 	if not str(bot_response.error).is_empty():
@@ -6242,19 +6265,20 @@ func _dismiss_status_label(label: RichTextLabel, final_text: String, hold_second
 
 ## Ordinary sends and Retry share speech admission; provider identity is irrelevant.
 func _speak_chat_reply(history: ChatHistory, reply: ChatHistoryItem, user_text: String,
-		reply_node: Control, turn_token: int, origin: Dictionary) -> void:
-	if history.CallerDriven or reply == null or reply.Message.is_empty():
+		reply_node: Control, turn_token: int, origin: Dictionary, left_view_owned: bool) -> void:
+	if history.Deleted or history.CallerDriven or reply == null or reply.Message.is_empty():
 		return
 	if SingletonObject.is_cancelled(history.HistoryId) or (turn_token >= 0 and _turn_stopped(history, turn_token)):
 		return
-	_voice_speak_response(reply.Message, user_text, reply_node, origin, history)
+	_voice_speak_response(reply.Message, user_text, reply_node, origin, history, left_view_owned)
 
 
 func _voice_speak_response(response_text: String, user_text: String = "", msg_node: Control = null,
-		origin: Dictionary = {}, history: ChatHistory = null) -> void:
-	if _voice_tearing_down:
+		origin: Dictionary = {}, history: ChatHistory = null, left_view_owned: bool = false) -> void:
+	if _voice_tearing_down or (history != null and history.Deleted):
 		return
-	if history != null and not history.LeftViewId.is_empty():
+	var chat: Chat = SingletonObject.chat
+	if left_view_owned or (history != null and is_instance_valid(chat) and chat.uses_left_view_chat_panel(history)):
 		_voice_on_response_complete()
 		return
 	if not preload("res://Scripts/Services/Voice/VoiceFeatureControl.gd").is_enabled():
@@ -6890,6 +6914,9 @@ func _on_audio_stop_1_pressed() -> void:
 		# Track this history as cancelled so agentic loops can check
 		SingletonObject.cancelled_history_ids.append(history.HistoryId)
 
+		# Invalidate the turn and discard its queue before providers can synchronously settle.
+		_cancel_chat_turn(history)
+
 		# Emit signal with current tab's identity - only matching providers will cancel
 		SingletonObject.stop_all_requests.emit(history.HistoryId)
 
@@ -6914,9 +6941,6 @@ func _on_audio_stop_1_pressed() -> void:
 		if history.IsAgentChat and not history.AgentDefinitionId.is_empty():
 			SingletonObject.agent_chat_finished.emit(history.HistoryId, history.AgentDefinitionId)
 
-		# Mark request as stopped, and apply the cancel rule: the chat's queued
-		# messages are discarded rather than promoted (see _cancel_chat_turn).
-		_cancel_chat_turn(history)
 
 		# Cascade stop to all workers spawned by this chat
 		var registry = SingletonObject.worker_registry

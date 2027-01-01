@@ -41,6 +41,7 @@ static var SERIALIZER_FIELDS = [
 	"ToolArtifactNoteId",
 	"ToolReadOnly",
 	"RequestMetadata",
+	"RequestCancelled",
 	"Reasoning",
 	"PendingJob"
 ]
@@ -235,6 +236,10 @@ var ToolReadOnly: bool = false:
 var RequestMetadata: Dictionary = {}:
 	set(value): _queue_save_state(); RequestMetadata = value
 
+## The user stopped this message before its reply finished.
+var RequestCancelled: bool = false:
+	set(value): _queue_save_state(); RequestCancelled = value
+
 ## Submission identity only; accepted output remains server-owned until result retrieval.
 var PendingJob: Dictionary = {}:
 	set(value): _queue_save_state(); PendingJob = value
@@ -365,6 +370,8 @@ func Serialize() -> Dictionary:
 		# Request metadata for debugging
 		"RequestMetadata": RequestMetadata
 	}
+	if RequestCancelled:
+		save_dict["RequestCancelled"] = true
 	if RecordedCostUsd >= 0.0:
 		save_dict["RecordedCostUsd"] = RecordedCostUsd
 	return save_dict
@@ -452,7 +459,7 @@ static func Deserialize(data: Dictionary) -> ChatHistoryItem:
 					executions.assign(value)
 				value = executions
 
-			"ToolReadOnly":
+			"ToolReadOnly", "RequestCancelled":
 				value = value == true
 
 			"DisplayMessage":
