@@ -284,12 +284,26 @@ func _apply_chat_font_size() -> void:
 
 
 func _apply_font_overrides(node: Node, font_size: int) -> void:
-	if node is RichTextLabel:
+	if node.is_queued_for_deletion():
+		return
+	var rich_text := node as RichTextLabel
+	if rich_text != null:
+		var updating := false
 		for key in _RTL_FONT_SIZE_KEYS:
+			var overridden := rich_text.has_theme_font_size_override(key)
+			if font_size == 0 and not overridden:
+				continue
+			if font_size > 0 and overridden and rich_text.get_theme_font_size(key) == font_size:
+				continue
+			if not updating:
+				rich_text.begin_bulk_theme_override()
+				updating = true
 			if font_size > 0:
-				node.add_theme_font_size_override(key, font_size)
+				rich_text.add_theme_font_size_override(key, font_size)
 			else:
-				node.remove_theme_font_size_override(key)
+				rich_text.remove_theme_font_size_override(key)
+		if updating:
+			rich_text.end_bulk_theme_override()
 	for child in node.get_children():
 		_apply_font_overrides(child, font_size)
 #endregion Chat text size
