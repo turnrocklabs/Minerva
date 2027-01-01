@@ -3089,8 +3089,8 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 		return
 	print("[ChatPane] current_tab=%d, AgentModeEnabled=%s, provider=%s" % [current_tab, _history.AgentModeEnabled, _history.provider.provider_name if _history.provider else "null"])
 	var unavailable := ModelResolver.unavailable_message(_history.provider)
-	# Record a promoted message before the dispatch check refuses its model.
-	if not unavailable.is_empty() and not promoted:
+	# Record a waiting Sequential line before the dispatch check refuses its model.
+	if not unavailable.is_empty() and not (promoted and sequential):
 		ModelResolver.show_provider_refusal("model_not_available", unavailable)
 		_settle_box_send(_history, send_id, "model_not_available")
 		return
