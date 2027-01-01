@@ -80,11 +80,14 @@ func _lookup(submission_id: String) -> Dictionary:
 
 func run(input: Dictionary, item: ChatHistoryItem, model: String) -> Dictionary:
 	_submit_attempted = not item.PendingJob.is_empty()
-	var result: Dictionary = await _run(input, item, model)
-	if _cancelled:
-		await _cancel_remote(item)
-		return _failure("cancelled")
-	return result
+	if item.is_cancelled_core_job():
+		_cancelled = true
+	else:
+		var result: Dictionary = await _run(input, item, model)
+		if not _cancelled:
+			return result
+	await _cancel_remote(item)
+	return _failure("cancelled")
 
 func _cancel_remote(item: ChatHistoryItem) -> void:
 	if not _submit_attempted:
@@ -203,6 +206,8 @@ func _run(input: Dictionary, item: ChatHistoryItem, model: String) -> Dictionary
 func _result(item: ChatHistoryItem, state: String) -> Dictionary:
 	while not _cancelled:
 		var reply: Dictionary = await _request("result", {"job_id": _job_id})
+		if _cancelled:
+			break
 		if reply.get("success", false):
 			var value: Dictionary = reply.get("value", {})
 			_accept_failure(value.get("status", {}))

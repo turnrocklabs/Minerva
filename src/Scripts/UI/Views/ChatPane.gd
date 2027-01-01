@@ -1205,19 +1205,31 @@ func _generate_core_job(history: ChatHistory, provider: CoreProvider, prompt: Ar
 	if is_instance_valid(item.rendered_node):
 		item.rendered_node.clear_loading_status()
 	if item.PendingJob.is_empty():
-		if attached:
+		if attached or item.RequestCancelled:
 			history.HistoryItemList.erase(item)
-		if created_node and is_instance_valid(item.rendered_node):
+		if (created_node or item.RequestCancelled) and is_instance_valid(item.rendered_node):
 			item.rendered_node.queue_free()
 	return response
 
 func _resume_core_jobs(history: ChatHistory) -> void:
-	if not history.provider is CoreProvider or history.is_request_active:
+	if history.is_request_active:
 		return
 	for item: ChatHistoryItem in history.HistoryItemList.duplicate():
 		if item.PendingJob.is_empty():
 			continue
+		if item.is_cancelled_core_job():
+			_reconcile_stopped_core_job(history, item)
+			continue
+		if not history.provider is CoreProvider:
+			continue
 		var token: int = _begin_chat_turn(history)
+		var user: ChatHistoryItem = null
+		for earlier: ChatHistoryItem in history.HistoryItemList:
+			if earlier == item:
+				break
+			if earlier.Role == ChatHistoryItem.ChatRole.USER:
+				user = earlier
+		_turn_report(history, token).submitted_user = user
 		history.provider.chat_id = history.HistoryId
 		var response: BotResponse = await _generate_core_job(history, history.provider, [], {}, item)
 		_record_reply_cost(SingletonObject.cost_tracker, response, history.HistoryId)
@@ -1237,20 +1249,23 @@ func _resume_core_jobs(history: ChatHistory) -> void:
 			item.rendered_node.loading = false
 			item.rendered_node.loading_append = false
 			item.rendered_node.render()
-		if history.AgentModeEnabled and response.error.is_empty() and response.has_tool_calls():
-			var user: ChatHistoryItem = null
-			for earlier: ChatHistoryItem in history.HistoryItemList:
-				if earlier == item:
-					break
-				if earlier.Role == ChatHistoryItem.ChatRole.USER:
-					user = earlier
-			if user != null:
-				if history.provider.has_method("set_tools"):
-					var tools: Array[Dictionary] = SingletonObject.get_mcp_manager().get_tools_for_chat(history)
-					history.provider.set_tools(tools)
-				_configure_tool_memory_manager(history)
-				await handle_tool_calls(history, response.tool_calls, 0, item, user, null, token)
+		if history.AgentModeEnabled and response.error.is_empty() and response.has_tool_calls() and user != null:
+			if history.provider.has_method("set_tools"):
+				var tools: Array[Dictionary] = SingletonObject.get_mcp_manager().get_tools_for_chat(history)
+				history.provider.set_tools(tools)
+			_configure_tool_memory_manager(history)
+			await handle_tool_calls(history, response.tool_calls, 0, item, user, null, token)
 		_release_chat_turn(history, token)
+
+
+func _reconcile_stopped_core_job(history: ChatHistory, item: ChatHistoryItem) -> void:
+	# Reconcile against the Core job service even if the chat changed models.
+	var provider := CoreProvider.new()
+	var job := provider.create_chat_job(item, _checkpoint_core_job, Callable())
+	await job.run({}, item, "")
+	provider.free()
+	history.HistoryItemList.erase(item)
+	_checkpoint_core_job(item)
 
 
 func _copy_plugin_reply_metadata(bot_response: BotResponse, item: ChatHistoryItem) -> void:
@@ -2245,8 +2260,8 @@ func _build_history_list_with_system_prompt(history: ChatHistory, provider: Base
 
 ## Format a chat item, handling system prompt injection for providers that don't support system prompts.
 func _format_with_system_prompt_handling(chat: ChatHistoryItem, provider: BaseProvider, system_prompt: String, already_prepended: bool, agent_mode: bool = false) -> Variant:
-	# Core retains this panel's stopped placeholder until remote cancellation settles.
-	if chat.source_for_prompt().has_meta("stopped_left_view_job") and not chat.source_for_prompt().PendingJob.is_empty():
+	# A stopped placeholder waits for remote cancellation outside the conversation.
+	if chat.source_for_prompt().is_cancelled_core_job():
 		return null
 	# Skip system prompt messages when agent mode is enabled OR provider doesn't support system prompts
 	# (in agent mode, we set provider.system_prompt separately)
@@ -3021,7 +3036,8 @@ func _drain_outgoing_queue(history: ChatHistory) -> void:
 			_drain_outgoing_queue.call_deferred(history)
 	if original_tab != tab_index:
 		if sequential:
-			_select_tab_for_sequential_promotion.call_deferred(original_tab, tab_index)
+			# The executor has captured the destination before yielding.
+			_select_tab_for_sequential_promotion(original_tab, tab_index)
 		else:
 			call_deferred("set_current_tab", original_tab)
 
@@ -4543,6 +4559,8 @@ func render_history(chat_history: ChatHistory):
 	var multi_slider_containers: = {}
 	var slider_containers: = {}
 	for item in chat_history.HistoryItemList:
+		if item.is_cancelled_core_job():
+			continue
 		# if the SliderContainerId if empty it means is a stand alone item and we just add it
 		if item.SliderContainerId == "" and item.MultiSliderContainerId == "": 
 			vboxChat.add_history_item(item)
@@ -6736,6 +6754,12 @@ func _on_system_button_pressed() -> void:
 
 
 func _on_provider_option_button_provider_selected(provider_: BaseProvider):
+	var history := current_chat()
+	if history != null and provider_ is HumanProvider and not history.allows_human_provider():
+		if provider_ != history.provider and not provider_.is_inside_tree():
+			provider_.free()
+		sync_provider_picker_to_chat(history.HistoryId)
+		return
 	update_token_estimation(provider_)
 
 	if provider_ is CoreProvider:
@@ -6768,12 +6792,10 @@ func _on_provider_option_button_provider_selected(provider_: BaseProvider):
 		dynamic_ui_container.visible = false
 		_chat_button.enabled = true
 
-	if SingletonObject.ChatList.is_empty():
+	if history == null:
 		_remember_model_selection(_provider_option_button, SingletonObject.save_to_config_file)
 		_refresh_open_settings()
 		return
-
-	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 
 	# Passthrough chats are contractually bound to their terminal provider —
 	# the chooser is locked in the UI, and this guard backstops every other
@@ -6832,6 +6854,8 @@ func sync_provider_picker_to_chat(tab_or_chat_id: Variant = -1) -> void:
 				break
 
 	if tab < 0 or tab >= SingletonObject.ChatList.size():
+		if current_chat() == null:
+			_provider_option_button.allows_human_provider = true
 		_refresh_open_settings()
 		return
 
@@ -6841,6 +6865,7 @@ func sync_provider_picker_to_chat(tab_or_chat_id: Variant = -1) -> void:
 		return
 
 	var history: ChatHistory = SingletonObject.ChatList[tab]
+	_provider_option_button.allows_human_provider = history.allows_human_provider()
 	var active_provider: BaseProvider = history.provider
 	if not is_instance_valid(active_provider):
 		return
@@ -6981,12 +7006,13 @@ func _on_audio_stop_1_pressed() -> void:
 		SingletonObject.cancelled_history_ids.append(history.HistoryId)
 
 		var report := _turn_report(history, history.request_turn_token)
-		if report != null and report.left_view_owned:
+		if report != null:
 			# The provider may settle synchronously and consume the report during Stop.
-			if report.submitted_user != null:
+			var pending_item := report.pending_core_item
+			if report.submitted_user != null and (report.left_view_owned or pending_item != null):
 				report.submitted_user.RequestCancelled = true
-			if report.pending_core_item != null:
-				report.pending_core_item.set_meta("stopped_left_view_job", true)
+			if pending_item != null:
+				pending_item.RequestCancelled = true
 
 		# Emit signal with current tab's identity - only matching providers will cancel
 		SingletonObject.stop_all_requests.emit(history.HistoryId)

@@ -236,7 +236,7 @@ var ToolReadOnly: bool = false:
 var RequestMetadata: Dictionary = {}:
 	set(value): _queue_save_state(); RequestMetadata = value
 
-## The user stopped this message before its reply finished.
+## The user stopped this turn before its reply finished. Also used on its pending Core reply.
 var RequestCancelled: bool = false:
 	set(value): _queue_save_state(); RequestCancelled = value
 
@@ -246,6 +246,10 @@ var PendingJob: Dictionary = {}:
 
 ## The node that is currently rendering this item
 var rendered_node: MessageMarkdown
+
+
+func is_cancelled_core_job() -> bool:
+	return RequestCancelled and not PendingJob.is_empty()
 
 
 func _init(_type: PartType = PartType.TEXT, _role: ChatRole = ChatRole.USER, _text: String = "", suppress_save_state: bool = false):

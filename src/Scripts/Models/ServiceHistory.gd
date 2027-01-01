@@ -23,6 +23,10 @@ var LeftViewPluginId: String = ""
 var LeftViewId: String = ""
 
 
+func allows_human_provider() -> bool:
+	return LeftViewId.is_empty()
+
+
 func set_system_prompt(prompt: String) -> void:
 	var item := ChatHistoryItem.new()
 	item.Message = prompt

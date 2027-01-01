@@ -655,11 +655,11 @@ func _set_chat_model(args: Dictionary) -> Dictionary:
 	if chat_id.is_empty():
 		return MCPToolUtils.error("chat_id is required")
 
-	var history = MCPToolUtils.find_chat_by_id(chat_id)
+	var history := MCPToolUtils.find_chat_by_id(chat_id) as ChatHistory
 	if not history:
 		return MCPToolUtils.error("Chat not found: %s" % chat_id)
 
-	if "PassthroughMode" in history and history.PassthroughMode:
+	if history.PassthroughMode:
 		return MCPToolUtils.error("Chat %s is a passthrough chat — its provider is locked to its bound terminal and cannot be changed" % chat_id)
 
 	var chat_pane = SingletonObject.Chats
@@ -673,6 +673,10 @@ func _set_chat_model(args: Dictionary) -> Dictionary:
 	var provider_obj: BaseProvider = provider_result.get("provider", null) as BaseProvider
 	if not provider_obj:
 		return MCPToolUtils.error("Could not resolve provider")
+
+	if provider_obj is HumanProvider and not history.allows_human_provider():
+		provider_obj.free()
+		return GenerationOptions.failure("model_not_available", "Choose a model for this view. The Human provider is unavailable.")
 
 	history.provider = provider_obj
 	provider_obj.owner_history_id = history.HistoryId

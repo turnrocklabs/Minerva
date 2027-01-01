@@ -37,6 +37,10 @@ var _provider_sets: Dictionary = {}
 var _current_set_key: Variant = "default"
 ## Services used to build the current combined set (for rebuilding after provider changes)
 var _current_combined_services: Array = []
+var allows_human_provider: bool = true:
+	set(value):
+		allows_human_provider = value
+		_update_human_provider_item()
 
 ## Lock state (chat-passthrough W2): a locked chooser is disabled and pinned to
 ## one plugin entry — the chat's provider binding is contractual. When the bound
@@ -453,6 +457,7 @@ func _rebuild_dropdown():
 		if item.tooltip != "":
 			set_item_tooltip(item_index, item.tooltip)
 	
+	_update_human_provider_item()
 	if not current_spec.is_empty() and not select_provider_spec(current_spec):
 		if current_spec.get("kind") == "core_action":
 			_show_unavailable_core(current_spec, previous_label)
@@ -463,6 +468,12 @@ func _rebuild_dropdown():
 				_ensure_locked_entry_displayed()
 			else:
 				_show_plugin_selection(str(current_spec["entry_key"]), previous_label)
+
+
+func _update_human_provider_item() -> void:
+	var index := get_item_index(SingletonObject.API_MODEL_PROVIDERS.HUMAN)
+	if index >= 0:
+		set_item_disabled(index, not allows_human_provider)
 
 
 func _show_plugin_selection(key: String, label: String) -> void:
@@ -682,6 +693,8 @@ func _add_service_to_default(_service: Service):
 
 ## Signal handler for dropdown item selection
 func _on_provider_option_button_item_selected(index: int):
+	if is_item_disabled(index):
+		return
 	var item_id := get_item_id(index)
 	SingletonObject.save_to_config_file("Providers", "DefaultModelSpec", get_item_provider_spec(index))
 	# Persist a stable entry-KEY for plugin chat-provider selections so the
