@@ -127,6 +127,9 @@ func _release_external_ptt(plugin_id: String) -> void:
 ## the plugin's turn started on: posting into whichever chat the user switched
 ## to would send the words to the wrong conversation.
 func _submit(plugin_id: String, pane: ChatPane, expected_chat_id: String) -> Dictionary:
+	var blocker := pane.foreground_chat_blocker()
+	if not blocker.is_empty():
+		return _refuse(plugin_id, ERROR_CHAT_CHANGED, blocker)
 	var visible: ServiceHistory = pane.current_chat()
 	var visible_id := str(visible.HistoryId) if visible != null else ""
 	if visible_id != expected_chat_id or (SingletonObject.chat != null

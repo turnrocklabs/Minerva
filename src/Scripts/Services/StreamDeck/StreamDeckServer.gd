@@ -318,6 +318,10 @@ func _handle_submit_chat(peer_id: int) -> void:
 		_send_error(peer_id, "submit_chat", "No active chat")
 		return
 
+	var blocker: String = chat_pane.foreground_chat_blocker()
+	if not blocker.is_empty():
+		_send_error(peer_id, "submit_chat", blocker)
+		return
 	chat_pane.submit_chat(0)
 
 

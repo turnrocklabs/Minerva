@@ -176,6 +176,7 @@ func _voice_indicator_sequence(so, transport, config, feature: GDScript) -> void
 func _manual_ptt_without_detector(so, voice, transport, config, feature: GDScript) -> void:
 	var old_capture = so.AtT
 	var old_chat = so.Chats
+	var old_histories = so.ChatList
 	var old_transport: int = config.stt_transport
 	config.stt_transport = config.STTTransport.BUFFERED
 	var capture = load("res://test/fixtures/voice_audio_capture.gd").new()
@@ -197,6 +198,10 @@ func _manual_ptt_without_detector(so, voice, transport, config, feature: GDScrip
 	mic.unique_name_in_owner = true
 	root.add_child(pane)
 	so.Chats = pane
+	so.ChatList = old_histories.duplicate()
+	so.ChatList.clear()
+	so.ChatList.append(load("res://Scripts/Models/ChatHistory.gd").new(so.API_MODEL_PROVIDER_SCRIPTS[0].new()))
+	pane.current_tab = 0
 	var label := Label.new()
 	pane.add_child(label)
 	pane._engagement_state_label = label
@@ -291,6 +296,7 @@ func _manual_ptt_without_detector(so, voice, transport, config, feature: GDScrip
 	check("saved Core engine transcribes manual PTT while feature is off", output.get("result", {}).get("text", "") == "manual transcript")
 	so.AtT = old_capture
 	so.Chats = old_chat
+	so.ChatList = old_histories
 	config.stt_transport = old_transport
 	deck.free()
 	pane.free()

@@ -6059,28 +6059,42 @@ func _on_btn_microphone_pressed():
 
 
 func start_chat_ptt(stop_button: BaseButton = null) -> int:
+	var capture := SingletonObject.AtT
+	if capture.effect == null or not capture.effect.is_recording_active():
+		var blocker := foreground_chat_blocker()
+		if not blocker.is_empty():
+			SingletonObject.create_toast_notification(blocker, ToastNotification.Type.WARNING)
+			return ERR_UNAVAILABLE
 	var req := AudioToTexts.PTTRequest.new()
 	req.target = txt_main_user_input
 	req.mic_button = get_mic_button()
 	req.stop_button = stop_button
 	req.voice_gateway = _voice_gateway
-	var left_pane := SingletonObject.chat
-	var view := left_pane.get_left_view() if is_instance_valid(left_pane) else ""
-	req.delivery_error = _ptt_delivery_error.bind(current_chat(), view)
-	return SingletonObject.AtT.start_ptt(req)
+	req.delivery_error = _ptt_delivery_error.bind(current_chat())
+	return capture.start_ptt(req)
 
 
-func _ptt_delivery_error(origin: ChatHistory, origin_view: String) -> String:
+func foreground_chat_blocker() -> String:
+	var blocker := SingletonObject.project_open_blocker()
+	if not blocker.is_empty():
+		return blocker
 	var left_pane := SingletonObject.chat
-	var view := left_pane.get_left_view() if is_instance_valid(left_pane) else ""
-	if origin_view == "hidden" or view == "hidden":
-		return "Dictation discarded because the left pane was hidden."
-	if origin_view == "autocoder" or view == "autocoder":
-		return "Dictation discarded because Autocoder was in front."
-	if origin == null or view.is_empty() or view != origin_view or current_chat() != origin \
-			or not is_visible_in_tree() or current_tab >= get_tab_count() or is_tab_hidden(current_tab):
-		return "Dictation discarded because its chat was out of view."
+	var view := left_pane.get_left_view() if is_instance_valid(left_pane) else "chat"
+	if view == "hidden":
+		return "The left pane is hidden."
+	if view == "autocoder":
+		return "Autocoder is in front."
+	if view.is_empty() or not is_visible_in_tree() or current_chat() == null \
+			or current_tab >= get_tab_count() or is_tab_hidden(current_tab):
+		return "No chat is in front."
 	return ""
+
+
+func _ptt_delivery_error(origin: ChatHistory) -> String:
+	var blocker := foreground_chat_blocker()
+	if not blocker.is_empty():
+		return blocker
+	return "Your chat is no longer in front." if current_chat() != origin else ""
 
 
 ## After transcription completes, auto-send if configured in Voice Preferences.

@@ -736,9 +736,11 @@ func _finish_transcription(text: String, successful_empty: bool = false, error_m
 			refusal = active_req.delivery_error.call()
 		if not refusal.is_empty():
 			insertion_status = "target_unavailable"
+			DisplayServer.clipboard_set(text)
 			text = ""
-			_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": refusal})
-			SingletonObject.create_toast_notification(refusal, ToastNotification.Type.WARNING)
+			var message := "Not sent. %s Your words are on the clipboard." % refusal
+			_set_ptt_state(PTTState.ERROR, {"mic_button": _btn, "error_message": message})
+			SingletonObject.create_toast_notification(message, ToastNotification.Type.WARNING)
 		else:
 			var target := _insert_native_transcript(text, active_req)
 			if target != null:
