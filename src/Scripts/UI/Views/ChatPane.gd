@@ -3006,17 +3006,37 @@ func _drain_outgoing_queue(history: ChatHistory) -> void:
 	_free_pending_bubble(entry)
 	# The execute_* paths read the current tab before their first await.
 	var original_tab: int = current_tab
-	current_tab = tab_index
+	var sequential := entry.mode == ChatOutgoingQueue.Mode.SEQUENTIAL
+	if sequential:
+		_select_tab_for_sequential_promotion(tab_index)
+	else:
+		current_tab = tab_index
 	if entry.mode == ChatOutgoingQueue.Mode.PARALLEL:
 		execute_parallel_chat(entry.text, _begin_chat_turn(history, entry.origin), true)
 	else:
 		var before: int = history.request_turn_token
 		execute_regular_chat(entry.text, entry.generation_options, true, entry.origin)
-		if entry.mode == ChatOutgoingQueue.Mode.SEQUENTIAL and history.request_turn_token == before:
+		if sequential and history.request_turn_token == before:
 			_outgoing_queue.note_dropped(entry)
 			_drain_outgoing_queue.call_deferred(history)
 	if original_tab != tab_index:
-		call_deferred("set_current_tab", original_tab)
+		if sequential:
+			_select_tab_for_sequential_promotion.call_deferred(original_tab, tab_index)
+		else:
+			call_deferred("set_current_tab", original_tab)
+
+
+var _switching_tab_for_sequential_promotion := false
+
+
+func _select_tab_for_sequential_promotion(tab: int, borrowed_tab: int = -1) -> void:
+	# A tab selected by the user after dispatch takes precedence over a restore.
+	if borrowed_tab >= 0 and current_tab != borrowed_tab:
+		return
+	var was_switching := _switching_tab_for_sequential_promotion
+	_switching_tab_for_sequential_promotion = true
+	current_tab = tab
+	_switching_tab_for_sequential_promotion = was_switching
 
 
 ## CANCEL RULE: stopping the active request discards that chat's queued messages.
@@ -3056,7 +3076,7 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 	var _history: ChatHistory = SingletonObject.ChatList[current_tab]
 	var chat: Chat = SingletonObject.chat
 	var active_left_view := chat != null and chat.is_active_left_view_chat(_history)
-	if _history.provider == null or (active_left_view and _history.provider is HumanProvider):
+	if _history.provider == null or (chat != null and chat.left_view_needs_model(_history)):
 		SingletonObject.create_toast_notification("Choose a model before sending.", ToastNotification.Type.WARNING)
 		if send_id > 0 and not _sequential_box_sends.has(send_id):
 			chat.txt_main_user_input.text = text
@@ -6841,6 +6861,8 @@ func sync_provider_picker_to_chat(tab_or_chat_id: Variant = -1) -> void:
 
 
 func _refresh_open_settings() -> void:
+	if _switching_tab_for_sequential_promotion:
+		return
 	var settings: AISettingsWindow = %AISettings
 	if settings.visible:
 		if SingletonObject.ChatList.is_empty() or current_tab >= 0 and current_tab < SingletonObject.ChatList.size():

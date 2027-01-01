@@ -323,6 +323,10 @@ func is_active_left_view_chat(history: ServiceHistory) -> bool:
 	return uses_left_view_chat_panel(history) and _left_view_key(history) == get_left_view()
 
 
+func left_view_needs_model(history: ServiceHistory) -> bool:
+	return history != null and history.provider is HumanProvider and is_active_left_view_chat(history)
+
+
 func left_view_turn_started(history: ChatHistory, text: String) -> void:
 	var key := _left_view_key(history)
 	if key.is_empty() or key != get_left_view():

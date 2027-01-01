@@ -334,8 +334,12 @@ static func submit_user_message(history, text: String,
 	if history == null:
 		return error("Chat not available")
 	var target_history: ServiceHistory = history
-	if SingletonObject.chat != null and SingletonObject.chat.blocks_left_view_message(target_history):
-		return error("Select this plugin chat before sending it a message.")
+	var chat: Chat = SingletonObject.chat
+	if chat != null:
+		if chat.blocks_left_view_message(target_history):
+			return error("Select this plugin chat before sending it a message.")
+		if chat.left_view_needs_model(target_history):
+			return GenerationOptions.failure("model_not_available", "Choose a model before sending.")
 	var provider: BaseProvider = history.provider
 	var unavailable := ModelResolver.unavailable_message(provider)
 	if not unavailable.is_empty():
