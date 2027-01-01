@@ -148,6 +148,9 @@ func _run() -> void:
 	var refused: Dictionary = await manager.execute_tool("minerva_probe_alias", {"chat_id": allowed_history.HistoryId},
 		blocked_history.HistoryId)
 	var observed := probe.seen.size()
+	allowed_history.DisabledTools.append("minerva_probe_alias")
+	var refused_alias: Dictionary = await manager.execute_tool("minerva_probe_alias", {}, allowed_history.HistoryId)
+	var observed_after_alias := probe.seen.size()
 	var allowed: Dictionary = await manager.execute_tool("minerva_context_probe", {}, allowed_history.HistoryId)
 	var nested: Dictionary = await server.call_tool("minerva_context_probe", {},
 		Context.create("internal", blocked_history.HistoryId))
@@ -173,7 +176,9 @@ func _run() -> void:
 		results.a.chat == "chat-A" and results.a.agent == "" and results.a.origin == "internal"
 		and not refused.get("success", true) and refused.get("alias_of") == "minerva_context_probe"
 		and str(refused.get("error", "")).contains("disabled for this chat") and observed == before_refusal
-		and allowed.get("chat") == allowed_history.HistoryId and nested.get("chat") == blocked_history.HistoryId)
+		and not refused_alias.get("success", true) and refused_alias.get("alias_of") == "minerva_context_probe"
+		and refused_alias.get("error") == "minerva_probe_alias is disabled for this chat."
+		and observed_after_alias == observed and allowed.get("chat") == allowed_history.HistoryId and nested.get("chat") == blocked_history.HistoryId)
 	policy.grant_capability("probe", "mcp.proxy:minerva_context_probe")
 	var parent := Context.create("internal", "chat-parent")
 	var provider := parent.for_provider("provider-B")

@@ -598,14 +598,16 @@ func execute_tool(tool_name: String, arguments: Dictionary = {}, caller_chat_id:
 	var resolved_arguments: Dictionary = arguments.duplicate(true)
 	var injected: Dictionary = resolution.inject
 	resolved_arguments.merge(injected, true)
-	var result: Dictionary = await context.run(_execute_tool_with_context.bind(canonical, resolved_arguments, context))
+	var result: Dictionary = await context.run(
+		_execute_tool_with_context.bind(canonical, resolved_arguments, context, tool_name))
 	if canonical != tool_name:
 		result = result.duplicate()
 		result["alias_of"] = canonical
 	return result
 
 
-func _execute_tool_with_context(tool_name: String, arguments: Dictionary, context: ExecutionContext) -> Dictionary:
+func _execute_tool_with_context(tool_name: String, arguments: Dictionary, context: ExecutionContext,
+		called_name: String) -> Dictionary:
 	var caller_chat_id: String = context.caller_chat_id
 	SingletonObject.verbose_log("[MCP] execute_tool called: %s" % tool_name)
 
@@ -614,8 +616,8 @@ func _execute_tool_with_context(tool_name: String, arguments: Dictionary, contex
 		var history := context.caller_history as ServiceHistory
 		if history == null:
 			history = MCPToolUtils.find_chat_by_id(caller_chat_id)
-		if _is_tool_disabled(history, tool_name):
-			return MCPToolUtils.error("%s is disabled for this chat." % tool_name)
+		if _is_tool_disabled(history, tool_name) or _is_tool_disabled(history, called_name):
+			return MCPToolUtils.error("%s is disabled for this chat." % called_name)
 
 	if not tool_registry.has(tool_name):
 		if minerva_server != null:
