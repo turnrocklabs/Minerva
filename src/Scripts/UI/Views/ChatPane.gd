@@ -582,15 +582,16 @@ func _prepare_context(history: ChatHistory, append_item: ChatHistoryItem, refres
 	if prepared.get("turn") == turn_token:
 		prepared_item = prepared.get("item")
 		history.remove_meta("context_prepared_append")
+	var has_new_message := append_item != null
 	if not recovery_note.is_empty():
-		prompt = _rebuild_prepared_prompt(history, prepared_item, predicate, recovery_note)
+		prompt = _rebuild_prepared_prompt(history, prepared_item, has_new_message, predicate, recovery_note)
 	var status := check_agent_context_limits(history, prompt)
 	if status.warning:
 		var estimated: int = status.estimated_tokens
 		var threshold: int = status.summarize_threshold
 		if history.tool_memory_manager.retire_for_budget(history, history.provider, estimated,
 				maxi(1, int(threshold * 0.5)), predicate):
-			prompt = _rebuild_prepared_prompt(history, prepared_item, predicate, recovery_note)
+			prompt = _rebuild_prepared_prompt(history, prepared_item, has_new_message, predicate, recovery_note)
 			status = check_agent_context_limits(history, prompt)
 	if status.warning or not status.ok:
 		var had_view := not history.LeftViewId.is_empty()
@@ -598,39 +599,44 @@ func _prepare_context(history: ChatHistory, append_item: ChatHistoryItem, refres
 		if _turn_stopped(history, turn_token):
 			return []
 		if compacted or had_view:
-			prompt = _rebuild_prepared_prompt(history, prepared_item, predicate, recovery_note)
+			prompt = _rebuild_prepared_prompt(history, prepared_item, has_new_message, predicate, recovery_note)
 	elif history.has_meta("compaction_no_progress"):
 		history.remove_meta("compaction_no_progress")
 	return prompt
 
 
-func _rebuild_prepared_prompt(history: ChatHistory, prepared_item: ChatHistoryItem, predicate: Callable,
+func _rebuild_prepared_prompt(history: ChatHistory, prepared_item: ChatHistoryItem, has_new_message: bool, predicate: Callable,
 		recovery_note: String) -> Array[Variant]:
 	var provider := history.provider
 	var prompt := _build_history_list_with_system_prompt(history, provider, _context_system_prompt(history),
 		predicate, history.AgentModeEnabled)
+	var new_message_index := prompt.size() if has_new_message else -1
 	if prepared_item != null:
 		var formatted: Variant = provider.Format(prepared_item)
 		if formatted != null:
 			prompt.append(formatted)
-	_append_prompt_context_tail(history, provider, prompt, not predicate.is_valid(), recovery_note)
+	_append_prompt_context(history, provider, prompt, not predicate.is_valid(), new_message_index, recovery_note)
 	return prompt
 
 
-func _append_prompt_context_tail(history: ChatHistory, provider: BaseProvider, prompt: Array[Variant],
-		include_history_evidence: bool, recovery_note: String = "") -> void:
+func _append_prompt_context(history: ChatHistory, provider: BaseProvider, prompt: Array[Variant],
+		include_history_evidence: bool, new_message_index: int, recovery_note: String = "") -> void:
 	var text := history.tool_memory_manager.prompt_context_tail(history, include_history_evidence)
 	if not recovery_note.is_empty():
 		text = recovery_note if text.is_empty() else text + "\n\n" + recovery_note
+	var view_context := ""
 	if SingletonObject.chat != null:
-		var view_context := SingletonObject.chat.left_view_request_context(history)
-		if not view_context.is_empty():
-			text = view_context if text.is_empty() else text + "\n\n" + view_context
+		view_context = SingletonObject.chat.left_view_request_context(history)
+	if not view_context.is_empty():
+		text = view_context if text.is_empty() else text + "\n\n" + view_context
 	if not text.is_empty():
 		var item := ChatHistoryItem.new(ChatHistoryItem.PartType.TEXT, ChatHistoryItem.ChatRole.USER, text, true)
 		var formatted: Variant = provider.Format(item)
 		if formatted != null:
-			prompt.append(formatted)
+			if not view_context.is_empty() and new_message_index >= 0:
+				prompt.insert(new_message_index, formatted)
+			else:
+				prompt.append(formatted)
 
 
 ## Keep complete recent exchanges up to half the model's threshold, always at
@@ -1965,11 +1971,16 @@ func create_view_chat(label: String, plugin_id: String = "", view_id: String = "
 	if not SingletonObject.project_open_blocker(true).is_empty():
 		return null
 	var provider := _provider_option_button.get_selected_provider()
-	if provider is PluginProvider:
-		provider.free()
-		provider = null
+	var selected_chat := current_chat()
+	var from_plugin := provider is PluginProvider or (selected_chat != null and selected_chat.PassthroughMode)
+	if from_plugin:
+		if provider != null:
+			provider.free()
+		provider = _copy_newest_chat_model(SingletonObject.ChatList) if not view_id.is_empty() else null
+		if provider == null and not view_id.is_empty():
+			SingletonObject.create_toast_notification("Choose a model for %s." % label, ToastNotification.Type.INFO)
 	if provider == null:
-		provider = SingletonObject.API_MODEL_PROVIDER_SCRIPTS[0].new()
+		provider = HumanProvider.new()
 	var history := ChatHistory.new(provider)
 	history.HistoryName = label
 	history.LeftViewPluginId = plugin_id
@@ -1981,6 +1992,24 @@ func create_view_chat(label: String, plugin_id: String = "", view_id: String = "
 	SingletonObject.ChatList.append(history)
 	render_history(history)
 	return history
+
+
+func _copy_newest_chat_model(chats: Array[ChatHistory]) -> BaseProvider:
+	var selected_model: BaseProvider
+	var selected_time := -1.0
+	for index in range(chats.size() - 1, -1, -1):
+		var chat_history := chats[index]
+		var model := chat_history.provider
+		if chat_history.Deleted or chat_history.ChatCreatedAt <= selected_time or model == null \
+				or model is PluginProvider or model is HumanProvider or not ModelResolver.unavailable_message(model).is_empty():
+			continue
+		var selection := ModelResolver.copy_selection(model)
+		if selection.success:
+			if selected_model != null:
+				selected_model.free()
+			selected_model = selection.provider
+			selected_time = chat_history.ChatCreatedAt
+	return selected_model
 
 
 func left_view_switch_blocker() -> String:
@@ -2089,6 +2118,7 @@ func create_prompt(append_item: ChatHistoryItem = null, refresh_detached: = true
 			report.graphics_pictures.clear()
 
 	# If we don't have a new item but we have active notes, we still need new item to add the notes in there
+	var new_message_index := history_list.size() if append_item != null else -1
 	if not append_item and working_memory:
 		append_item = ChatHistoryItem.new(ChatHistoryItem.PartType.TEXT, ChatHistoryItem.ChatRole.USER)
 
@@ -2105,7 +2135,7 @@ func create_prompt(append_item: ChatHistoryItem = null, refresh_detached: = true
 		if item: history_list.append(item)
 
 	if history != null:
-		_append_prompt_context_tail(history, provider, history_list, not predicate.is_valid())
+		_append_prompt_context(history, provider, history_list, not predicate.is_valid(), new_message_index)
 	if history != null and turn_token >= 0:
 		history.set_meta("context_prepared_append", {"turn": turn_token, "item": append_item})
 	return history_list

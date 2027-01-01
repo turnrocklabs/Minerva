@@ -21,6 +21,7 @@ var HistoryId: String:
 
 var LeftViewPluginId: String = ""
 var LeftViewId: String = ""
+var ChatCreatedAt: float = 0.0
 
 
 func set_system_prompt(prompt: String) -> void:
@@ -258,6 +259,7 @@ var provider: BaseProvider:
 
 static var SERIALIZER_FIELDS = [
 	"HistoryId",
+	"ChatCreatedAt",
 	"LeftViewPluginId",
 	"LeftViewId",
 	"HistoryName",
@@ -340,6 +342,8 @@ func _init(_provider, optional_historyId = null):
 		var random_number = rng.randi()
 		var hash256 = str(random_number).sha256_text()
 		self.HistoryId = hash256
+		if service_type == ServiceType.CHAT:
+			ChatCreatedAt = Time.get_unix_time_from_system()
 	else:
 		self.HistoryId = optional_historyId
 	HistoryItemList = []
@@ -439,6 +443,7 @@ func Serialize() -> Dictionary:
 
 	var save_dict:Dictionary = {
 		"HistoryId" : HistoryId,
+		"ChatCreatedAt": ChatCreatedAt,
 		"HistoryName" : HistoryName,
 		"Provider": provider_enum_value,
 		"PluginProviderKey": plugin_provider_key,
@@ -533,6 +538,9 @@ static func Deserialize(data: Dictionary) -> ServiceHistory:
 			history = ChatHistory.new(provider_obj, data.get("HistoryId"))
 
 	history.HistoryName = data.get("HistoryName")
+	var created_at: Variant = data.get("ChatCreatedAt", 0.0)
+	if created_at is float or created_at is int:
+		history.ChatCreatedAt = float(created_at)
 	if retired_deep:
 		history.model_migration_notice = "GPT-5.2 Deep was retired. This chat now uses GPT-5.2; choose reasoning in model settings."
 
