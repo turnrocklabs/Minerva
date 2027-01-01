@@ -15,6 +15,7 @@ func get_tool_names() -> Array[String]:
 		"minerva_set_system_prompt",
 		"minerva_set_agent_mode",
 		"minerva_send_message",
+		"minerva_left_pane_view",
 		"minerva_get_chat_history",
 		"minerva_get_chat_messages",
 		"minerva_get_tool_calls",
@@ -37,6 +38,11 @@ func get_tool_names() -> Array[String]:
 
 
 func register_tools() -> void:
+	server._register_tool("minerva_left_pane_view",
+		"Read the active left-pane view and available views, or select one by ID.",
+		{"type": "object", "properties": {
+			"view": {"type": "string", "description": "View ID to select. Omit to read the current view."},
+		}}, "chat")
 	server._register_tool("minerva_create_chat",
 		"Create a new chat tab in Minerva. Returns a chat_id (UUID) that MUST be used for all subsequent operations on this chat. Do not use the name as the chat_id. Next steps: use minerva_set_system_prompt to configure behavior, then minerva_send_message to start conversation.",
 		{
@@ -486,6 +492,14 @@ func handle(tool_name: String, arguments: Dictionary) -> Dictionary:
 			return _set_agent_mode(arguments)
 		"minerva_send_message":
 			return _send_message(arguments)
+		"minerva_left_pane_view":
+			var chat: Chat = SingletonObject.chat
+			if chat == null:
+				return MCPToolUtils.error("Left pane unavailable")
+			if arguments.has("view"):
+				return chat.choose_left_view(arguments.view, true)
+			return {"view": chat.get_left_view(), "plugin_views": chat.get_plugin_left_views(),
+				"built_in_views": ["chat", "autocoder", "hidden"]}
 		"minerva_get_chat_history":
 			return _get_chat_history(arguments)
 		"minerva_get_chat_messages":
@@ -793,20 +807,7 @@ func _set_system_prompt(args: Dictionary) -> Dictionary:
 	if not history:
 		return MCPToolUtils.error("Chat not found: %s" % chat_id)
 
-	# Create system prompt history item
-	var ChatHistoryItemScript = load("res://Scripts/Models/ChatHistoryItem.gd")
-	var system_item = ChatHistoryItemScript.new()
-	system_item.Message = prompt
-	system_item.Role = ChatHistoryItemScript.ChatRole.SYSTEM
-
-	# Replace or insert system prompt
-	if history.HasUsedSystemPrompt and history.HistoryItemList.size() > 0:
-		history.HistoryItemList[0] = system_item
-	else:
-		history.HistoryItemList.insert(0, system_item)
-		history.HasUsedSystemPrompt = true
-	history.SystemPromptEnabled = true
-
+	history.set_system_prompt(prompt)
 	return {"success": true, "message": "System prompt set"}
 
 
@@ -855,6 +856,8 @@ func _send_message(args: Dictionary, context: ExecutionContext = null) -> Dictio
 	var history: ServiceHistory = MCPToolUtils.find_chat_by_id(chat_id)
 	if not history:
 		return MCPToolUtils.error("Chat not found: %s" % chat_id)
+	if SingletonObject.chat != null and SingletonObject.chat.blocks_left_view_message(history):
+		return MCPToolUtils.error("Select this plugin chat before sending it a message.")
 
 	var generation_options: Dictionary = {}
 	if args.has("generation_options"):

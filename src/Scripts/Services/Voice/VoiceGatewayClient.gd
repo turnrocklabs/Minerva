@@ -50,6 +50,10 @@ var _recording_conversion_usec := 0
 var _stt_stream_session: Dictionary = {}
 var _stt_stream_operation: VoiceOperation
 var _pending_stt_streams: Dictionary = {} # VoiceOperation -> immutable session snapshot
+
+
+func has_pending_dictation() -> bool:
+	return _recording or _stt_stream_operation != null or not _pending_stt_streams.is_empty()
 var _recording_discarded_start := 0
 
 # TTS playback tracking

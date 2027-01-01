@@ -9,6 +9,7 @@ extends Control
 
 @onready var tc_chats: Control = %tcChats
 @onready var chat_controls: Control = %ChatControls
+@onready var _left_panel: VBoxContainer = %LeftViewPanel
 
 @onready var tc_notes: Control = %tcNotes
 @onready var note_controls: Control = %NoteControls
@@ -31,8 +32,19 @@ var service_tab_states: Dictionary = {}  # ServiceType -> {current_tab: int, etc
 # NEW: Track services grouped by history type
 var services_by_type: Dictionary[ServiceHistory.ServiceType, Array] = {}  # ServiceType -> Array[Service]
 
+var _view_manager: PluginManager
+var _left_views: Dictionary[String, Dictionary] = {}
+var _left_mounts: Dictionary[String, Control] = {}
+var _retired_history: ChatHistory
+var _last_ordinary_chat_id: String = ""
+var _left_view_update_queued: bool = false
+var _checking_left_generation: bool = false
+
 func _ready() -> void:
 	SingletonObject.chat = self
+	(tc_chats as TabContainer).tab_changed.connect(func(_tab: int) -> void: _queue_left_view_update())
+	tc_chats.visibility_changed.connect(_queue_left_view_update)
+	visibility_changed.connect(_queue_left_view_update)
 	
 	# Initialize the services dictionary
 	_initialize_services_by_type()
@@ -49,6 +61,204 @@ func _ready() -> void:
 	# In the future we may want to completely remove the item from the dropdown
 	# Core.client.connection_closed.connect(_on_core_disconnected)
 	# Core.client.message_received.connect(_on_core_message_received)
+
+
+func _process(_delta: float) -> void:
+	if _view_manager == null and SingletonObject.plugin_manager != null:
+		_view_manager = SingletonObject.plugin_manager
+		_view_manager.get_db().plugins_changed.connect(_refresh_left_views)
+		_view_manager.plugin_state_changed.connect(_left_plugin_state_changed)
+		_view_manager.plugin_definition_changed.connect(_retire_left_plugin)
+		_view_manager.plugin_status_changed.connect(_check_left_generation)
+		_refresh_left_views()
+		set_process(false)
+
+
+func _queue_left_view_update() -> void:
+	if not _left_view_update_queued and (not _left_views.is_empty() or not _left_mounts.is_empty()):
+		_left_view_update_queued = true
+		# The existing send path may restore a borrowed tab during this frame.
+		_defer_left_view_update.call_deferred()
+
+
+func _defer_left_view_update() -> void:
+	_sync_left_view.call_deferred()
+
+
+func _refresh_left_views() -> void:
+	var previous := _left_views.duplicate()
+	_left_views.clear()
+	for definition: PluginDefinition in _view_manager.get_db().get_all():
+		if definition.state not in [PluginDefinition.State.INSTALLED, PluginDefinition.State.RUNNING]:
+			continue
+		for panel: Dictionary in definition.ui_panels:
+			if panel.has("left_view"):
+				var view: Dictionary = panel.left_view
+				_left_views[definition.id.path_join(view.id)] = {
+					"plugin": definition.id, "panel": panel.name,
+					"id": view.id, "label": view.label, "prompt": view.prompt,
+					"definition": definition,
+				}
+	for key: String in _left_mounts.keys():
+		if not _left_views.has(key) or _left_views[key].definition != previous.get(key, {}).get("definition"):
+			_remember_retired_chat(key.get_slice("/", 0))
+			_unmount_left_view(key)
+	if _left_mounts.is_empty():
+		_left_panel.hide()
+	_queue_left_view_update()
+
+
+func _left_plugin_state_changed(plugin_id: String, _old_state: int, new_state: int) -> void:
+	if new_state in [PluginDefinition.State.STOPPED, PluginDefinition.State.ERROR, PluginDefinition.State.CRASH_LOOP]:
+		_retire_left_plugin(plugin_id)
+	else:
+		_refresh_left_views()
+
+
+func _retire_left_plugin(plugin_id: String) -> void:
+	_remember_retired_chat(plugin_id)
+	for key: String in _left_mounts.keys():
+		if key.begins_with(plugin_id + "/"):
+			_unmount_left_view(key)
+	_refresh_left_views()
+
+
+func _remember_retired_chat(plugin_id: String) -> void:
+	var history: ChatHistory = SingletonObject.Chats.current_chat()
+	if history != null and history.LeftViewPluginId == plugin_id:
+		_retired_history = history
+
+
+func _check_left_generation(plugin_id: String) -> void:
+	if _checking_left_generation or not _view_manager.supports_scene_live_reload(plugin_id):
+		return
+	_checking_left_generation = true
+	for key: String in _left_mounts.keys():
+		if key.begins_with(plugin_id + "/"):
+			var generation := _view_manager.resolve_scene_generation(plugin_id, _left_views[key].panel)
+			var mount: Control = _left_mounts[key]
+			if generation.get("ok", false) and not mount.scene_file_path.begins_with(generation.directory + "/"):
+				_retire_left_plugin(plugin_id)
+				break
+	_checking_left_generation = false
+
+
+func _unmount_left_view(key: String) -> void:
+	var mount: Control = _left_mounts[key]
+	_left_mounts.erase(key)
+	mount.hide()
+	PluginScenePanelHost.invoke_unload(mount)
+	PluginScenePanelHost.unregister_from_broker(key.get_slice("/", 0), "left:" + key)
+	mount.queue_free()
+
+
+func _left_view_key(history: ServiceHistory) -> String:
+	if history == null or history == _retired_history or history.Deleted or history.LeftViewId.is_empty():
+		return ""
+	var key := history.LeftViewPluginId.path_join(history.LeftViewId)
+	return key if _left_views.has(key) else ""
+
+
+func get_left_view() -> String:
+	if not is_visible_in_tree():
+		return "hidden"
+	if current_service_type == ServiceHistory.ServiceType.COCO:
+		return "autocoder"
+	if current_service_type != ServiceHistory.ServiceType.CHAT:
+		return ""
+	var pane: ChatPane = SingletonObject.Chats
+	var tab: int = pane.current_tab
+	if tab >= 0 and tab < pane.get_tab_count() and not pane.is_tab_hidden(tab) and pane.is_visible_in_tree():
+		var key := _left_view_key(pane.current_chat())
+		if not key.is_empty():
+			return key
+	return "chat"
+
+
+func get_plugin_left_views() -> Array[Dictionary]:
+	var views: Array[Dictionary] = []
+	for key: String in _left_views:
+		views.append({"id": key, "label": _left_views[key].label})
+	return views
+
+
+func blocks_left_view_message(history: ServiceHistory) -> bool:
+	var key := _left_view_key(history)
+	return not key.is_empty() and get_left_view() != key
+
+
+func _sync_left_view() -> void:
+	_left_view_update_queued = false
+	var history: ChatHistory = SingletonObject.Chats.current_chat()
+	if history != _retired_history:
+		_retired_history = null
+	var key := get_left_view()
+	if key == "chat" and history != null and not history.Deleted:
+		_last_ordinary_chat_id = history.HistoryId
+	for mounted_key: String in _left_mounts:
+		_left_mounts[mounted_key].visible = key == mounted_key
+	_left_panel.visible = _left_views.has(key)
+	if _left_panel.visible and not _left_mounts.has(key):
+		var view: Dictionary = _left_views[key]
+		_left_mounts[key] = PluginScenePanelHost.instantiate_into(
+			_left_panel, view.plugin, view.panel, null, "left:" + key)
+
+
+func choose_left_view(key: String, from_tool: bool = false) -> Dictionary:
+	if key == get_left_view():
+		return {"success": true, "view": key}
+	if key not in ["chat", "autocoder", "hidden"] and not _left_views.has(key):
+		return {"error": "Unknown left-pane view: " + key}
+	var pane: ChatPane = SingletonObject.Chats
+	if from_tool:
+		var reason: String = pane.left_view_switch_blocker()
+		if not reason.is_empty():
+			return {"error": reason}
+	var front := pane.current_chat()
+	if get_left_view() == "chat" and front != null:
+		_last_ordinary_chat_id = front.HistoryId
+	if key == "hidden":
+		SingletonObject.main_ui.set_chat_pane_visible(false)
+	elif key == "autocoder":
+		SingletonObject.main_ui.set_chat_pane_visible(true)
+		_switch_to_service_type(ServiceHistory.ServiceType.COCO)
+	elif key == "chat":
+		_show_ordinary_chat(pane)
+	else:
+		var view: Dictionary = _left_views[key]
+		var history: ChatHistory
+		for candidate: ChatHistory in SingletonObject.ChatList:
+			if not candidate.Deleted and candidate.LeftViewPluginId == view.plugin and candidate.LeftViewId == view.id:
+				if history != null:
+					return {"error": "More than one chat is linked to " + view.label}
+				history = candidate
+		if history == null:
+			history = pane.create_view_chat(view.label, view.plugin, view.id, view.prompt)
+		_retired_history = null
+		if history.Archived:
+			pane.set_show_archived(true)
+		if not pane.show_new_chat(history):
+			return {"error": "Could not show the chat for " + view.label}
+	return {"success": true, "view": get_left_view()}
+
+
+func _show_ordinary_chat(pane: ChatPane) -> void:
+	SingletonObject.main_ui.set_chat_pane_visible(true)
+	_switch_to_service_type(ServiceHistory.ServiceType.CHAT)
+	var history: ChatHistory = pane.find_chat_by_id(_last_ordinary_chat_id) as ChatHistory
+	if history == null or history.Deleted or not _left_view_key(history).is_empty():
+		history = null
+		for candidate: ChatHistory in SingletonObject.ChatList:
+			if not candidate.Deleted and not candidate.Archived and _left_view_key(candidate).is_empty():
+				history = candidate
+				break
+	if history == null and not _left_view_key(pane.current_chat()).is_empty():
+		history = pane.create_view_chat("Chat")
+	if history == null:
+		return
+	if history.Archived:
+		pane.set_show_archived(true)
+	pane.show_new_chat(history)
 
 
 func _initialize_services_by_type():
@@ -210,6 +420,7 @@ func _switch_to_service_type(service_type: ServiceHistory.ServiceType):
 		_load_histories_for_service_type(service_type)
 		_update_ui_for_service_type(service_type)
 		_update_provider_options_for_current_type()
+		_queue_left_view_update()
 
 
 

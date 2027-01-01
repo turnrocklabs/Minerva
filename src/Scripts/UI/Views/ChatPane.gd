@@ -1945,6 +1945,49 @@ func show_new_chat(history: ChatHistory) -> bool:
 	current_tab = tab_index
 	return current_tab == tab_index
 
+
+func create_view_chat(label: String, plugin_id: String = "", view_id: String = "", prompt: String = "") -> ChatHistory:
+	var provider := _provider_option_button.get_selected_provider()
+	if provider == null:
+		provider = SingletonObject.API_MODEL_PROVIDER_SCRIPTS[0].new()
+	var history := ChatHistory.new(provider)
+	history.HistoryName = label
+	history.LeftViewPluginId = plugin_id
+	history.LeftViewId = view_id
+	if not prompt.is_empty():
+		history.set_system_prompt(prompt)
+	elif provider.requires_default_system_prompt:
+		history.set_system_prompt(provider.default_system_prompt)
+	SingletonObject.ChatList.append(history)
+	render_history(history)
+	return history
+
+
+func left_view_switch_blocker() -> String:
+	if not get_user_input_text().is_empty():
+		return "The composer has unsent text."
+	if (is_instance_valid(SingletonObject.AtT) and SingletonObject.AtT.has_pending_dictation()) \
+			or (_voice_gateway != null and _voice_gateway.has_pending_dictation()) \
+			or not _gateway_transcriptions.is_empty() or not _voice_utterance_queue.is_empty():
+		return "Dictation is still in progress."
+	var broker: CapabilityBroker = SingletonObject.plugin_capability_broker
+	if broker != null and ((broker.audio_input != null and broker.audio_input.has_pending_dictation())
+			or (broker.chat_target != null and broker.chat_target.has_pending_dictation())):
+		return "Plugin dictation is still in progress."
+	var history := current_chat()
+	var history_id: String = history.HistoryId if history != null else ""
+	for container: NotesContainer in [SingletonObject.notes_container, SingletonObject.drawer_notes_container]:
+		if container == null:
+			continue
+		for index in container.get_tab_count():
+			for note: Note in container.get_notes(index):
+				if note.enabled and not note.file.is_empty() and note.is_linked_to_chat(history_id):
+					return "The composer has files waiting to be sent."
+	for proxy: Note.Proxy in SingletonObject.detached_note_proxies:
+		if proxy.matches_chat(history_id):
+			return "The composer has attachments waiting to be sent."
+	return ""
+
 ## Generates the full turn prompt using the history of the active chat and the selected provider.
 ## `append_item` will be present in the prompt, but WON'T be added to chat history inside this function.[br]
 ## If [param refresh_detached] is `true`, [method NotesContainer.to_prompt] will regenerate the editor notes.[br]
@@ -5057,6 +5100,8 @@ func _apply_tab_filters() -> void:
 	_set_pane_empty_state(not any_visible)
 	_refresh_tab_tooltips()
 	_schedule_active_chat_check()
+	if SingletonObject.chat != null:
+		SingletonObject.chat._queue_left_view_update()
 
 
 ## Show the whole tab container, or the empty-state placeholder instead.
@@ -5416,6 +5461,8 @@ func delete_chat(history: ServiceHistory) -> bool:
 	history.DeletedAt = int(Time.get_unix_time_from_system())
 	history.DeletedSeq = _next_delete_seq()
 	history.Deleted = true
+	history.LeftViewPluginId = ""
+	history.LeftViewId = ""
 	# Soft-delete leaves the request running and the history restorable. Its
 	# report is consumed by release/cancel, including while the tab is hidden.
 	prune_empty_groups()

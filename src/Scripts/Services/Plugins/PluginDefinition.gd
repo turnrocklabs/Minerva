@@ -860,6 +860,7 @@ static func _from_dict_internal(data: Dictionary) -> PluginDefinition:
 		def.ui_ipc_messages.append(str(msg))
 
 	var panel_list: Array = ui.get("panels", [])
+	var left_view_ids: Dictionary = {}
 	for panel in panel_list:
 		# §2.2: String entries are rejected — no backward-compat.
 		if panel is String:
@@ -879,6 +880,12 @@ static func _from_dict_internal(data: Dictionary) -> PluginDefinition:
 			return null
 
 		var typed_panel: Dictionary = parse_result as Dictionary
+		if typed_panel.has("left_view"):
+			var view_id: String = typed_panel.left_view.id
+			if left_view_ids.has(view_id):
+				push_error("[PluginDefinition] Duplicate left-pane view '%s'" % view_id)
+				return null
+			left_view_ids[view_id] = true
 		def.ui_panels.append(typed_panel)
 		def.ui_panel_names.append(typed_panel.get("name", "") as String)
 
@@ -1065,6 +1072,18 @@ static func _parse_panel_entry(panel: Dictionary, ipc_allowlist: Array[String]) 
 		"name": panel_name,
 		"kind": kind,
 	}
+
+	if panel.has("left_view"):
+		var left_view: Variant = panel.left_view
+		if kind != "godot_scene" or not left_view is Dictionary:
+			return {"error": "panel_left_view_invalid", "detail": {"name": panel_name}}
+		var id: Variant = left_view.get("id")
+		var label: Variant = left_view.get("label")
+		var prompt: Variant = left_view.get("prompt", "")
+		if not id is String or not id.is_valid_identifier() or not label is String \
+				or label.strip_edges().is_empty() or not prompt is String:
+			return {"error": "panel_left_view_invalid", "detail": {"name": panel_name}}
+		result["left_view"] = {"id": id, "label": label.strip_edges(), "prompt": prompt}
 
 	if kind == "godot_scene":
 		# entry_scene required

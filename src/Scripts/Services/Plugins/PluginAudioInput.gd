@@ -37,6 +37,10 @@ var _active: Session
 var _next_id: int = 0
 
 
+func has_pending_dictation() -> bool:
+	return _active != null
+
+
 func _init(devices: PluginAudioDevices, target: PluginHostChatTarget, config: VoiceConfig,
 		voice: Callable, send: Callable, notify: Callable, next_frame: Callable, admit: Callable) -> void:
 	_devices = devices

@@ -19,6 +19,21 @@ var service_type: ServiceType
 var HistoryId: String:
 	set(value): SingletonObject.call_deferred("save_state", false); HistoryId = value
 
+var LeftViewPluginId: String = ""
+var LeftViewId: String = ""
+
+
+func set_system_prompt(prompt: String) -> void:
+	var item := ChatHistoryItem.new()
+	item.Message = prompt
+	item.Role = ChatHistoryItem.ChatRole.SYSTEM
+	if HasUsedSystemPrompt and not HistoryItemList.is_empty():
+		HistoryItemList[0] = item
+	else:
+		HistoryItemList.insert(0, item)
+		HasUsedSystemPrompt = true
+	SystemPromptEnabled = true
+
 var HistoryName: String:
 	set(value): SingletonObject.call_deferred("save_state", false); HistoryName = value
 
@@ -243,6 +258,8 @@ var provider: BaseProvider:
 
 static var SERIALIZER_FIELDS = [
 	"HistoryId",
+	"LeftViewPluginId",
+	"LeftViewId",
 	"HistoryName",
 	"HistoryItemList",
 	"Provider",
@@ -472,6 +489,9 @@ func Serialize() -> Dictionary:
 		"PassthroughCommand": PassthroughCommand,
 		"PassthroughCwd": PassthroughCwd,
 	}
+	if not LeftViewPluginId.is_empty() and not LeftViewId.is_empty():
+		save_dict["LeftViewPluginId"] = LeftViewPluginId
+		save_dict["LeftViewId"] = LeftViewId
 	if model_generation:
 		for field: String in ["Temperature", "TopP", "FrequencyPenalty", "PresencePenalty", "GenerationOptions"]:
 			save_dict.erase(field)
@@ -564,6 +584,9 @@ static func Deserialize(data: Dictionary) -> ServiceHistory:
 	if data.has("AgentMaxToolResultLength"):
 		history.AgentMaxToolResultLength = int(data.get("AgentMaxToolResultLength", 0))
 	# Retired per-chat context thresholds are intentionally ignored on load.
+	if history is ChatHistory:
+		history.LeftViewPluginId = str(data.get("LeftViewPluginId", ""))
+		history.LeftViewId = str(data.get("LeftViewId", ""))
 	if data.has("AgentModeEnabled"):
 		history.AgentModeEnabled = data.get("AgentModeEnabled", false)
 	# Retired per-chat ReasoningEffort is intentionally ignored (owner D4).

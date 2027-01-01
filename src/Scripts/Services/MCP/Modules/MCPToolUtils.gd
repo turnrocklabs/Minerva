@@ -330,6 +330,8 @@ static func submit_user_message(history, text: String,
 		defer_when_question_pending: bool = false, urgent: bool = false) -> Dictionary:
 	if history == null:
 		return error("Chat not available")
+	if SingletonObject.chat != null and SingletonObject.chat.blocks_left_view_message(history):
+		return error("Select this plugin chat before sending it a message.")
 	var provider: BaseProvider = history.provider
 	var unavailable := ModelResolver.unavailable_message(provider)
 	if not unavailable.is_empty():

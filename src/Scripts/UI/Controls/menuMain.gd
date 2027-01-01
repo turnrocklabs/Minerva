@@ -532,11 +532,8 @@ func _open_tool_settings() -> void:
 func _setup_chats_submenu() -> void:
 	var chats_submenu := PopupMenu.new()
 	chats_submenu.name = "ChatsSubmenu"
-	chats_submenu.add_radio_check_item("Chat", 0)
-	chats_submenu.add_radio_check_item("Autocoder", 1)
-	chats_submenu.add_separator()
-	chats_submenu.add_item("Hide Pane", 2)
 	chats_submenu.id_pressed.connect(_on_chats_submenu_id_pressed)
+	_refresh_chats_submenu(chats_submenu)
 	view.add_child(chats_submenu)
 
 	# Replace the first item (Chats) with a submenu and remove checkbox
@@ -544,21 +541,32 @@ func _setup_chats_submenu() -> void:
 	view.set_item_submenu(0, chats_submenu.name)
 
 
-## Handle Chats submenu selection for switching between Chat and Autocoder
+func _refresh_chats_submenu(menu: PopupMenu) -> void:
+	var chat: Chat = SingletonObject.chat
+	var active: String = chat.get_left_view() if chat != null else ""
+	var entries: Array[Dictionary] = [{"id": "chat", "label": "Chat"}, {"id": "autocoder", "label": "Autocoder"}]
+	if chat != null:
+		entries.append_array(chat.get_plugin_left_views())
+	menu.clear()
+	for entry: Dictionary in entries:
+		menu.add_radio_check_item(entry.label)
+		var index: int = menu.item_count - 1
+		menu.set_item_metadata(index, entry.id)
+		menu.set_item_checked(index, active == entry.id)
+	menu.add_separator()
+	menu.add_radio_check_item("Hide Pane")
+	menu.set_item_metadata(menu.item_count - 1, "hidden")
+	menu.set_item_checked(menu.item_count - 1, active == "hidden")
+
+
 func _on_chats_submenu_id_pressed(id: int) -> void:
-	match id:
-		0:  # Chat
-			SingletonObject.main_ui.set_chat_pane_visible(true)
-			var chat_instance = SingletonObject.chat
-			if chat_instance:
-				chat_instance._switch_to_service_type(ServiceHistory.ServiceType.CHAT)
-		1:  # Autocoder
-			SingletonObject.main_ui.set_chat_pane_visible(true)
-			var chat_instance = SingletonObject.chat
-			if chat_instance:
-				chat_instance._switch_to_service_type(ServiceHistory.ServiceType.COCO)
-		2:  # Hide Pane
-			SingletonObject.main_ui.set_chat_pane_visible(false)
+	var chat: Chat = SingletonObject.chat
+	if chat == null:
+		return
+	var menu: PopupMenu = view.get_node("ChatsSubmenu")
+	var result := chat.choose_left_view(str(menu.get_item_metadata(menu.get_item_index(id))))
+	if result.has("error"):
+		SingletonObject.create_toast_notification(result.error, ToastNotification.Type.WARNING)
 
 
 func _nudge_pull_all() -> void:
@@ -1417,19 +1425,9 @@ func _on_view_about_to_popup():
 	view.set_item_checked(2, SingletonObject.main_ui.notes_pane.visible)
 	view.set_item_checked(view.get_item_index(10), SingletonObject.main_ui.terminal_pane.visible)
 
-	# Update Chats submenu radio state
-	var chats_submenu = view.get_node_or_null("ChatsSubmenu")
+	var chats_submenu: PopupMenu = view.get_node_or_null("ChatsSubmenu")
 	if chats_submenu:
-		var pane_visible = SingletonObject.main_ui.chat_pane.visible
-		var chat_instance = SingletonObject.chat
-		if chat_instance and pane_visible:
-			var is_chat = chat_instance.current_service_type == ServiceHistory.ServiceType.CHAT
-			chats_submenu.set_item_checked(0, is_chat)  # Chat
-			chats_submenu.set_item_checked(1, not is_chat)  # Autocoder
-		else:
-			# Pane is hidden - uncheck both
-			chats_submenu.set_item_checked(0, false)
-			chats_submenu.set_item_checked(1, false)
+		_refresh_chats_submenu(chats_submenu)
 
 func _on_file_about_to_popup():
 	var editor := SingletonObject.editor_pane.Tabs.get_current_tab_control() as Editor

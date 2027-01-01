@@ -84,6 +84,10 @@ var _web_ptt_gateway: VoiceGatewayClient
 var _web_ptt_error: String = ""
 
 
+func has_pending_dictation() -> bool:
+	return _active_ptt_req != null or _web_ptt_completion.is_valid()
+
+
 func _ready():
 	var idx = AudioServer.get_bus_index("Rec")
 	effect = AudioServer.get_bus_effect(idx, 0)

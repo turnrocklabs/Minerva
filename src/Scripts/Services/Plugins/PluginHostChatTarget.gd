@@ -40,6 +40,10 @@ var _next_frame: Callable
 var _external_ptt_owner := ""
 
 
+func has_pending_dictation() -> bool:
+	return not _external_ptt_owner.is_empty()
+
+
 func _init(chat_pane: Callable, notify: Callable, minerva_ptt_idle: Callable, next_frame: Callable) -> void:
 	_chat_pane = chat_pane
 	_notify = notify
@@ -122,7 +126,8 @@ func _release_external_ptt(plugin_id: String) -> void:
 func _submit(plugin_id: String, pane: ChatPane, expected_chat_id: String) -> Dictionary:
 	var visible: ServiceHistory = pane.current_chat()
 	var visible_id := str(visible.HistoryId) if visible != null else ""
-	if visible_id != expected_chat_id:
+	if visible_id != expected_chat_id or (SingletonObject.chat != null
+			and SingletonObject.chat.blocks_left_view_message(visible)):
 		return _refuse(plugin_id, ERROR_CHAT_CHANGED,
 			"Not sent: the visible chat changed since this message was started (plugin '%s')." % plugin_id)
 	var text: String = pane.get_user_input_text()
