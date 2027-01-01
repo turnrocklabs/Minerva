@@ -61,9 +61,8 @@ func _update_stop_button() -> void:
 func _update_compact_button() -> void:
 	pass
 
-func _execute_regular_chat(text: String, generation_options: Dictionary, _promoted: bool,
-		origin: Dictionary, target_history: ChatHistory = null) -> void:
-	var history: ChatHistory = target_history if target_history != null else SingletonObject.ChatList[current_tab]
+func execute_regular_chat(text: String, generation_options: Dictionary = {}, _promoted: bool = false, origin: Dictionary = {}) -> void:
+	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 	if _queue_if_busy(history, text, ChatOutgoingQueue.Mode.REGULAR, generation_options, origin):
 		return
 	var turn_token: int = _begin_chat_turn(history, origin)

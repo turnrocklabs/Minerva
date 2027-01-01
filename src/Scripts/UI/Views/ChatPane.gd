@@ -1038,8 +1038,7 @@ func handle_human_provider_message(history: ChatHistory, user_history_item: Chat
 	
 	# Handle and append user message
 	history.HistoryItemList.append(user_history_item)
-	if turn_token < 0:
-		_settle_box_send(history, send_id)
+	_settle_box_send(history, send_id)
 	var usr_msg_node: = history.VBox.add_history_item(user_history_item)
 	usr_msg_node.regeneratable = true
 	usr_msg_node.render()
@@ -1059,9 +1058,6 @@ func handle_human_provider_message(history: ChatHistory, user_history_item: Chat
 	mdl_msg_node.editable = true
 	mdl_msg_node.render()
 	mdl_msg_node.set_edit()
-	if turn_token >= 0:
-		_show_reserved_lines(history, send_id, mdl_msg_node)
-		_settle_box_send(history, send_id)
 
 # Create and setup a model message node
 func create_model_message_node(history: ChatHistory, dummy_item: ChatHistoryItem) -> Control:
@@ -2564,11 +2560,7 @@ func _send_sequential_text(history: ChatHistory, text: String, send_id: int, ori
 	var busy := history.is_request_active
 	var reserved: Array[ChatOutgoingQueue.Entry] = []
 	for index in range(0 if busy else 1, lines.size()):
-		var entry := _outgoing_queue.enqueue(history.HistoryId, lines[index],
-			ChatOutgoingQueue.Mode.SEQUENTIAL, {}, false, line_origin)
-		if busy:
-			entry.bubble = _add_pending_bubble(history, entry)
-		reserved.append(entry)
+		reserved.append(_enqueue_outgoing(history, lines[index], ChatOutgoingQueue.Mode.SEQUENTIAL, {}, line_origin))
 	if busy:
 		_settle_box_send(history, send_id, "", true)
 		return
@@ -2577,20 +2569,6 @@ func _send_sequential_text(history: ChatHistory, text: String, send_id: int, ori
 	_box_send_id = send_id
 	execute_regular_chat(lines[0], {}, false, line_origin)
 	_box_send_id = 0
-
-
-## The batch's FIFO entries already exist. Show their bubbles after line one.
-func _show_reserved_lines(history: ChatHistory, send_id: int, response: Control) -> void:
-	var batch: Dictionary = _sequential_box_sends.get(send_id, {})
-	var after := response.get_index()
-	for entry: ChatOutgoingQueue.Entry in batch.get("entries", []):
-		if _outgoing_queue.find(entry.id) != entry:
-			continue
-		var bubble := _add_pending_bubble(history, entry)
-		entry.bubble = bubble
-		if is_instance_valid(bubble):
-			after += 1
-			history.VBox.move_child(bubble, after)
 
 
 #region Input-box send outcomes
@@ -3068,29 +3046,22 @@ func _blocked_by_trailing_user(last_msg: ChatHistoryItem, promoted: bool) -> boo
 ## Deferred agent sends resolve the original history after intervening tab changes.
 func send_agent_message(history: ChatHistory, text: String) -> void:
 	var tab: int = SingletonObject.ChatList.find(history)
-	if tab < 0 or tab >= get_tab_count():
-		return
-	if not is_tab_hidden(tab):
+	if tab >= 0:
 		current_tab = tab
-	_execute_regular_chat(text, {}, false, {}, history)
+		execute_regular_chat(text)
 
 
 ## `promoted` marks a message the outgoing queue just handed over (see
 ## _drain_outgoing_queue): it has already left the queue as DISPATCHED, so this
 ## call must send it or the message is lost with a receipt that says otherwise.
 func execute_regular_chat(text: String, generation_options: Dictionary = {}, promoted: bool = false, origin: Dictionary = {}) -> void:
-	await _execute_regular_chat(text, generation_options, promoted, origin)
-
-
-func _execute_regular_chat(text: String, generation_options: Dictionary, promoted: bool,
-		origin: Dictionary, target_history: ChatHistory = null) -> void:
 	var send_id := _claim_box_send()
 	var sequential: bool = origin.get("_sequential", false)
 	if not SingletonObject.project_open_blocker(true).is_empty():
 		_settle_box_send(null, send_id, "project_opening")
 		return
 	print("[ChatPane] execute_regular_chat called, text length: %d" % text.length())
-	var _history: ChatHistory = target_history if target_history != null else SingletonObject.ChatList[current_tab]
+	var _history: ChatHistory = SingletonObject.ChatList[current_tab]
 	var chat: Chat = SingletonObject.chat
 	var active_left_view := chat != null and chat.is_active_left_view_chat(_history)
 	if _history.provider == null or (active_left_view and _history.provider is HumanProvider):
@@ -3107,12 +3078,11 @@ func _execute_regular_chat(text: String, generation_options: Dictionary, promote
 		return
 
 	# Check if it's a CoreProvider that requires HCP-style execution
-	if _history.provider is CoreProvider:
-		var core_provider := _history.provider as CoreProvider
+	if SingletonObject.ChatList[current_tab].provider is CoreProvider:
+		var core_provider := SingletonObject.ChatList[current_tab].provider as CoreProvider
 		# Only use HCP chat for non-OpenAI services (ETSU, etc.)
 		if not core_provider._is_openai_compatible_service():
-			var form_hidden := target_history != null and (current_chat() != target_history or is_tab_hidden(current_tab))
-			if sequential or form_hidden:
+			if sequential:
 				SingletonObject.create_toast_notification("Use the form to send this request.", ToastNotification.Type.WARNING)
 				_settle_box_send(_history, send_id, "form_required")
 				return
@@ -3129,12 +3099,12 @@ func _execute_regular_chat(text: String, generation_options: Dictionary, promote
 		_settle_box_send(_history, send_id, "empty_input")
 		return
 
-	# Promoted and deferred agent sends may already have a hidden destination.
-	if target_history == null and not promoted and not ensure_chat_open():
+	# A promoted send already has a destination even when its tab is hidden.
+	if not promoted and not ensure_chat_open():
 		_settle_box_send(_history, send_id, "no_chat")
 		return
 
-	var history: ChatHistory = target_history if target_history != null else SingletonObject.ChatList[current_tab]
+	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 
 	# Single choke point for every turn entry point (send button, MCP
 	# minerva_send_message, worker-completion injection, trigger MESSAGE_EXISTING):
@@ -3212,8 +3182,6 @@ func _execute_regular_chat(text: String, generation_options: Dictionary, promote
 		ChatHistoryItem.ChatRole.MODEL, "")
 	dummy_item.provider = history.provider
 	var model_msg_node: Control = create_model_message_node(history, dummy_item)
-	if sequential:
-		_show_reserved_lines(history, send_id, model_msg_node)
 
 	var history_list := await _prepare_context(history, user_history_item, true, turn_token)
 	if _turn_stopped(history, turn_token):
@@ -4162,9 +4130,9 @@ func execute_parallel_chat(text_input: String, turn_token: int, promoted: bool =
 	multi_message_container.add_child(run.usr_messages_container)
 	multi_message_container.add_child(run.mdl_messages_container)
 	var parallel_message_loading: = parallel_loading.instantiate()
-	history.VBox.add_child(parallel_message_loading)
+	history.VBox.add_turn_node(parallel_message_loading)
 	history.VBox.scroll_to_bottom()
-	history.VBox.add_child(multi_message_container)
+	history.VBox.add_turn_node(multi_message_container)
 	
 	run.user_slider_uuid = SingletonObject.generate_UUID()
 	run.model_slider_uuid = SingletonObject.generate_UUID()

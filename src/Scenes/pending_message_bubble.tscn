@@ -2,7 +2,7 @@
 
 [ext_resource type="Script" path="res://Scripts/UI/Controls/PendingMessageBubble.gd" id="1_pmb"]
 
-[node name="PendingMessageBubble" type="PanelContainer"]
+[node name="PendingMessageBubble" type="PanelContainer" groups=["chat_pending_message"]]
 offset_right = 400.0
 offset_bottom = 40.0
 tooltip_text = "Queued — sends when the current response finishes"

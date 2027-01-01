@@ -165,18 +165,32 @@ func add_history_item(item: ChatHistoryItem, add_as_child: bool = true) -> Messa
 	if item.Role == ChatHistoryItem.ChatRole.TOOL and not item.Visible:
 		return null
 
-	var msg_node = MessageMarkdown.new_message()
+	var msg_node: MessageMarkdown = MessageMarkdown.new_message()
 	msg_node.history_item = item
 	item.rendered_node = msg_node
 
 	if add_as_child:
-		add_child(msg_node)
+		add_turn_node(msg_node)
 
 	#scroll_to_bottom()
 
 	# scroll_container.ensure_control_visible(msg_node)
 
 	return msg_node
+
+
+## Keep the active conversation above messages that are still waiting to send.
+func add_turn_node(node: Node) -> void:
+	add_child(node)
+	if not is_inside_tree():
+		return
+	var insert_at := node.get_index()
+	for bubble in get_tree().get_nodes_in_group("chat_pending_message"):
+		if bubble.get_parent() == self and not bubble.is_queued_for_deletion():
+			insert_at = mini(insert_at, bubble.get_index())
+	if insert_at != node.get_index():
+		move_child(node, insert_at)
+
 
 ## Adds a program notification to the chat box
 ## This message is not saved on project save
