@@ -54,10 +54,11 @@ func _call(topic: String, data: Dictionary, mode: String, timeout: float, operat
 	if not completed.success:
 		completed["error"] = completed.error_message
 		return completed
-	if completed.kind == "binary":
-		return {"success": true, "audio": completed.binary, "request_id": completed.request_id, "transport": "binary"}
 	var params: Variant = completed.json.get("params", {})
 	var body: Variant = params.get("result") if params is Dictionary else null
+	if completed.kind == "binary":
+		return {"success": true, "audio": completed.binary, "request_id": completed.request_id, "transport": "binary",
+			"value": body if body is Dictionary else {}}
 	if not body is Dictionary:
 		return failure("invalid_voice_response", "Voice service returned a non-object result.")
 	return {"success": true, "value": body, "request_id": completed.request_id, "transport": "json"}
@@ -204,7 +205,8 @@ func _check_known_voice(voice: String, backend: String, voice_name: String = "")
 				break
 	return VoiceSelection.resolve(voices, voice_name, voice, backend)
 
-func synthesize_result(text: String, voice: String = "", backend: String = "kokoro", operation: VoiceOperation = null, voice_name: String = "") -> Dictionary:
+func synthesize_result(text: String, voice: String = "", backend: String = "kokoro", operation: VoiceOperation = null,
+		voice_name: String = "", word_timings: bool = false) -> Dictionary:
 	var selection := _check_known_voice(voice, backend, voice_name)
 	if not selection.success:
 		return selection
@@ -212,6 +214,8 @@ func synthesize_result(text: String, voice: String = "", backend: String = "koko
 	var selector: String = voice_name if not voice_name.is_empty() else voice
 	if not selector.is_empty():
 		data["voice_id"] = selector
+	if word_timings:
+		data["timings"] = "word"
 	var result := await _call("voice/tts/synthesize", data, "either", 120.0, operation)
 	if not result.success:
 		return result

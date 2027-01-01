@@ -18,6 +18,9 @@ func _on_panel_load_request(document: Dictionary) -> void:
 
 func _on_panel_save_request() -> Dictionary:
 	return {"source": text}
+
+func on_left_chat(event: Dictionary) -> void:
+	set_meta("left_chat_event", event)
 """
 const PANEL_SCENE := """[gd_scene load_steps=2 format=3]
 
@@ -166,6 +169,46 @@ func _switch_left_pane_views() -> void:
 		_check(result.get("success") == true and active.get("view") == view_id, "tool switches to " + view_id)
 
 	var chats = _singleton.Chats
+	var chat_view = _singleton.chat
+	var header: Control = chat_view.get_node("%VBoxContainer2")
+	var mic: Control = chat_view.get_node("%btnMicrophone")
+	var send: Control = chat_view.get_node("%btnChat")
+	var stop: Control = chat_view.get_node("%AudioStop1")
+	var model: Control = chat_view.get_node("%ProviderOptionButton")
+	var input: Control = chat_view.get_node("%txtMainUserInput")
+	var inspector: Control = chat_view.get_node("%ChatControls/btnInspect")
+	var ordinary = chats.current_chat()
+	var normal_header: bool = header.visible
+	var normal_inspector: bool = inspector.visible
+	await server.call_tool("minerva_left_pane_view", {"view": PLUGIN_ID + "/fixture"})
+	await process_frame
+	await process_frame
+	await process_frame
+	var linked = chats.current_chat()
+	var mounted: Control = chat_view._left_mounts.get(PLUGIN_ID + "/fixture")
+	_check(mounted != null and mounted.is_visible_in_tree() and not header.is_visible_in_tree()
+		and not chats.is_visible_in_tree() and not inspector.is_visible_in_tree()
+		and mic.is_visible_in_tree() and send.is_visible_in_tree() and stop.is_visible_in_tree()
+		and model.is_visible_in_tree() and input.is_visible_in_tree(), "left view keeps only its panel and composer")
+	if mounted != null:
+		chat_view.left_view_turn_started(linked, "Linked question")
+		chat_view.left_view_turn_started(ordinary, "Ordinary question")
+		var event: Dictionary = mounted.get_meta("left_chat_event", {})
+		_check(event.get("kind") == "started" and event.get("question") == "Linked question",
+			"left panel hears only its own chat")
+		var item_script: GDScript = load("res://Scripts/Models/ChatHistoryItem.gd")
+		var item = item_script.new(item_script.PartType.TEXT, item_script.ChatRole.MODEL,
+			"A whole linked answer. ".repeat(200), true)
+		chat_view.left_view_turn_finished(linked, item, "completed")
+		event = mounted.get_meta("left_chat_event", {})
+		_check(event.get("answer") == item.Message, "left panel gets the full finished answer")
+	await server.call_tool("minerva_left_pane_view", {"view": "chat"})
+	await process_frame
+	await process_frame
+	await process_frame
+	_check(chats.is_visible_in_tree() and header.visible == normal_header and inspector.visible == normal_inspector,
+		"ordinary Chat restores its original toolbar and tabs")
+
 	chats.set_user_input_text("Unsent draft")
 	var refused: Dictionary = await server.call_tool("minerva_left_pane_view", {"view": "hidden"})
 	_check(str(refused.get("error", "")).contains("unsent text") and _singleton.chat.get_left_view() == "chat"

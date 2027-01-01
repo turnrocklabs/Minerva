@@ -41,6 +41,50 @@ func _capture(client, method: String, args: Array, output: Dictionary) -> void:
 func _last_id(client) -> String:
 	return client.sent.back().params.request_id
 
+
+func _left_view_named_speech(transport, config) -> void:
+	var view = load("res://Scenes/chat.gd").new()
+	var pane = load("res://test/fixtures/voice_speech_pane.gd").new()
+	root.add_child(pane)
+	var player := AudioStreamPlayer.new()
+	pane.add_child(player)
+	pane._tts_player = player
+	var history = load("res://Scripts/Models/ChatHistory.gd").new(null)
+	var operation_script: GDScript = load("res://Scripts/Services/Voice/SpeechOperation.gd")
+	var operation = operation_script.new()
+	var ordinary_voice: String = config.voice_name
+	var original_mode: int = config.speak_mode
+	config.speak_mode = config.SpeakMode.SUMMARIZE
+	var before: int = transport.sent.size()
+	view._play_left_view_speech(history, pane, operation, "Speak the entire answer.", "Ms Water", "voxcpm2")
+	if transport.sent.size() == before + 1:
+		transport.reply(_last_id(transport), {"voices": [
+			{"id": "fixture-water", "name": "Ms Water", "available_backends": ["voxcpm2"]},
+		]})
+	if transport.sent.size() == before + 2:
+		var sent: Dictionary = transport.sent.back().params.data
+		check("left-view speech uses the exact named voice, full text and word timing",
+			sent == {"text": "Speak the entire answer.", "voice_id": "fixture-water", "backend": "voxcpm2", "timings": "word"})
+		_deliver_binary(transport, _last_id(transport), FileAccess.get_file_as_bytes("res://assets/Audio/notification-pcm.wav"))
+	else:
+		check("left-view speech used the discovered voice", false)
+	check("left-view playback starts independently of the saved voice and summary mode",
+		operation.playback_started and config.voice_name == ordinary_voice and config.speak_mode == config.SpeakMode.SUMMARIZE)
+	operation.cancel()
+	check("cancelling left-view speech also stops its player", operation.done and not player.playing)
+	var unknown = operation_script.new()
+	before = transport.sent.size()
+	view._play_left_view_speech(history, pane, unknown, "No alternate voice.", "Missing voice", "voxcpm2")
+	if transport.sent.size() == before + 1:
+		transport.reply(_last_id(transport), {"voices": [
+			{"id": "fixture-water", "name": "Ms Water", "available_backends": ["voxcpm2"]},
+		]})
+	check("an unknown left-view voice never starts synthesis", unknown.done
+		and unknown.completion_outcome.get("error_code") == "voice_unavailable" and transport.sent.size() == before + 1)
+	config.speak_mode = original_mode
+	pane.free()
+	view.free()
+
 func _no_builtin_voice_container(so) -> void:
 	var previous = so.docker_manager
 	so.docker_manager = null
@@ -925,6 +969,7 @@ func _run() -> void:
 	check("one-shot client refuses a player freed during synthesis without typed-call errors", pending_speech.done and output.result.error_code == "no_audio_player")
 
 	await _voice_snapshot_contract(so, voice, transport, config)
+	_left_view_named_speech(transport, config)
 	core.client = saved.client
 	core.registered = saved.registered
 	core.services.assign(saved.services)

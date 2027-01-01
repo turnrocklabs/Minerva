@@ -639,6 +639,8 @@ func open_project_given_path(project_path: String) -> int:
 	# Deserialize with error handling
 	var deserialize_result := await deserialize_project(project_data)
 	SingletonObject.project_opening = false
+	if is_instance_valid(SingletonObject.chat):
+		SingletonObject.chat.refresh_left_view()
 	if deserialize_result != OK:
 		push_error("Error during project deserialization")
 		return deserialize_result

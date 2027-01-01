@@ -1961,7 +1961,7 @@ func show_new_chat(history: ChatHistory) -> bool:
 	if SingletonObject.chat.get_current_service_type() != ServiceHistory.ServiceType.CHAT:
 		SingletonObject.chat._switch_to_service_type(ServiceHistory.ServiceType.CHAT)
 	_apply_tab_filters()
-	if is_tab_hidden(tab_index) or not is_visible_in_tree():
+	if is_tab_hidden(tab_index) or not SingletonObject.chat.is_visible_in_tree():
 		return false
 	current_tab = tab_index
 	return current_tab == tab_index
@@ -2560,6 +2560,11 @@ func _settle_box_send(history: ServiceHistory, send_id: int, dropped_reason: Str
 		user_message_admitted.emit(history_id, send_id, queued)
 	else:
 		user_message_dropped.emit(history_id, send_id, dropped_reason)
+		var chat: Chat = SingletonObject.chat
+		if chat != null and chat.is_active_left_view_chat(history) \
+				and dropped_reason not in ["empty_input", "stopped", "model_not_available", "account_required"]:
+			SingletonObject.create_toast_notification(
+				"Message could not be sent (%s)." % dropped_reason.replace("_", " "), ToastNotification.Type.WARNING)
 
 #endregion
 
@@ -2889,6 +2894,9 @@ func _silence_turn(history: ServiceHistory, turn_token: int) -> void:
 
 func _emit_turn_completed(history: ServiceHistory, reply: ChatHistoryItem, outcome: String, origin: Dictionary = {}) -> void:
 	chat_turn_completed.emit(ChatEventPayloads.turn_completed(history, reply, outcome, origin))
+	var chat: Chat = SingletonObject.chat
+	if chat != null:
+		chat.left_view_turn_finished(history, reply, outcome)
 
 
 func _turn_origin(history: ServiceHistory, turn_token: int) -> Dictionary:
@@ -2968,6 +2976,14 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 		return
 	print("[ChatPane] execute_regular_chat called, text length: %d" % text.length())
 	var _history: ChatHistory = SingletonObject.ChatList[current_tab]
+	var chat: Chat = SingletonObject.chat
+	var active_left_view := chat != null and chat.is_active_left_view_chat(_history)
+	if active_left_view and (_history.provider == null or _history.provider is HumanProvider):
+		SingletonObject.create_toast_notification("Choose a model before sending.", ToastNotification.Type.WARNING)
+		if send_id > 0:
+			chat.txt_main_user_input.text = text
+		_settle_box_send(_history, send_id, "model_not_available")
+		return
 	print("[ChatPane] current_tab=%d, AgentModeEnabled=%s, provider=%s" % [current_tab, _history.AgentModeEnabled, _history.provider.provider_name if _history.provider else "null"])
 	var unavailable := ModelResolver.unavailable_message(_history.provider)
 	if not unavailable.is_empty():
@@ -2980,6 +2996,12 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 		var core_provider := SingletonObject.ChatList[current_tab].provider as CoreProvider
 		# Only use HCP chat for non-OpenAI services (ETSU, etc.)
 		if not core_provider._is_openai_compatible_service():
+			if active_left_view:
+				SingletonObject.create_toast_notification("Choose a conversational model for this view.", ToastNotification.Type.WARNING)
+				if send_id > 0:
+					chat.txt_main_user_input.text = text
+				_settle_box_send(_history, send_id, "model_not_available")
+				return
 			execute_hcp_chat(send_id, origin)
 			return
 
@@ -3035,6 +3057,9 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 		_silence_turn(history, turn_token)
 		_release_chat_turn(history, turn_token)
 		return
+
+	if active_left_view:
+		chat.left_view_turn_started(history, text)
 
 	# Setup agent mode tools if enabled for this chat
 	print("[Chat] Checking agent mode: AgentModeEnabled=%s, has_set_tools=%s, history_id=%s" % [history.AgentModeEnabled, history.provider.has_method("set_tools"), history.HistoryId])
@@ -6019,6 +6044,8 @@ func _update_stop_button() -> void:
 	if not is_instance_valid(audio_stop_1):
 		return
 	var voice_active := _tts_busy or not _gateway_transcriptions.is_empty() or not _voice_utterance_queue.is_empty()
+	var chat: Chat = SingletonObject.chat
+	voice_active = voice_active or (chat != null and chat.is_left_view_speaking())
 	if is_instance_valid(SingletonObject.AtT):
 		voice_active = voice_active or SingletonObject.AtT.ptt_state != SingletonObject.AtT.PTTState.READY
 	if current_tab >= 0 and current_tab < SingletonObject.ChatList.size():
@@ -6122,7 +6149,7 @@ func foreground_chat_blocker() -> String:
 		return "The left pane is hidden."
 	if view == "autocoder":
 		return "Autocoder is in front."
-	if view.is_empty() or not is_visible_in_tree() or current_chat() == null \
+	if view.is_empty() or (view == "chat" and not is_visible_in_tree()) or current_chat() == null \
 			or current_tab >= get_tab_count() or is_tab_hidden(current_tab):
 		return "No chat is in front."
 	return ""
@@ -6218,6 +6245,9 @@ func _speak_chat_reply(history: ChatHistory, reply: ChatHistoryItem, user_text: 
 	if history.CallerDriven or reply == null or reply.Message.is_empty():
 		return
 	if SingletonObject.is_cancelled(history.HistoryId) or (turn_token >= 0 and _turn_stopped(history, turn_token)):
+		return
+	if not history.LeftViewId.is_empty():
+		_voice_on_response_complete()
 		return
 	_voice_speak_response(reply.Message, user_text, reply_node, origin)
 
@@ -6818,6 +6848,9 @@ func _on_audio_stop_1_pressed() -> void:
 	_gateway_stream_generations.clear()
 	for operation: VoiceOperation in voice_operations:
 		operation.cancel()
+	var chat: Chat = SingletonObject.chat
+	if chat != null:
+		chat.cancel_left_view_speech()
 	cancel_tts()
 	_voice_llm_busy = false
 	if is_instance_valid(SingletonObject.AtT):

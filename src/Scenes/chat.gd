@@ -2,7 +2,7 @@ class_name Chat
 extends Control
 
 @onready var _autocoder_manager: Control = %AutocoderManager
-@onready var _v_split_container: Control = %VSplitContainer
+@onready var _v_split_container: VSplitContainer = %VSplitContainer
 
 @onready var history_option_button: OptionButton = %HistoryOptionButton
 @onready var provider_option_button: ProviderOptionButton = %ProviderOptionButton
@@ -39,6 +39,11 @@ var _retired_history: ChatHistory
 var _last_ordinary_chat_id: String = ""
 var _left_view_update_queued: bool = false
 var _checking_left_generation: bool = false
+var _left_layout_restore: Dictionary[Control, bool] = {}
+var _normal_split_dragger := SplitContainer.DRAGGER_VISIBLE
+var _normal_composer_flags: int
+var _left_display_history: ChatHistory
+var _left_voice: SpeechOperation
 
 func _ready() -> void:
 	SingletonObject.chat = self
@@ -75,10 +80,14 @@ func _process(_delta: float) -> void:
 
 
 func _queue_left_view_update() -> void:
-	if not _left_view_update_queued and (not _left_views.is_empty() or not _left_mounts.is_empty()):
+	if not _left_view_update_queued and (not _left_views.is_empty() or not _left_mounts.is_empty() or not _left_layout_restore.is_empty()):
 		_left_view_update_queued = true
 		# The existing send path may restore a borrowed tab during this frame.
 		_defer_left_view_update.call_deferred()
+
+
+func refresh_left_view() -> void:
+	_queue_left_view_update()
 
 
 func _defer_left_view_update() -> void:
@@ -150,6 +159,9 @@ func _check_left_generation(plugin_id: String) -> void:
 
 func _unmount_left_view(key: String) -> void:
 	var mount: Control = _left_mounts[key]
+	if _left_display_history != null \
+			and key == _left_display_history.LeftViewPluginId.path_join(_left_display_history.LeftViewId):
+		cancel_left_view_speech()
 	_left_mounts.erase(key)
 	mount.hide()
 	PluginScenePanelHost.invoke_unload(mount)
@@ -173,7 +185,8 @@ func get_left_view() -> String:
 		return ""
 	var pane: ChatPane = SingletonObject.Chats
 	var tab: int = pane.current_tab
-	if tab >= 0 and tab < pane.get_tab_count() and not pane.is_tab_hidden(tab) and pane.is_visible_in_tree():
+	if tab >= 0 and tab < pane.get_tab_count() and not pane.is_tab_hidden(tab) \
+			and (pane.is_visible_in_tree() or not _left_layout_restore.is_empty()):
 		var key := _left_view_key(pane.current_chat())
 		if not key.is_empty():
 			return key
@@ -212,16 +225,202 @@ func _sync_left_view() -> void:
 	for mounted_key: String in _left_mounts:
 		_left_mounts[mounted_key].visible = key == mounted_key
 	_left_panel.visible = _left_views.has(key)
+	_set_left_view_layout(_left_panel.visible)
+	var linked_history: ChatHistory = history if _left_panel.visible and not SingletonObject.project_opening else null
+	var history_changed := _left_display_history != linked_history
+	if history_changed:
+		cancel_left_view_speech()
+		_left_display_history = linked_history
+	var mounted := false
 	if _left_panel.visible and not _left_mounts.has(key):
 		var view: Dictionary = _left_views[key]
 		var plugin_id: String = view.plugin
 		var panel_name: String = view.panel
 		_left_mounts[key] = PluginScenePanelHost.instantiate_into(
 			_left_panel, plugin_id, panel_name, null, "left:" + key)
+		mounted = true
+	if linked_history != null and (mounted or history_changed):
+		_restore_left_view_chat(linked_history)
+	if mounted:
+		var view: Dictionary = _left_views[key]
+		var plugin_id: String = view.plugin
 		if view.definition.state == PluginDefinition.State.INSTALLED:
 			var started := await _view_manager.start_plugin(plugin_id)
 			if started.has("error"):
 				push_warning("Could not start '%s' for its chat view: %s" % [view.plugin, started.error])
+
+
+func _set_left_view_layout(enabled: bool) -> void:
+	if enabled == (not _left_layout_restore.is_empty()):
+		return
+	var composer: Control = %VBoxContainer
+	if enabled:
+		var controls_to_hide: Array[Control] = [%VBoxContainer2, history_option_button, %SendMessageButton]
+		for child: Node in _left_panel.get_parent().get_children():
+			if child is Control and child != _left_panel:
+				controls_to_hide.append(child)
+		for child: Node in chat_controls.get_children():
+			if child is Control and child.name not in [&"btnMicrophone", &"AudioStop1", &"btnChat"]:
+				controls_to_hide.append(child)
+		for control: Control in controls_to_hide:
+			_left_layout_restore[control] = control.visible
+			control.hide()
+		_normal_split_dragger = _v_split_container.dragger_visibility
+		_normal_composer_flags = composer.size_flags_vertical
+		_v_split_container.dragger_visibility = SplitContainer.DRAGGER_HIDDEN_COLLAPSED
+		composer.size_flags_vertical = Control.SIZE_FILL
+		return
+	for control: Control in _left_layout_restore:
+		if is_instance_valid(control):
+			control.visible = _left_layout_restore[control]
+	_left_layout_restore.clear()
+	_v_split_container.dragger_visibility = _normal_split_dragger
+	composer.size_flags_vertical = _normal_composer_flags
+
+
+func _restore_left_view_chat(history: ChatHistory) -> void:
+	var question := ""
+	var answer := ""
+	var error := ""
+	for index in range(history.HistoryItemList.size() - 1, -1, -1):
+		var item := history.HistoryItemList[index]
+		if item.Role == ChatHistoryItem.ChatRole.USER:
+			question = item.Message
+			break
+		if answer.is_empty() and error.is_empty() and not item.IsToolCall \
+				and item.Role in [ChatHistoryItem.ChatRole.MODEL, ChatHistoryItem.ChatRole.ASSISTANT]:
+			answer = item.Message
+			error = item.Error
+	_notify_left_view_chat(history, {"kind": "restore", "question": question, "answer": answer,
+		"error": error, "thinking": history.is_request_active})
+
+
+func _notify_left_view_chat(history: ServiceHistory, event: Dictionary) -> void:
+	var key := _left_view_key(history)
+	if key.is_empty() or key != get_left_view() or SingletonObject.project_opening \
+			or history != SingletonObject.Chats.current_chat():
+		return
+	var panel: Control = _left_mounts.get(key)
+	if is_instance_valid(panel) and panel.has_method("on_left_chat"):
+		panel.call("on_left_chat", event)
+
+
+func is_active_left_view_chat(history: ServiceHistory) -> bool:
+	var key := _left_view_key(history)
+	return not key.is_empty() and key == get_left_view()
+
+
+func left_view_turn_started(history: ChatHistory, text: String) -> void:
+	var key := _left_view_key(history)
+	if key.is_empty() or key != get_left_view():
+		return
+	cancel_left_view_speech()
+	_notify_left_view_chat(history, {"kind": "started", "question": text})
+
+
+func left_view_turn_finished(history: ServiceHistory, reply: ChatHistoryItem, outcome: String) -> void:
+	var message: String = reply.Message if reply != null else ""
+	var error: String = reply.Error if reply != null and not reply.Error.is_empty() else history.termination_message
+	_notify_left_view_chat(history, {"kind": "finished", "answer": message, "error": error,
+		"outcome": outcome})
+
+
+func is_left_view_speaking() -> bool:
+	return _left_voice != null and _left_voice.can_start()
+
+
+func cancel_left_view_speech() -> void:
+	if _left_voice != null:
+		_left_voice.cancel()
+
+
+func left_view_speech(plugin_id: String, panel_key: String, args: Dictionary) -> Dictionary:
+	var key := get_left_view()
+	var history := _left_display_history
+	var pane: ChatPane = SingletonObject.Chats
+	if history == null or history != pane.current_chat() or SingletonObject.project_opening \
+			or history.LeftViewPluginId != plugin_id or _left_view_key(history) != key \
+			or panel_key != "left:" + key or not _left_mounts.has(key):
+		return PluginErrors.permission_denied(plugin_id, "Speech requires the active left-view panel.")
+	if args.get("op") == "stop":
+		cancel_left_view_speech()
+		return PluginErrors.success({})
+	if args.get("op") != "speak":
+		return PluginErrors.schema_validation_failed(plugin_id, "Speech operation must be speak or stop.")
+	for field: String in ["text", "voice", "backend"]:
+		var value: Variant = args.get(field)
+		if not value is String:
+			return PluginErrors.schema_validation_failed(plugin_id, "Speech needs text, a voice name and a backend.")
+		var field_text: String = value
+		if field_text.strip_edges().is_empty():
+			return PluginErrors.schema_validation_failed(plugin_id, "Speech needs text, a voice name and a backend.")
+	var text: String = args.text
+	var voice: String = args.voice
+	var backend: String = args.backend
+	var style: String = str(args.get("style", ""))
+	if not style.is_empty():
+		if not style.is_valid_identifier():
+			return PluginErrors.schema_validation_failed(plugin_id, "Speech style must be a single name.")
+		text = "<speak><s style=\"%s\">%s</s></speak>" % [style, text.xml_escape()]
+	cancel_left_view_speech()
+	pane.cancel_tts()
+	var operation := SpeechOperation.new()
+	_left_voice = operation
+	operation.finished.connect(_left_speech_finished.bind(history, operation), CONNECT_ONE_SHOT)
+	pane._update_stop_button()
+	_play_left_view_speech(history, pane, operation, text, voice, backend)
+	return PluginErrors.success({})
+
+
+func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: SpeechOperation,
+		text: String, voice: String, backend: String) -> void:
+	var voice_client: VoiceServiceClient = SingletonObject.get_voice_client()
+	var listed := await voice_client.list_voices_result(backend, operation)
+	if not operation.can_start():
+		return
+	if not listed.get("success", false):
+		operation.finish(listed)
+		return
+	var voices: Array = listed.voices
+	var chosen := VoiceSelection.resolve(voices, voice, "", backend)
+	if not chosen.get("success", false):
+		operation.finish(chosen)
+		return
+	var selected: Dictionary = chosen.voice
+	var voice_id: String = selected.id
+	var spoken := await voice_client.synthesize_result(text, voice_id, backend, operation, "", true)
+	if not operation.can_start():
+		return
+	if not spoken.get("success", false):
+		operation.finish(spoken)
+		return
+	var audio: PackedByteArray = spoken.audio
+	var stream := VoiceServiceClient.decode_audio(audio)
+	var seconds := stream.get_length() if stream != null else 0.0
+	var devices: PluginAudioDevices = SingletonObject.plugin_audio_devices
+	if devices != null:
+		operation.bind_output(devices.speech_output(pane._tts_player, {}, true))
+	var volume: float = SingletonObject.get_voice_config().tts_volume
+	var metadata: Dictionary = spoken.value
+	var timings: Dictionary = metadata.timings if metadata.get("timings") is Dictionary else {}
+	operation.playback_began.connect(func() -> void:
+		_notify_left_view_chat(history, {"kind": "speech_started", "seconds": seconds, "timings": timings}), CONNECT_ONE_SHOT)
+	operation.play(pane._tts_player, audio, volume)
+
+
+func _left_speech_finished(outcome: Dictionary, history: ChatHistory, operation: SpeechOperation) -> void:
+	if _left_voice == operation:
+		_left_voice = null
+	var pane: ChatPane = SingletonObject.Chats
+	if is_instance_valid(pane):
+		pane._update_stop_button()
+	var cancelled: bool = outcome.get("error_code") == "cancelled"
+	_notify_left_view_chat(history, {"kind": "speech_ended", "cancelled": cancelled,
+		"error": str(outcome.get("error_message", "")) if not cancelled else ""})
+
+
+func _exit_tree() -> void:
+	cancel_left_view_speech()
 
 
 func choose_left_view(key: String, from_tool: bool = false) -> Dictionary:
@@ -442,6 +641,7 @@ func _switch_to_service_type(service_type: ServiceHistory.ServiceType):
 	print("ChatList count before switch: ", SingletonObject.ChatList.size())
 	
 	if current_service_type != service_type:
+		_set_left_view_layout(false)
 		current_service_type = service_type
 		_load_histories_for_service_type(service_type)
 		_update_ui_for_service_type(service_type)

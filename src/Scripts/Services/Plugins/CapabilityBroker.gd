@@ -427,6 +427,10 @@ func _dispatch_with_context(plugin_id: String, capability: String, args: Diction
 				named_result = await chat_target.handle(plugin_id, capability, args)
 			else:
 				named_result = PluginErrors.backend_error(plugin_id, "the chat target is not wired")
+		"host.chat.view_speech":
+			var chat: Chat = SingletonObject.chat
+			named_result = chat.left_view_speech(plugin_id, context.caller_panel_key, args) if chat != null \
+				else PluginErrors.backend_error(plugin_id, "The left pane is unavailable.")
 		_:
 			named_result = {
 				"success": false,

@@ -713,6 +713,7 @@ entries, and `PluginDependencyContract.parse`; it excludes nested `settings[]`,
 | `host.chat.active` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.chat.input` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.chat.view_context` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
+| `host.chat.view_speech` | host_capability | The active left panel can send `op: speak` with `text`, exact `voice`, `backend` and optional `style`, or `op: stop`. Its `on_left_chat` handler receives `speech_started` with duration in seconds and any timings, then `speech_ended` with cancellation or error details. |
 | `host.chat_providers.register` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.core.session` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.dialogs.directory_picker` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |

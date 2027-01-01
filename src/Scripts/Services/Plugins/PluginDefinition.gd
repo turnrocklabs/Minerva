@@ -304,6 +304,7 @@ const ALLOWED_HOST_CAPABILITIES := [
 	"host.chat.active",
 	"host.chat.input",
 	"host.chat.view_context",
+	"host.chat.view_speech",
 	"host.audio",
 	"host.speech_log",
 ]

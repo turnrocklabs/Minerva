@@ -48,6 +48,7 @@ class Completion extends RefCounted:
 
 var origin := "module"
 var caller_chat_id := ""
+var caller_panel_key := ""
 var agent_id := ""
 var plugin_id := ""
 var provider_plugin_id := ""
@@ -72,6 +73,7 @@ func for_plugin(owner: String) -> MCPExecutionContext:
 	var child := MCPExecutionContext.new()
 	child.origin = origin
 	child.caller_chat_id = caller_chat_id
+	child.caller_panel_key = caller_panel_key
 	child.agent_id = agent_id
 	child.plugin_id = owner
 	child.provider_plugin_id = provider_plugin_id

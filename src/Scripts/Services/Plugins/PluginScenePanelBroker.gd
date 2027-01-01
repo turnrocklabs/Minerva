@@ -923,7 +923,7 @@ func handle_scene_request(
 
 	var result: Dictionary
 	if channel.begins_with("capability:"):
-		result = await _dispatch_to_capability_broker(plugin_id, channel, payload, context)
+		result = await _dispatch_to_capability_broker(plugin_id, panel_key, channel, payload, context)
 	else:
 		result = await _dispatch_to_plugin_backend(plugin_id, channel, payload)
 
@@ -1670,6 +1670,7 @@ func _validate_panel_ownership(plugin_id: String, panel_name: String) -> bool:
 
 func _dispatch_to_capability_broker(
 		plugin_id: String,
+		panel_key: String,
 		channel: String,
 		payload: Dictionary,
 		context: ExecutionContext = null
@@ -1684,7 +1685,9 @@ func _dispatch_to_capability_broker(
 		return PluginErrors.schema_validation_failed(plugin_id,
 			"Host capability broker is not available")
 
-	return await capability_broker.dispatch(plugin_id, capability, payload, context)
+	var caller := context.for_plugin(plugin_id) if context != null else ExecutionContext.create("panel")
+	caller.caller_panel_key = panel_key
+	return await capability_broker.dispatch(plugin_id, capability, payload, caller)
 
 
 func _dispatch_to_plugin_backend(
