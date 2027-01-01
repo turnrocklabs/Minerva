@@ -3585,6 +3585,7 @@ static func _execute_with_document_recovery(mcp_manager, unsupported_guard,
 	if not recovery_stop.is_empty():
 		return recovery_stop
 	var context := MCPExecutionContext.create("internal", caller_chat_id)
+	context.caller_history = history
 	if turn != null:
 		context.loop_tracker = turn.tool_loop_tracker
 	var result: Dictionary = await mcp_manager.execute_tool(

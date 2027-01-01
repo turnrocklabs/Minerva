@@ -48,6 +48,8 @@ class Completion extends RefCounted:
 
 var origin := "module"
 var caller_chat_id := ""
+## Retained by ChatPane so a project switch cannot replace the caller’s settings.
+var caller_history: RefCounted
 var caller_panel_key := ""
 var agent_id := ""
 var plugin_id := ""
@@ -73,6 +75,7 @@ func for_plugin(owner: String) -> MCPExecutionContext:
 	var child := MCPExecutionContext.new()
 	child.origin = origin
 	child.caller_chat_id = caller_chat_id
+	child.caller_history = caller_history
 	child.caller_panel_key = caller_panel_key
 	child.agent_id = agent_id
 	child.plugin_id = owner

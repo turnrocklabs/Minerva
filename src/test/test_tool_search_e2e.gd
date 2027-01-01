@@ -116,11 +116,38 @@ func _run() -> void:
 		and reply.get("activated", [null]).is_empty()
 		and str(reply.get("results", [])).contains("Activation requires a live Minerva chat"))
 
+	var agent_definition = load("res://Scripts/Services/Agents/AgentDefinition.gd").new()
+	agent_definition.name = "Allow-listed discovery"
+	agent_definition.provider_enum_id = host.API_MODEL_PROVIDERS.GPT_NANO
+	agent_definition.enabled_tools.assign(["minerva_create_note"])
+	var spawner: Script = load("res://Scripts/Services/Agents/AgentSpawner.gd")
+	var openai: int = host.provider_from_key("openai")
+	var was_enabled: bool = host.is_provider_enabled(openai)
+	host.set_provider_enabled(openai, true)
+	var spawned: Dictionary = await spawner.spawn_agent(agent_definition)
+	var fresh = spawned.get("history")
+	if fresh == null:
+		printerr("Could not spawn fixture agent: ", spawned.get("error"))
+	var restorer: Script = load("res://Scripts/Models/ServiceHistory.gd")
+	var restored = restorer.Deserialize(fresh.Serialize()) if fresh != null else null
+	host.set_provider_enabled(openai, was_enabled)
+	_check("fresh and restored allow-listed agents receive their allowed tool without search",
+		_has_only_allowed_note_tool(manager, fresh) and _has_only_allowed_note_tool(manager, restored))
+	if restored != null and is_instance_valid(restored.provider):
+		restored.provider.free()
+
 	scene.queue_free()
 	await process_frame
 	host_render.restore()
 	print("=== Tool discovery E2E: %d passed, %d failed ===" % [_passed, _failed])
 	quit(1 if _failed > 0 or _passed == 0 else 0)
+
+
+func _has_only_allowed_note_tool(manager, history) -> bool:
+	if history == null or history.StaticToolMode:
+		return false
+	var schemas: Array[Dictionary] = manager.get_tools_for_chat(history, "anthropic", false)
+	return schemas.size() == 1 and schemas[0].get("name") == "minerva_create_note"
 
 
 func _check(label: String, condition: bool) -> void:

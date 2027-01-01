@@ -435,8 +435,9 @@ func get_tools_for_chat(history, format: String = "anthropic",
 
 		all_filtered.append(tool_dict)
 
-	# Static tool mode: worker has a pre-locked tool set — skip auto_tool_management entirely
-	if "StaticToolMode" in history and history.StaticToolMode:
+	# Without search, the model needs the full set of tools allowed by the chat.
+	if ("StaticToolMode" in history and history.StaticToolMode) \
+			or _is_tool_disabled(history, "minerva_tool_search"):
 		return all_filtered
 
 	# Auto tool management: return only tool_search with dynamic description
@@ -446,28 +447,27 @@ func get_tools_for_chat(history, format: String = "anthropic",
 			budget.advance_turn()
 
 		var result: Array[Dictionary] = []
-		if not _is_tool_disabled(history, "minerva_tool_search"):
-			# Collect categories from filtered tools for the dynamic description
-			var categories: Dictionary = {}
-			for tool_dict in all_filtered:
-				var tool_name: String = tool_dict.get("name", "")
-				if tool_registry.has(tool_name):
-					var ts: String = tool_registry[tool_name].tool_set
-					if not ts.is_empty():
-						categories[ts] = categories.get(ts, 0) + 1
+		# Collect categories from filtered tools for the dynamic description
+		var categories: Dictionary = {}
+		for tool_dict in all_filtered:
+			var tool_name: String = tool_dict.get("name", "")
+			if tool_registry.has(tool_name):
+				var ts: String = tool_registry[tool_name].tool_set
+				if not ts.is_empty():
+					categories[ts] = categories.get(ts, 0) + 1
 
-			var cat_list: String = ", ".join(categories.keys()) if not categories.is_empty() else "various"
+		var cat_list: String = ", ".join(categories.keys()) if not categories.is_empty() else "various"
 
-			# The registered definition owns parameters and base discovery guidance.
-			var search_tool: MCPToolDefinition = tool_registry["minerva_tool_search"]
-			var search_schema: Dictionary = search_tool.to_anthropic_format() if format == "anthropic" else search_tool.to_openai_format()
-			var search_desc: String = "%s This chat has %d tools available after filtering. Categories: %s." % [search_tool.description, all_filtered.size(), cat_list]
-			if format == "anthropic":
-				search_schema["description"] = search_desc
-			else:
-				var function_schema: Dictionary = search_schema["function"]
-				function_schema["description"] = search_desc
-			result.append(search_schema)
+		# The registered definition owns parameters and base discovery guidance.
+		var search_tool: MCPToolDefinition = tool_registry["minerva_tool_search"]
+		var search_schema: Dictionary = search_tool.to_anthropic_format() if format == "anthropic" else search_tool.to_openai_format()
+		var search_desc: String = "%s This chat has %d tools available after filtering. Categories: %s." % [search_tool.description, all_filtered.size(), cat_list]
+		if format == "anthropic":
+			search_schema["description"] = search_desc
+		else:
+			var function_schema: Dictionary = search_schema["function"]
+			function_schema["description"] = search_desc
+		result.append(search_schema)
 
 		# Previously activated tools still use the same per-chat filters.
 		for active_schema in budget.get_active_schemas():
@@ -613,7 +613,9 @@ func _execute_tool_with_context(tool_name: String, arguments: Dictionary, contex
 
 	# Model requests arrive here with the host's chat ID and a canonical tool name.
 	if context.origin == "internal" and not caller_chat_id.is_empty():
-		var history: ServiceHistory = MCPToolUtils.find_chat_by_id(caller_chat_id)
+		var history := context.caller_history as ServiceHistory
+		if history == null:
+			history = MCPToolUtils.find_chat_by_id(caller_chat_id)
 		if _is_tool_disabled(history, tool_name):
 			return MCPToolUtils.error("%s is disabled for this chat." % tool_name)
 

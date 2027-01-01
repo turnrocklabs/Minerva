@@ -152,6 +152,16 @@ func _run() -> void:
 	var nested: Dictionary = await server.call_tool("minerva_context_probe", {},
 		Context.create("internal", blocked_history.HistoryId))
 	so.ChatList.erase(blocked_history)
+	var pane_script: Script = load("res://Scripts/UI/Views/ChatPane.gd")
+	var guard_script: Script = load("res://Scripts/Services/MCP/MCPUnsupportedOperationGuard.gd")
+	var before_project_refusal := probe.seen.size()
+	var after_project_switch: Dictionary = await pane_script._execute_with_document_recovery(
+		manager, guard_script.new(), "minerva_probe_alias", {}, {}, 1,
+		blocked_history.HistoryId, blocked_history)
+	check("a batch retains the original restrictions after the chat leaves the project",
+		not after_project_switch.get("success", true)
+		and str(after_project_switch.get("error", "")).contains("disabled for this chat")
+		and probe.seen.size() == before_project_refusal)
 	so.ChatList.erase(allowed_history)
 	check("model refusal uses the caller's chat, while nested dispatch retains caller identity",
 		results.a.chat == "chat-A" and results.a.agent == "" and results.a.origin == "internal"
