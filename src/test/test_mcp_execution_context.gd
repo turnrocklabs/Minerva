@@ -137,8 +137,27 @@ func _run() -> void:
 	gate_a.released.emit()
 	check("overlapping nested HTTP call retains its own identity", results.b.agent == "agent-B"
 		and results.b.chat == "" and results.b.origin == "http")
-	check("overlapping nested chat call retains its own identity", results.a.chat == "chat-A"
-		and results.a.agent == "" and results.a.origin == "internal")
+	var history_script: Script = load("res://Scripts/Models/ChatHistory.gd")
+	var blocked_history = history_script.new(null, "blocked-chat")
+	var allowed_history = history_script.new(null, "allowed-chat")
+	so.ChatList.append(blocked_history)
+	so.ChatList.append(allowed_history)
+	blocked_history.DisabledTools.append("minerva_context_probe")
+	server._tool_aliases["minerva_probe_alias"] = "minerva_context_probe"
+	var before_refusal := probe.seen.size()
+	var refused: Dictionary = await manager.execute_tool("minerva_probe_alias", {"chat_id": allowed_history.HistoryId},
+		blocked_history.HistoryId)
+	var observed := probe.seen.size()
+	var allowed: Dictionary = await manager.execute_tool("minerva_context_probe", {}, allowed_history.HistoryId)
+	var nested: Dictionary = await server.call_tool("minerva_context_probe", {},
+		Context.create("internal", blocked_history.HistoryId))
+	so.ChatList.erase(blocked_history)
+	so.ChatList.erase(allowed_history)
+	check("model refusal uses the caller's chat, while nested dispatch retains caller identity",
+		results.a.chat == "chat-A" and results.a.agent == "" and results.a.origin == "internal"
+		and not refused.get("success", true) and refused.get("alias_of") == "minerva_context_probe"
+		and str(refused.get("error", "")).contains("disabled for this chat") and observed == before_refusal
+		and allowed.get("chat") == allowed_history.HistoryId and nested.get("chat") == blocked_history.HistoryId)
 	policy.grant_capability("probe", "mcp.proxy:minerva_context_probe")
 	var parent := Context.create("internal", "chat-parent")
 	var provider := parent.for_provider("provider-B")
@@ -234,18 +253,37 @@ func _test_connection_context() -> void:
 	var pipe := Pipe.new()
 	pipe.connection = connection
 	connection._subprocess = pipe
+	var host: Node = root.get_node("SingletonObject")
+	var history_script: Script = load("res://Scripts/Models/ChatHistory.gd")
+	var plugin_manager: Script = load("res://Scripts/Services/Plugins/PluginManager.gd")
+	var first_history = history_script.new(null, "A")
+	var second_history = history_script.new(null, "B")
+	first_history.WorkspaceDirectory = "/fixture/workspace"
+	second_history.WorkspaceDirectory = "/other/workspace"
+	host.ChatList.append(first_history)
+	host.ChatList.append(second_history)
 	var first := Context.create("internal", "A")
 	var second := Context.create("internal", "B")
 	var results := {}
-	collect(connection.call_tool_with_context.bind("first", {}, first), results, "first")
-	collect(connection.call_tool_with_context.bind("second", {}, second), results, "second")
+	connection.stdio_tool_metadata = Callable(plugin_manager, "_plugin_chat_metadata").bind("codetools")
+	collect(connection.call_tool_with_context.bind("first", {"legacy_arg": "first"}, first), results, "first")
+	connection.stdio_tool_metadata = Callable(plugin_manager, "_plugin_chat_metadata").bind("other-plugin")
+	collect(connection.call_tool_with_context.bind("second", {"legacy_arg": "second"}, second), results, "second")
+	host.ChatList.erase(first_history)
+	host.ChatList.erase(second_history)
 	first.cancel()
 	check("connection cancellation removes only its owned request", connection.pending_request_count() == 1
 		and results.first.get("error_code") == "cancelled" and not results.has("second"))
 	var request: Dictionary = pipe.requests[1]
 	connection._resolve_pending(str(request.id), {"id": request.id, "result": {"success": true, "other": true}})
-	check("concurrent unrelated request completes normally", results.second.get("other", false)
-		and connection.pending_request_count() == 0)
+	var first_params: Dictionary = pipe.requests[0].params
+	var second_params: Dictionary = request.params
+	check("concurrent plugin calls preserve arguments and send only the caller metadata each plugin needs",
+		results.second.get("other", false) and connection.pending_request_count() == 0
+		and first_params.arguments == {"legacy_arg": "first"} and second_params.arguments == {"legacy_arg": "second"}
+		and first_params.get("_meta") == {"imrans-lab/minerva-chat": {"chat_id": "A"},
+			"imrans-lab/codetools-workspace": {"chat_id": "A", "directory": "/fixture/workspace"}}
+		and second_params.get("_meta") == {"imrans-lab/minerva-chat": {"chat_id": "B"}})
 	pipe.inline_reply = true
 	var inline_result: Dictionary = await connection.call_tool_with_context("inline", {}, Context.create("internal"))
 	check("synchronous completion cannot strand the waiter", inline_result.get("inline", false))

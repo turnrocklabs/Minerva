@@ -104,7 +104,16 @@ func _run() -> void:
 	var context_script: Script = load("res://Scripts/Services/MCP/MCPExecutionContext.gd")
 	var reply: Dictionary = await manager.execute_tool("minerva_tool_search",
 		{"names": ["minerva_create_note_tab"]}, "", context_script.create("http"))
-	_check("external discovery cannot activate a chat tool", reply.get("activated", [null]).is_empty()
+	history.DisabledTools.append("minerva_tool_search")
+	var remaining: Array[String] = []
+	for schema: Dictionary in manager.get_tools_for_chat(history, "anthropic", false):
+		remaining.append(str(schema.get("name", "")))
+	var refused: Dictionary = await manager.execute_tool("minerva_tool_search",
+		{"names": ["minerva_create_note_tab"]}, history.HistoryId)
+	_check("a disabled search stays out of the chat schema and external discovery cannot activate a chat tool",
+		"minerva_tool_search" not in remaining and "minerva_create_note" in remaining
+		and not refused.get("success", true) and str(refused.get("error", "")).contains("disabled for this chat")
+		and reply.get("activated", [null]).is_empty()
 		and str(reply.get("results", [])).contains("Activation requires a live Minerva chat"))
 
 	scene.queue_free()
