@@ -113,6 +113,10 @@ func display_file(file_path: String) -> void:
 ## Displays the specified text as markdown
 func display_text(display_text: String) -> void:
 	markdown_text = display_text
+
+## Format Markdown for another control without laying it out in this label.
+func format_markdown(source_text: String) -> String:
+	return _convert_markdown(source_text)
 #endregion
 
 #region Private methods:

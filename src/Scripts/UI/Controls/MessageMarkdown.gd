@@ -56,8 +56,10 @@ var _last_custom_size_y: float = 0.0:
 				history_item.LastYSize = value
 
 var first_time_message: bool = true
+var _display_markdown := ""
+var _display_bbcode := ""
 
-## Content of this message in markdown, returns `label.text`
+## Set message Markdown or read the rendered BBCode.
 ## Setting this property will update the history item and rerender the note
 var content: String:
 	set(value):
@@ -67,7 +69,7 @@ var content: String:
 		history_item.Message = value
 		history_item = history_item # so the setter is triggered
 		_update_sizes()
-	get: return label.text
+	get: return _display_bbcode
 
 
 ## Chat history item that this message node is rendering
@@ -231,6 +233,8 @@ func render() -> void:
 	else: 
 		_setup_model_message()
 
+	_display_markdown = label.markdown_text
+	_display_bbcode = label.text
 	visible = history_item.Visible
 
 	_update_tokens_cost()
@@ -250,6 +254,30 @@ func render() -> void:
 	# Labels created above (text parts, tool/reasoning blocks) must pick up the
 	# chat text size — deferred so children built inside their _ready exist.
 	call_deferred("_apply_chat_font_size")
+
+## A tool round changes the accumulated body. Reuse its existing controls,
+## including tool blocks that already received their results.
+func append_agent_round() -> void:
+	if history_item.Error or (history_item.HcpData and history_item.HcpStructure):
+		render()
+		return
+	_display_markdown = history_item.get_display_message()
+	_display_bbcode = label.format_markdown(_display_markdown)
+	_update_tokens_cost()
+	_body_index = _reasoning_count
+	var first_unplaced := _create_code_labels()
+	for index in range(first_unplaced, history_item.ToolExecutions.size()):
+		var execution: Dictionary = history_item.ToolExecutions[index]
+		var block: ToolCallBlockScript = _tool_blocks.get(execution.get("call_id", ""))
+		if block == null or block.get_index() >= _body_index:
+			_append_tool_block(execution)
+	for child: Node in message_labels_container.get_children().slice(_body_index):
+		if child != _append_loading_label:
+			message_labels_container.remove_child(child)
+			child.queue_free()
+	_create_reasoning_blocks(_reasoning_count)
+	_body_index = -1
+	message_labels_container.show()
 
 
 #region Chat text size
@@ -469,7 +497,7 @@ func _on_clip_button_pressed():
 	if history_item and history_item.Error:
 		text_to_copy = "Error: %s" % history_item.Error
 	else:
-		text_to_copy = label.markdown_text
+		text_to_copy = _display_markdown
 	DisplayServer.clipboard_set(text_to_copy + "\n")
 
 
@@ -505,7 +533,7 @@ func _on_note_button_pressed():
 			note_text = JSON.stringify(history_item.HcpData, "\t")
 		# Fallback to the label's markdown text
 		else:
-			note_text = label.markdown_text
+			note_text = _display_markdown
 
 		SingletonObject.notes_container.add_note(
 			Note.create_text_note("Chat Note", note_text),
@@ -621,8 +649,28 @@ func update_expanded(dict_index: String, is_expanded: bool) -> void:
 ## Regex for tool block markers: {{TOOL_BLOCK:N}}
 var _tool_block_regex: RegEx = null
 
-func _create_code_labels():
-	var segments: Array[TextSegment] = _extract_text_segments(TextSegment.new(label.text))
+var _body_index := -1
+var _reasoning_count := 0
+
+func _body_child() -> Control:
+	if _body_index >= 0 and _body_index < message_labels_container.get_child_count():
+		return message_labels_container.get_child(_body_index) as Control
+	return null
+
+
+func _place_body_child(node: Control) -> void:
+	if node.get_parent() == null:
+		message_labels_container.add_child(node)
+		if _body_index >= 0:
+			_apply_font_overrides(node, SingletonObject.chat_font_size)
+	if _body_index >= 0:
+		if node.get_index() != _body_index:
+			message_labels_container.move_child(node, _body_index)
+		_body_index += 1
+
+
+func _create_code_labels() -> int:
+	var segments: Array[TextSegment] = _extract_text_segments(TextSegment.new(_display_bbcode))
 	var chat_title: String = "Chat"
 	var chat_node: Node = get_parent()
 	while chat_node != null and not chat_node is VBoxChat:
@@ -636,7 +684,10 @@ func _create_code_labels():
 	# but keep it so we can access the message content easily
 	label.visible = false
 
-	for child in message_labels_container.get_children(): child.queue_free()
+	if _body_index < 0:
+		for child in message_labels_container.get_children():
+			message_labels_container.remove_child(child)
+			child.queue_free()
 
 	var indexes: int = history_item.Images.size()
 	indexes += 1
@@ -647,6 +698,12 @@ func _create_code_labels():
 	for ts in segments:
 		if ts.syntax:
 			block_number += 1
+			var code_key := [ts.content, ts.syntax, ts.unlabelled_code, indexes]
+			var existing := _body_child()
+			if existing is CodeMarkdownLabel and existing.get_meta("body_code", []) == code_key:
+				_place_body_child(existing)
+				indexes += 1
+				continue
 			var temp_UUID: String = ""
 			var temp_expanded: bool = true
 			if history_item.LinkedMemories.has(str(indexes)):
@@ -656,15 +713,17 @@ func _create_code_labels():
 				first_time_message = false
 			elif first_time_message and ts.content.split("\n").size() >= max_lines_expanded_code_segment:
 				temp_expanded = false
-			var node = CodeMarkdownLabel.create(ts.content, ts.syntax, str(indexes), temp_UUID, temp_expanded,
+			var node := CodeMarkdownLabel.create(ts.content, ts.syntax, str(indexes), temp_UUID, temp_expanded,
 				preview_html, "%s · block %d" % [chat_title, block_number], ts.unlabelled_code)
 			node.created_text_note.connect(update_linked_dict)
 			node.update_expanded.connect(update_expanded)
+			node.set_meta("body_code", code_key)
 			indexes += 1
-			message_labels_container.add_child(node)
+			_place_body_child(node)
 		else:
 			# Handle tool block markers in text segments
 			tool_exec_index = _create_text_with_tool_blocks(ts.content, tool_exec_index)
+	return tool_exec_index
 
 
 ## Creates text labels with tool blocks interleaved at marker positions.
@@ -689,11 +748,7 @@ func _create_text_with_tool_blocks(text: String, tool_exec_start: int) -> int:
 		var count = int(match_.get_string(1))
 		for i in range(count):
 			if tool_exec_index < history_item.ToolExecutions.size():
-				var execution = history_item.ToolExecutions[tool_exec_index]
-				var tool_id = execution.get("call_id", "")
-				var block = ToolCallBlockScript.create(execution)
-				_tool_blocks[tool_id] = block
-				message_labels_container.add_child(block)
+				_append_tool_block(history_item.ToolExecutions[tool_exec_index])
 				tool_exec_index += 1
 
 		last_end = match_.get_end()
@@ -708,7 +763,11 @@ func _create_text_with_tool_blocks(text: String, tool_exec_start: int) -> int:
 
 ## Helper to add a RichTextLabel for text content
 func _add_text_label(text: String) -> void:
-	var node = RichTextLabel.new()
+	var existing := _body_child() as RichTextLabel
+	if existing != null and existing != _append_loading_label and existing.text == text:
+		_place_body_child(existing)
+		return
+	var node := RichTextLabel.new()
 	node.threaded = true
 	node.fit_content = true
 	node.bbcode_enabled = true
@@ -721,7 +780,7 @@ func _add_text_label(text: String) -> void:
 	if history_item.Role != ChatHistoryItem.ChatRole.USER:
 		node.set("theme_override_colors/default_color", Color.BLACK)
 
-	message_labels_container.add_child(node)
+	_place_body_child(node)
 
 
 func _on_expand_button_pressed() -> void:
@@ -971,17 +1030,15 @@ func _on_message_text_edit_text_set() -> void:
 ## v1: rendered at the top of the message (above the response text), in order.
 ## message_labels_container is cleared/rebuilt each render by _create_code_labels,
 ## so no live-update dictionary is needed here (unlike tool blocks).
-func _create_reasoning_blocks() -> void:
-	if history_item.get_display_reasoning().is_empty():
-		return
-
-	var insert_index := 0
-	for segment in history_item.get_display_reasoning():
-		var block = ReasoningBlockScript.create(segment)
+func _create_reasoning_blocks(start: int = 0) -> void:
+	var reasoning := history_item.get_display_reasoning()
+	for index in range(start, reasoning.size()):
+		var block := ReasoningBlockScript.create(reasoning[index])
 		message_labels_container.add_child(block)
-		# Move to the top, preserving relative order between segments
-		message_labels_container.move_child(block, insert_index)
-		insert_index += 1
+		message_labels_container.move_child(block, index)
+		if _body_index >= 0:
+			_apply_font_overrides(block, SingletonObject.chat_font_size)
+	_reasoning_count = reasoning.size()
 
 
 # ============================================================================
@@ -991,6 +1048,13 @@ func _create_reasoning_blocks() -> void:
 ## Dictionary mapping tool_id -> ToolCallBlockScript for live updates
 var _tool_blocks: Dictionary = {}
 
+func _append_tool_block(execution: Dictionary) -> void:
+	var tool_id: String = execution.get("call_id", "")
+	var block: ToolCallBlockScript = _tool_blocks.get(tool_id)
+	if _body_index < 0 or block == null or block.get_index() < _body_index:
+		block = ToolCallBlockScript.create(execution)
+		_tool_blocks[tool_id] = block
+	_place_body_child(block)
 
 ## Create tool call blocks from the history item's ToolExecutions array
 func _create_tool_blocks() -> void:
@@ -1006,10 +1070,7 @@ func _create_tool_blocks() -> void:
 			if execution.has("result"):
 				block.set_result(execution.get("result", ""), execution.get("status") == "error")
 		else:
-			# Create new block
-			var block = ToolCallBlockScript.create(execution)
-			_tool_blocks[tool_id] = block
-			message_labels_container.add_child(block)
+			_append_tool_block(execution)
 
 
 ## Update a tool execution with result data (called during live tool execution)
@@ -1022,9 +1083,10 @@ func update_tool_execution(tool_id: String, result: String, is_error: bool = fal
 		# Block doesn't exist yet - find the execution data and create it
 		for execution in history_item.ToolExecutions:
 			if execution.get("call_id") == tool_id:
-				var block = ToolCallBlockScript.create(execution)
+				var block := ToolCallBlockScript.create(execution)
 				_tool_blocks[tool_id] = block
 				message_labels_container.add_child(block)
+				_apply_font_overrides(block, SingletonObject.chat_font_size)
 				if not result.is_empty():
 					block.set_result(result, is_error)
 				break

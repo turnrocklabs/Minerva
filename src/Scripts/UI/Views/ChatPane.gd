@@ -3920,7 +3920,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			_terminate_turn(history, turn_token, "unsupported_operation_loop", explanation)
 			if is_instance_valid(model_chi.rendered_node):
 				model_chi.rendered_node.loading_append = false
-				model_chi.rendered_node.render()
+				model_chi.rendered_node.append_agent_round()
 			finish_with_signal.call()
 			return
 
@@ -3998,7 +3998,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 				model_chi.DisplayMessage += "\n\n[Agent Error: %s (retry also failed)]" % err_msg
 				if is_instance_valid(model_chi.rendered_node):
 					model_chi.rendered_node.loading_append = false
-					model_chi.rendered_node.render()
+					model_chi.rendered_node.append_agent_round()
 				var retry_error: String = err_msg
 				_terminate_turn(history, turn_token, "error", retry_error)
 				finish_with_signal.call()
@@ -4008,7 +4008,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			model_chi.DisplayMessage += "\n\n[Agent Error: %s]" % continuation_response.error
 			if is_instance_valid(model_chi.rendered_node):
 				model_chi.rendered_node.loading_append = false
-				model_chi.rendered_node.render()
+				model_chi.rendered_node.append_agent_round()
 			var continuation_error: String = continuation_response.error
 			_terminate_turn(history, turn_token, "error", continuation_error)
 			finish_with_signal.call()
@@ -4066,7 +4066,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 		# Update the accumulator's rendered node
 		if is_instance_valid(model_chi.rendered_node):
 			model_chi.rendered_node.loading_append = false
-			model_chi.rendered_node.render()
+			model_chi.rendered_node.append_agent_round()
 			await get_tree().process_frame
 			# Use bottom scroll to follow the growing content (tool calls)
 			history.VBox.ensure_node_bottom_is_visible(model_chi.rendered_node)
@@ -4102,7 +4102,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 		if is_instance_valid(model_chi.rendered_node):
 			model_chi.rendered_node.loading_append = false
 			model_chi.rendered_node.first_time_message = true
-			model_chi.rendered_node.render()
+			model_chi.rendered_node.append_agent_round()
 			await get_tree().process_frame
 			# Use bottom scroll to show the final response at the end
 			history.VBox.ensure_node_bottom_is_visible(model_chi.rendered_node)
