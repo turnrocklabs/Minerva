@@ -1080,14 +1080,18 @@ static func _parse_panel_entry(panel: Dictionary, ipc_allowlist: Array[String]) 
 			return {"error": "panel_left_view_invalid", "detail": {"name": panel_name}}
 		var left_view: Dictionary = panel.left_view
 		if not left_view.get("id") is String or not left_view.get("label") is String \
-				or not left_view.get("prompt", "") is String:
+				or not left_view.get("prompt", "") is String \
+				or not left_view.get("chat_name", "") is String:
 			return {"error": "panel_left_view_invalid", "detail": {"name": panel_name}}
 		var view_id: String = left_view.id
 		var label: String = left_view.label
 		label = label.strip_edges()
 		if not view_id.is_valid_identifier() or label.is_empty():
 			return {"error": "panel_left_view_invalid", "detail": {"name": panel_name}}
-		result["left_view"] = {"id": view_id, "label": label, "prompt": left_view.get("prompt", "")}
+		var chat_name: String = left_view.get("chat_name", "")
+		chat_name = chat_name.strip_edges()
+		result["left_view"] = {"id": view_id, "label": label, "prompt": left_view.get("prompt", ""),
+			"chat_name": label if chat_name.is_empty() else chat_name}
 
 	if kind == "godot_scene":
 		# entry_scene required

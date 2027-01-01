@@ -153,3 +153,11 @@ func _disconnect_stream_request(request) -> void:
 	for pair in [[request.stream_opened, _on_stream_open], [request.stream_chunk, _on_stream_chunk], [request.stream_ended, _on_stream_end]]:
 		if pair[0].is_connected(pair[1]):
 			pair[0].disconnect(pair[1])
+
+
+func audible_position() -> float:
+	return _output.audible_position() if _output != null else -1.0
+
+
+func is_playback_paused() -> bool:
+	return _output != null and _output.is_paused()

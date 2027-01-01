@@ -108,6 +108,7 @@ func _refresh_left_views() -> void:
 				_left_views[definition.id.path_join(view_id)] = {
 					"plugin": definition.id, "panel": panel.name,
 					"id": view.id, "label": view.label, "prompt": view.prompt,
+					"chat_name": view.get("chat_name", view.label),
 					"definition": definition,
 				}
 	for key: String in _left_mounts.keys():
@@ -403,9 +404,23 @@ func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: Spe
 	var volume: float = SingletonObject.get_voice_config().tts_volume
 	var metadata: Dictionary = spoken.value
 	var timings: Dictionary = metadata.timings if metadata.get("timings") is Dictionary else {}
-	operation.playback_began.connect(func() -> void:
-		_notify_left_view_chat(history, {"kind": "speech_started", "seconds": seconds, "timings": timings}), CONNECT_ONE_SHOT)
+	operation.playback_began.connect(_track_left_speech.bind(history, operation, seconds, timings), CONNECT_ONE_SHOT)
 	operation.play(pane._tts_player, audio, volume)
+
+
+func _track_left_speech(history: ChatHistory, operation: SpeechOperation, seconds: float, timings: Dictionary) -> void:
+	var started_at := Time.get_ticks_msec()
+	_notify_left_view_chat(history, {"kind": "speech_started", "seconds": seconds, "timings": timings})
+	var heard := 0.0
+	while operation.can_start():
+		var position := operation.audible_position()
+		var estimated := position < 0.0
+		if estimated:
+			position = float(Time.get_ticks_msec() - started_at) / 1000.0
+		heard = clampf(position, heard, seconds)
+		_notify_left_view_chat(history, {"kind": "speech_position", "seconds": heard,
+			"paused": operation.is_playback_paused(), "estimated": estimated})
+		await get_tree().create_timer(1.0 / 30.0).timeout
 
 
 func _left_speech_finished(outcome: Dictionary, history: ChatHistory, operation: SpeechOperation) -> void:
@@ -452,11 +467,11 @@ func choose_left_view(key: String, from_tool: bool = false) -> Dictionary:
 					return {"error": "More than one chat is linked to " + view.label}
 				history = candidate
 		if history == null:
-			var label: String = view.label
+			var chat_name: String = view.chat_name
 			var plugin_id: String = view.plugin
 			var view_id: String = view.id
 			var prompt: String = view.prompt
-			history = pane.create_view_chat(label, plugin_id, view_id, prompt)
+			history = pane.create_view_chat(chat_name, plugin_id, view_id, prompt)
 		_retired_history = null
 		if history.Archived:
 			pane.set_show_archived(true)

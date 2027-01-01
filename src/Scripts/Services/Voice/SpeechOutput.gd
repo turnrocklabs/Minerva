@@ -36,3 +36,12 @@ func end() -> void:
 
 func stop() -> void:
 	pass
+
+
+## A negative position means the endpoint cannot report its playback clock.
+func audible_position() -> float:
+	return -1.0
+
+
+func is_paused() -> bool:
+	return false

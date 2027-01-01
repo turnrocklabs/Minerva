@@ -7,6 +7,7 @@ const StreamPlayback = preload("res://Scripts/Services/Voice/StreamingSpeechPlay
 var _player: AudioStreamPlayer
 var _owned_stream: AudioStream
 var _stream_sink: StreamPlayback
+var _audible_position: float = 0.0
 
 
 func _init(player: AudioStreamPlayer) -> void:
@@ -84,3 +85,16 @@ func _on_stream_finished(outcome: Dictionary) -> void:
 
 func _on_playback_finished() -> void:
 	_report_finished({"success": true})
+
+
+func audible_position() -> float:
+	if not is_available() or _owned_stream == null:
+		return -1.0
+	if not is_paused():
+		var mix_position := _player.get_playback_position() + AudioServer.get_time_since_last_mix()
+		_audible_position = maxf(_audible_position, mix_position - AudioServer.get_output_latency())
+	return _audible_position
+
+
+func is_paused() -> bool:
+	return is_available() and _player.stream_paused
