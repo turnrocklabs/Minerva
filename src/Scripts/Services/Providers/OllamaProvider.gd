@@ -45,8 +45,9 @@ func generate_content(prompt: Array[Variant], additional_params: Dictionary={}) 
 	var body_stringified: String = JSON.stringify(request_body)
 
 	# Debug: print full request to see what's being sent
-	print("[Ollama] Full request body:")
-	print(body_stringified.substr(0, 2000))  # Truncate for readability
+	if SingletonObject.verbose_logging:
+		print("[Ollama] Full request body:")
+		print(body_stringified.substr(0, 2000))  # Truncate for readability
 
 	# Ollama doesn't require authentication - no Authorization header needed
 	var response: RequestResults = await make_request(

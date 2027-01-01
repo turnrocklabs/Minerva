@@ -12,6 +12,8 @@ extends RefCounted
 
 const CAPABILITY_ACTIVE := "host.chat.active"
 const CAPABILITY_INPUT := "host.chat.input"
+const CAPABILITY_VIEW_CONTEXT := "host.chat.view_context"
+const MAX_VIEW_CONTEXT_BYTES := 8192
 
 const ERROR_NO_CHAT_PANE := "chat_pane_unavailable"
 const ERROR_CHAT_CHANGED := "chat_changed"
@@ -38,6 +40,32 @@ var _next_frame: Callable
 ## stop or crash must not leave the button frozen in that state, and no other
 ## plugin may overwrite it meanwhile.
 var _external_ptt_owner := ""
+var _view_context: Dictionary[String, Dictionary] = {}
+
+
+func view_context(plugin_id: String, view_id: String) -> String:
+	return _view_context.get(plugin_id, {}).get(view_id, "")
+
+
+func _set_view_context(plugin_id: String, args: Dictionary) -> Dictionary:
+	if not args.get("view_id") is String or not args.get("text") is String:
+		return PluginErrors.schema_validation_failed(plugin_id, "view_id and text must be strings")
+	var view_id: String = args.view_id
+	var text: String = args.text
+	if text.to_utf8_buffer().size() > MAX_VIEW_CONTEXT_BYTES:
+		return PluginErrors.schema_validation_failed(plugin_id, "Left-view context exceeds 8 KiB")
+	var definition: PluginDefinition = SingletonObject.plugin_manager.get_db().get_by_id(plugin_id)
+	if definition != null:
+		for panel: Dictionary in definition.ui_panels:
+			if panel.get("left_view", {}).get("id") != view_id:
+				continue
+			var views: Dictionary = _view_context.get_or_add(plugin_id, {})
+			if text.is_empty():
+				views.erase(view_id)
+			else:
+				views[view_id] = text
+			return PluginErrors.success({})
+	return PluginErrors.schema_validation_failed(plugin_id, "Choose a left view declared by your plugin")
 
 
 func has_pending_dictation() -> bool:
@@ -52,6 +80,8 @@ func _init(chat_pane: Callable, notify: Callable, minerva_ptt_idle: Callable, ne
 
 
 func handle(plugin_id: String, capability: String, args: Dictionary) -> Dictionary:
+	if capability == CAPABILITY_VIEW_CONTEXT:
+		return _set_view_context(plugin_id, args)
 	var pane: ChatPane = _chat_pane.call()
 	if pane == null:
 		return _error(plugin_id, ERROR_NO_CHAT_PANE, "The chat pane is not available")
@@ -107,11 +137,14 @@ func append_transcript(plugin_id: String, expected_chat_id: String, text: String
 ## returned to ready.
 func plugin_stopped(plugin_id: String) -> void:
 	_release_external_ptt(plugin_id)
+	_view_context.erase(plugin_id)
 
 
 func capability_revoked(plugin_id: String, capability: String) -> void:
 	if capability == CAPABILITY_INPUT:
 		_release_external_ptt(plugin_id)
+	if capability == CAPABILITY_VIEW_CONTEXT:
+		_view_context.erase(plugin_id)
 
 
 func _release_external_ptt(plugin_id: String) -> void:

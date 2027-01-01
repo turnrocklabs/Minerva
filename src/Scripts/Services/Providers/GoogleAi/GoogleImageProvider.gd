@@ -107,12 +107,14 @@ func generate_content(prompt_array: Array[Variant], additional_params: Dictionar
 
 	request_body.merge(additional_params, true)
 
-	print("[NanoBananaPro] Request: %s" % JSON.stringify(request_body).left(500))
+	var body := JSON.stringify(request_body)
+	if SingletonObject.verbose_logging:
+		print("[NanoBananaPro] Request: %s" % body.left(500))
 
 	var response: RequestResults = await make_request(
 		"%s/%s:generateContent?key=%s" % [BASE_URL, model_name, API_KEY],
 		HTTPClient.METHOD_POST,
-		JSON.stringify(request_body),
+		body,
 		[
 			"Content-Type: application/json",
 		],

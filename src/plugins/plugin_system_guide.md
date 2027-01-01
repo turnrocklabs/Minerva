@@ -712,6 +712,7 @@ entries, and `PluginDependencyContract.parse`; it excludes nested `settings[]`,
 | `host.audio` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.chat.active` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.chat.input` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
+| `host.chat.view_context` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.chat_providers.register` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.core.session` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |
 | `host.dialogs.directory_picker` | host_capability | [guide](https://github.com/imrans-lab/minerva-plugins/blob/main/docs/PLUGIN_DEVELOPER_GUIDE.md#42-capability-reference) |

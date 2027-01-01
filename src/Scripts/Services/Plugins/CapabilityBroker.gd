@@ -422,7 +422,7 @@ func _dispatch_with_context(plugin_id: String, capability: String, args: Diction
 				named_result = await audio_input.handle(plugin_id, args) if audio_input != null else PluginErrors.backend_error(plugin_id, "audio input is not wired")
 			else:
 				named_result = audio_devices.handle(plugin_id, args) if audio_devices != null else PluginErrors.backend_error(plugin_id, "audio endpoints are not wired")
-		"host.chat.active", "host.chat.input":
+		"host.chat.active", "host.chat.input", "host.chat.view_context":
 			if chat_target != null:
 				named_result = await chat_target.handle(plugin_id, capability, args)
 			else:
