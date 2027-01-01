@@ -178,6 +178,8 @@ func _switch_left_pane_views() -> void:
 	var model: Control = chat_view.get_node("%ProviderOptionButton")
 	var input: Control = chat_view.get_node("%txtMainUserInput")
 	var inspector: Control = chat_view.get_node("%ChatControls/btnInspect")
+	var divider: VSplitContainer = chat_view.get_node("%VSplitContainer")
+	var normal_offset := divider.split_offset
 	var ordinary = chats.current_chat()
 	var normal_header: bool = header.visible
 	var normal_inspector: bool = inspector.visible
@@ -188,9 +190,13 @@ func _switch_left_pane_views() -> void:
 	var linked = chats.current_chat()
 	var mounted: Control = chat_view._left_mounts.get(PLUGIN_ID + "/fixture")
 	_check(mounted != null and mounted.is_visible_in_tree() and not header.is_visible_in_tree()
-		and not chats.is_visible_in_tree() and not inspector.is_visible_in_tree()
+		and not chats.is_visible_in_tree() and inspector.is_visible_in_tree()
 		and mic.is_visible_in_tree() and send.is_visible_in_tree() and stop.is_visible_in_tree()
-		and model.is_visible_in_tree() and input.is_visible_in_tree(), "left view keeps only its panel and composer")
+		and model.is_visible_in_tree() and input.is_visible_in_tree()
+		and chat_view.get_node("%ChatControls/btnChatSettings").is_visible_in_tree()
+		and chat_view.get_node("%ChatControls/btnClear").is_visible_in_tree(),
+		"left view keeps its panel and the shared composer controls")
+	divider.split_offset = 80
 	send.call("_on_mouse_entered")
 	_check(not send_modes.visible, "hover cannot reopen send modes in the left view")
 	if mounted != null:
@@ -224,8 +230,15 @@ func _switch_left_pane_views() -> void:
 	await process_frame
 	await process_frame
 	await process_frame
-	_check(chats.is_visible_in_tree() and header.visible == normal_header and inspector.visible == normal_inspector,
-		"ordinary Chat restores its original toolbar and tabs")
+	_check(chats.is_visible_in_tree() and header.visible == normal_header and inspector.visible == normal_inspector
+		and divider.split_offset == normal_offset, "ordinary Chat restores its toolbar, tabs and divider")
+	await server.call_tool("minerva_left_pane_view", {"view": PLUGIN_ID + "/fixture"})
+	await process_frame
+	await process_frame
+	_check(divider.split_offset == 80, "the left view remembers its own divider")
+	await server.call_tool("minerva_left_pane_view", {"view": "chat"})
+	await process_frame
+	await process_frame
 
 	chats.set_user_input_text("Unsent draft")
 	var refused: Dictionary = await server.call_tool("minerva_left_pane_view", {"view": "hidden"})

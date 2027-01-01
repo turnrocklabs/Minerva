@@ -43,10 +43,13 @@ var _last_ordinary_chat_id: String = ""
 var _left_view_update_queued: bool = false
 var _checking_left_generation: bool = false
 var _left_layout_restore: Dictionary[Control, bool] = {}
-var _normal_split_dragger := SplitContainer.DRAGGER_VISIBLE
-var _normal_composer_flags: int
+var _chat_split_offset: int
+# Start at the composer's minimum. SplitContainer clamps this to the available height.
+var _left_split_offset := 1 << 20
 var _left_display_history: ChatHistory
 var _left_voice: SpeechOperation
+var _left_tone_history: ServiceHistory
+var _left_tone_turn := -1
 
 func _ready() -> void:
 	SingletonObject.chat = self
@@ -242,6 +245,7 @@ func _sync_left_view() -> void:
 	var linked_history: ChatHistory = history if takes_over_chat and not SingletonObject.project_opening else null
 	var history_changed := _left_display_history != linked_history
 	if history_changed:
+		_finish_left_view_tone(_left_display_history, _left_tone_turn, true)
 		cancel_left_view_speech()
 		_left_display_history = linked_history
 	if linked_history != null and (mounted or history_changed):
@@ -258,30 +262,27 @@ func _sync_left_view() -> void:
 func _set_left_view_layout(enabled: bool) -> void:
 	if enabled == (not _left_layout_restore.is_empty()):
 		return
-	var composer: Control = %VBoxContainer
 	_send_button.overhang_allowed = not enabled
 	if enabled:
-		var controls_to_hide: Array[Control] = [%VBoxContainer2, history_option_button, %SendMessageButton]
+		var controls_to_hide: Array[Control] = [
+			%VBoxContainer2, history_option_button, %SendMessageButton,
+			%AgentModeToggle, chat_controls.get_node("btnTest"),
+		]
 		for child: Node in _left_panel.get_parent().get_children():
 			if child is Control and child != _left_panel:
-				controls_to_hide.append(child)
-		for child: Node in chat_controls.get_children():
-			if child is Control and child.name not in [&"btnMicrophone", &"AudioStop1", &"btnChat"]:
 				controls_to_hide.append(child)
 		for control: Control in controls_to_hide:
 			_left_layout_restore[control] = control.visible
 			control.hide()
-		_normal_split_dragger = _v_split_container.dragger_visibility
-		_normal_composer_flags = composer.size_flags_vertical
-		_v_split_container.dragger_visibility = SplitContainer.DRAGGER_HIDDEN_COLLAPSED
-		composer.size_flags_vertical = Control.SIZE_FILL
+		_chat_split_offset = _v_split_container.split_offset
+		_v_split_container.split_offset = _left_split_offset
 		return
 	for control: Control in _left_layout_restore:
 		if is_instance_valid(control):
 			control.visible = _left_layout_restore[control]
 	_left_layout_restore.clear()
-	_v_split_container.dragger_visibility = _normal_split_dragger
-	composer.size_flags_vertical = _normal_composer_flags
+	_left_split_offset = _v_split_container.split_offset
+	_v_split_container.split_offset = _chat_split_offset
 
 
 func _restore_left_view_chat(history: ChatHistory) -> void:
@@ -301,14 +302,15 @@ func _restore_left_view_chat(history: ChatHistory) -> void:
 		"error": error, "thinking": history.is_request_active})
 
 
-func _notify_left_view_chat(history: ServiceHistory, event: Dictionary) -> void:
+func _notify_left_view_chat(history: ServiceHistory, event: Dictionary) -> bool:
 	var key := _left_view_key(history)
 	if key.is_empty() or key != get_left_view() or SingletonObject.project_opening \
 			or history != SingletonObject.Chats.current_chat():
-		return
+		return false
 	var panel: Control = _left_mounts.get(key)
 	if is_instance_valid(panel) and panel.has_method("on_left_chat"):
-		panel.call("on_left_chat", event)
+		return panel.call("on_left_chat", event) == true
+	return false
 
 
 ## Older panels sit above the ordinary chat. A panel with a chat handler takes over the conversation.
@@ -325,6 +327,7 @@ func left_view_turn_started(history: ChatHistory, text: String) -> void:
 	var key := _left_view_key(history)
 	if key.is_empty() or key != get_left_view():
 		return
+	_finish_left_view_tone(history, _left_tone_turn, false)
 	cancel_left_view_speech()
 	_notify_left_view_chat(history, {"kind": "started", "question": text})
 
@@ -335,8 +338,32 @@ func left_view_turn_finished(history: ServiceHistory, report: ChatEventPayloads.
 	var error: String = report.error
 	if error.is_empty() and reply != null:
 		error = reply.Error
-	_notify_left_view_chat(history, {"kind": "finished", "answer": message, "error": error,
-		"outcome": outcome, "turn_token": report.token})
+	var speech_requested := _notify_left_view_chat(history, {"kind": "finished", "answer": message,
+		"error": error, "outcome": outcome, "turn_token": report.token})
+	if not speech_requested:
+		_finish_left_view_tone(history, report.token, outcome != "cancelled")
+
+
+## The same notification entry point handles Send, Retry and tool continuations.
+func handle_left_view_completion_tone(history: ServiceHistory) -> bool:
+	if not uses_left_view_chat_panel(history):
+		return false
+	if SingletonObject.Chats.is_recording_voice():
+		return true
+	if not is_active_left_view_chat(history) or history != SingletonObject.Chats.current_chat():
+		return false
+	_left_tone_history = history
+	_left_tone_turn = history.request_turn_token
+	return true
+
+
+func _finish_left_view_tone(history: ServiceHistory, turn: int, play: bool) -> void:
+	if _left_tone_history == null or history != _left_tone_history or turn != _left_tone_turn:
+		return
+	_left_tone_history = null
+	_left_tone_turn = -1
+	if play and is_instance_valid(SingletonObject.Chats) and not SingletonObject.Chats.is_recording_voice():
+		SingletonObject.play_chat_notification()
 
 
 func is_left_view_speaking() -> bool:
@@ -357,14 +384,22 @@ func left_view_speech(plugin_id: String, panel_key: String, args: Dictionary) ->
 			or panel_key != "left:" + key or not _left_mounts.has(key):
 		return PluginErrors.permission_denied(plugin_id, "Speech requires the active left-view panel.")
 	# Bulk IPC dispatches later, after the queue may have promoted another turn.
-	var turn_token: Variant = args.get("turn_token")
-	if not turn_token is int or turn_token != history.request_turn_token or history.is_request_active:
+	var supplied_turn: Variant = args.get("turn_token")
+	if not supplied_turn is int or supplied_turn != history.request_turn_token or history.is_request_active:
 		return {"success": false, "error_code": "stale_turn", "error_message": "This reply has been superseded."}
-	if args.get("op") == "stop":
-		cancel_left_view_speech()
-		return PluginErrors.success({})
-	if args.get("op") != "speak":
-		return PluginErrors.schema_validation_failed(plugin_id, "Speech operation must be speak or stop.")
+	var turn_token: int = supplied_turn
+	match args.get("op"):
+		"stop":
+			_finish_left_view_tone(history, turn_token, false)
+			cancel_left_view_speech()
+			return PluginErrors.success({})
+		"unavailable":
+			_finish_left_view_tone(history, turn_token, true)
+			return PluginErrors.success({})
+		"speak":
+			pass
+		_:
+			return PluginErrors.schema_validation_failed(plugin_id, "Unknown speech operation.")
 	for field: String in ["text", "voice", "backend"]:
 		var value: Variant = args.get(field)
 		if not value is String:
@@ -379,19 +414,20 @@ func left_view_speech(plugin_id: String, panel_key: String, args: Dictionary) ->
 	if not style.is_empty() and not style.is_valid_identifier():
 		return PluginErrors.schema_validation_failed(plugin_id, "Speech style must be a single name.")
 	if pane.is_recording_voice():
+		_finish_left_view_tone(history, turn_token, false)
 		_notify_left_view_chat(history, {"kind": "speech_ended", "cancelled": true})
 		return PluginErrors.success({})
 	pane.cancel_tts()
 	var operation := SpeechOperation.new()
 	_left_voice = operation
-	operation.finished.connect(_left_speech_finished.bind(history, operation), CONNECT_ONE_SHOT)
+	operation.finished.connect(_left_speech_finished.bind(history, turn_token, operation), CONNECT_ONE_SHOT)
 	pane._update_stop_button()
-	_play_left_view_speech(history, pane, operation, text, voice, backend, style)
+	_play_left_view_speech(history, pane, operation, turn_token, text, voice, backend, style)
 	return PluginErrors.success({})
 
 
 func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: SpeechOperation,
-		text: String, voice: String, backend: String, style: String = "") -> void:
+		turn: int, text: String, voice: String, backend: String, style: String = "") -> void:
 	var voice_client: VoiceServiceClient = SingletonObject.get_voice_client()
 	var listed := await voice_client.list_voices_result(backend, operation)
 	if not operation.can_start():
@@ -424,7 +460,7 @@ func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: Spe
 	var volume: float = SingletonObject.get_voice_config().tts_volume
 	var metadata: Dictionary = spoken.value
 	var timings := _left_view_timings(metadata.get("timings"))
-	operation.playback_began.connect(_track_left_speech.bind(history, pane, operation, seconds, timings), CONNECT_ONE_SHOT)
+	operation.playback_began.connect(_track_left_speech.bind(history, pane, operation, turn, seconds, timings), CONNECT_ONE_SHOT)
 	operation.play(pane._tts_player, audio, volume)
 
 
@@ -470,9 +506,10 @@ static func _numeric_timing_fields(source: Dictionary, fields: Array[String]) ->
 
 
 func _track_left_speech(history: ChatHistory, pane: ChatPane, operation: SpeechOperation,
-		seconds: float, timings: Dictionary) -> void:
+		turn: int, seconds: float, timings: Dictionary) -> void:
 	if not is_inside_tree():
 		return
+	_finish_left_view_tone(history, turn, false)
 	pane.notify_left_view_playback(true)
 	var started_at := Time.get_ticks_msec()
 	_notify_left_view_chat(history, {"kind": "speech_started", "seconds": seconds, "timings": timings})
@@ -488,9 +525,11 @@ func _track_left_speech(history: ChatHistory, pane: ChatPane, operation: SpeechO
 		await get_tree().create_timer(1.0 / 30.0).timeout
 
 
-func _left_speech_finished(outcome: Dictionary, history: ChatHistory, operation: SpeechOperation) -> void:
+func _left_speech_finished(outcome: Dictionary, history: ChatHistory, turn: int, operation: SpeechOperation) -> void:
 	if _left_voice == operation:
 		_left_voice = null
+	_finish_left_view_tone(history, turn,
+		not operation.playback_started and str(outcome.get("error_code", "")) != "cancelled")
 	var pane: ChatPane = SingletonObject.Chats
 	if is_instance_valid(pane):
 		if operation.playback_started:

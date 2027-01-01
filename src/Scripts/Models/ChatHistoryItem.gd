@@ -289,7 +289,9 @@ func _on_response_arrived(item: ChatHistoryItem):
 
 	var history: ServiceHistory = _notification_history.get_ref() if _notification_history != null else null
 	if history == null or not history.CallerDriven:
-		SingletonObject.play_chat_notification()
+		var chat: Chat = SingletonObject.chat
+		if history == null or not is_instance_valid(chat) or not chat.handle_left_view_completion_tone(history):
+			SingletonObject.play_chat_notification()
 	
 	for i in SingletonObject.notes_container.get_tab_count():
 		SingletonObject.notes_container.disable_notes(i)

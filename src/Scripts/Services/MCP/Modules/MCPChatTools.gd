@@ -1155,6 +1155,8 @@ func _list_chats(_args: Dictionary) -> Dictionary:
 		}
 		if history.Deleted:
 			entry["deleted"] = true
+		if not history.LeftViewPluginId.is_empty() and not history.LeftViewId.is_empty():
+			entry["left_view"] = history.LeftViewPluginId.path_join(history.LeftViewId)
 		if history.IsAgentChat:
 			entry["agent_definition_id"] = history.AgentDefinitionId
 			entry["max_tool_rounds"] = history.MaxToolCallRounds
