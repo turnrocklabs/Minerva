@@ -68,7 +68,8 @@ func _left_view_named_speech(so, transport, config) -> void:
 	var original_mode: int = config.speak_mode
 	config.speak_mode = config.SpeakMode.SUMMARIZE
 	var before: int = transport.sent.size()
-	view._play_left_view_speech(history, pane, operation, "Speak the entire answer.", "Fixture Voice", "voxcpm2")
+	view._play_left_view_speech(history, pane, operation, history.request_turn_token,
+		"Speak the entire answer.", "Fixture Voice", "voxcpm2")
 	if transport.sent.size() == before + 1:
 		transport.reply(_last_id(transport), {"voices": [
 			{"id": "fixture-named", "name": "Fixture Voice", "available_backends": ["voxcpm2"]},
@@ -100,7 +101,8 @@ func _left_view_named_speech(so, transport, config) -> void:
 	so.chat = previous_chat
 	var unknown = operation_script.new()
 	before = transport.sent.size()
-	view._play_left_view_speech(history, pane, unknown, "No alternate voice.", "Missing voice", "voxcpm2")
+	view._play_left_view_speech(history, pane, unknown, history.request_turn_token,
+		"No alternate voice.", "Missing voice", "voxcpm2")
 	if transport.sent.size() == before + 1:
 		transport.reply(_last_id(transport), {"voices": [
 			{"id": "fixture-named", "name": "Fixture Voice", "available_backends": ["voxcpm2"]},
@@ -966,10 +968,19 @@ func _run() -> void:
 	check("natural playback finishes exactly once", not pane._tts_busy and gateway.finishes == 4 and pane.released == 4 and player.finished.get_connections().is_empty())
 	var message := Control.new()
 	pane.add_child(message)
-	pane._voice_speak_response("deleted message status", "", message)
-	pane.last_status.free()
+	var closed_chat = load("res://Scripts/Models/ChatHistory.gd").new(null)
+	closed_chat.Deleted = true
+	var history_item_script = load("res://Scripts/Models/ChatHistoryItem.gd")
+	var closed_reply = history_item_script.new(history_item_script.PartType.TEXT,
+		history_item_script.ChatRole.MODEL, "Reply after closing an ordinary tab", true)
+	pane._speak_chat_reply(closed_chat, closed_reply, "", message, -1, {}, false)
+	var closed_chat_spoke: bool = pane._tts_busy
+	if is_instance_valid(pane.last_status):
+		pane.last_status.free()
 	pane.cancel_tts()
-	check("deleted speech status cannot interrupt terminal gateway cleanup", not pane._tts_busy and gateway.finishes == 5 and pane.released == 5 and transport._pending_requests.is_empty())
+	check("a closed ordinary chat speaks and its deleted status cannot interrupt cleanup",
+		closed_chat_spoke and not pane._tts_busy and gateway.finishes == 5 and pane.released == 5
+		and transport._pending_requests.is_empty())
 	pane._voice_speak_response("teardown")
 	pane._on_gateway_transcription_ready(bytes)
 	pane._voice_utterance_queue.append("must not send")

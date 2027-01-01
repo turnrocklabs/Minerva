@@ -6267,9 +6267,6 @@ func _dismiss_status_label(label: RichTextLabel, final_text: String, hold_second
 ## Ordinary sends and Retry share speech admission; provider identity is irrelevant.
 func _speak_chat_reply(history: ChatHistory, reply: ChatHistoryItem, user_text: String,
 		reply_node: Control, turn_token: int, origin: Dictionary, left_view_owned: bool) -> void:
-	if history.Deleted:
-		_voice_on_response_complete()
-		return
 	if history.CallerDriven or reply == null or reply.Message.is_empty():
 		return
 	if SingletonObject.is_cancelled(history.HistoryId) or (turn_token >= 0 and _turn_stopped(history, turn_token)):
@@ -6282,7 +6279,7 @@ func _voice_speak_chat_response(response_text: String, user_text: String, msg_no
 	if _voice_tearing_down:
 		return
 	var chat: Chat = SingletonObject.chat
-	if left_view_owned or history.Deleted or (is_instance_valid(chat) and chat.uses_left_view_chat_panel(history)):
+	if left_view_owned or (is_instance_valid(chat) and chat.uses_left_view_chat_panel(history)):
 		_voice_on_response_complete()
 		return
 	_voice_speak_response(response_text, user_text, msg_node, origin)
