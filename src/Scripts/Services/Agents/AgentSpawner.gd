@@ -67,11 +67,12 @@ static func spawn_agent(agent_def: AgentDefinition, initial_message: String = ""
 	if not agent_def.enabled_tools.is_empty():
 		var mcp: MCPManager = SingletonObject.get_mcp_manager()
 		if mcp:
+			var allowed := mcp.canonical_tool_names(agent_def.enabled_tools)
 			var all_tools: Array = mcp.tool_registry.values()
 			var disabled: Array[String] = []
 			for tool_def in all_tools:
 				var tool_name: String = str(tool_def.name) if tool_def is MCPToolDefinition else str(tool_def)
-				if tool_name not in agent_def.enabled_tools:
+				if tool_name not in allowed:
 					disabled.append(tool_name)
 			history.DisabledTools = disabled
 
@@ -82,6 +83,7 @@ static func spawn_agent(agent_def: AgentDefinition, initial_message: String = ""
 		var skill_instructions: String = resolved.get("instructions", "")
 		var mcp: MCPManager = SingletonObject.get_mcp_manager()
 		if mcp:
+			resolved_tools = mcp.canonical_tool_names(resolved_tools)
 			var all_tools: Array = mcp.tool_registry.values()
 			var discovery_tools := ["minerva_tool_search", "minerva_list_skills", "minerva_get_skill"]
 			var disabled: Array[String] = []

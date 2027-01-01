@@ -412,6 +412,16 @@ func remove_server_at_runtime(server_name: String) -> Dictionary:
 	return {"ok": true}
 
 
+## Resolve configured names before comparing them with the canonical tool catalog.
+func canonical_tool_names(names: Array[String]) -> Array[String]:
+	var canonical_names: Array[String] = []
+	for requested_name: String in names:
+		var canonical: String = minerva_server.canonical_tool_name(requested_name) if minerva_server != null else requested_name
+		if canonical not in canonical_names:
+			canonical_names.append(canonical)
+	return canonical_names
+
+
 ## Get tools filtered for a specific chat history.
 ## Applies 4-layer filter: profile tool_sets → per-chat profile override → DisabledTools → connectivity.
 ## Only a model-facing refresh advances the budget. Estimates inspect the current schemas.

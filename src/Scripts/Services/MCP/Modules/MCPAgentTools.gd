@@ -995,6 +995,7 @@ func _spawn_worker(args: Dictionary, context: ExecutionContext) -> Dictionary:
 	if static_tool_mode:
 		var mcp: MCPManager = SingletonObject.get_mcp_manager()
 		if mcp:
+			resolved_tools = mcp.canonical_tool_names(resolved_tools)
 			var all_tools: Array = mcp.tool_registry.values()
 			# Discovery tools are always suppressed in static mode
 			var discovery_tools := ["minerva_tool_search", "minerva_list_skills", "minerva_get_skill"]
