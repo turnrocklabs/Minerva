@@ -6531,7 +6531,7 @@ func _cancel_gateway_transcriptions() -> void:
 
 
 func _on_child_order_changed():
-	if _initializing_pane: return
+	if _initializing_pane or SingletonObject.project_opening: return
 
 	# Update ChatList in the SingletonObject
 	# Each tab is now a VBoxContainer wrapper containing [ChatHeader, ScrollContainer]

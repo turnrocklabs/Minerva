@@ -328,6 +328,9 @@ static func find_chat_tab_index(chat_id: String) -> int:
 static func submit_user_message(history, text: String,
 		generation_options: Dictionary = {},
 		defer_when_question_pending: bool = false, urgent: bool = false) -> Dictionary:
+	var blocker := SingletonObject.project_open_blocker()
+	if not blocker.is_empty():
+		return error(blocker)
 	if history == null:
 		return error("Chat not available")
 	if SingletonObject.chat != null and SingletonObject.chat.blocks_left_view_message(history):

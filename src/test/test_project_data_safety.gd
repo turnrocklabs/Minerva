@@ -217,6 +217,9 @@ func _attempt_chats_during_restore(attempt: Dictionary) -> void:
 	await process_frame
 	attempt.during_restore = _singleton.project_opening and _pane.get_open_editors().is_empty()
 	var count: int = _singleton.ChatList.size()
+	var panel_child := Node.new()
+	_singleton.Chats.add_child(panel_child)
+	panel_child.queue_free()
 	_singleton.Chats._on_new_chat()
 	attempt.ui_refused = _singleton.ChatList.size() == count
 	attempt.tool_result = await _singleton.mcp_manager.minerva_server.call_tool("minerva_create_chat", {"name": "Tool chat"})
