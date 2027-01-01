@@ -237,7 +237,7 @@ func _sync_left_view() -> void:
 		_left_mounts[key] = PluginScenePanelHost.instantiate_into(
 			_left_panel, plugin_id, panel_name, null, "left:" + key)
 		mounted = true
-	var takes_over_chat := uses_left_view_chat_panel(history)
+	var takes_over_chat := is_active_left_view_chat(history)
 	_set_left_view_layout(takes_over_chat)
 	var linked_history: ChatHistory = history if takes_over_chat and not SingletonObject.project_opening else null
 	var history_changed := _left_display_history != linked_history
@@ -378,6 +378,9 @@ func left_view_speech(plugin_id: String, panel_key: String, args: Dictionary) ->
 	var style: String = str(args.get("style", ""))
 	if not style.is_empty() and not style.is_valid_identifier():
 		return PluginErrors.schema_validation_failed(plugin_id, "Speech style must be a single name.")
+	if pane.is_recording_voice():
+		_notify_left_view_chat(history, {"kind": "speech_ended", "cancelled": true})
+		return PluginErrors.success({})
 	pane.cancel_tts()
 	var operation := SpeechOperation.new()
 	_left_voice = operation
@@ -408,6 +411,9 @@ func _play_left_view_speech(history: ChatHistory, pane: ChatPane, operation: Spe
 		return
 	if not spoken.get("success", false):
 		operation.finish(spoken)
+		return
+	if pane.is_recording_voice():
+		operation.cancel()
 		return
 	var audio: PackedByteArray = spoken.audio
 	var stream := VoiceServiceClient.decode_audio(audio)

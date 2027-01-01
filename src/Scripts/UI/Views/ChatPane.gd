@@ -1086,6 +1086,7 @@ static func _dispatch_refusal(provider: BaseProvider, history_list: Array) -> Di
 # Generate content from provider
 func generate_content_from_provider(history: ChatHistory, history_list: Array, request_options: Variant = null, provider_override: BaseProvider = null, pending_item: ChatHistoryItem = null) -> Variant:
 	var turn_token := history.request_turn_token
+	var panel_owned := _turn_uses_left_view(history, turn_token)
 	var provider: BaseProvider = provider_override if provider_override != null else history.provider
 	print("[ChatPane] generate_content_from_provider called, provider: %s" % provider.provider_name)
 	var bot_response: BotResponse
@@ -1118,7 +1119,7 @@ func generate_content_from_provider(history: ChatHistory, history_list: Array, r
 		bot_response = await _generate_core_job(history, provider, history_list, optional_params, pending_item)
 	else:
 		bot_response = await provider.generate_content(history_list, optional_params)
-	if not _turn_stopped(history, turn_token) and bot_response and not str(bot_response.error).is_empty():
+	if (not panel_owned or not _turn_stopped(history, turn_token)) and bot_response and not str(bot_response.error).is_empty():
 		if provider_override == null or provider_override == history.provider:
 			ModelResolver.show_provider_refusal(str(bot_response.get_meta("error_code", "")), str(bot_response.error))
 		var failed_response: BotResponse = bot_response
@@ -1188,6 +1189,9 @@ func _generate_core_job(history: ChatHistory, provider: CoreProvider, prompt: Ar
 	add_child(status_timer)
 	status_timer.start()
 	_update_core_job_status(item, status)
+	var report := _turn_report(history, history.request_turn_token)
+	if report != null:
+		report.pending_core_item = item
 	var job: CoreChatJob = provider.create_chat_job(item, _checkpoint_core_job, _core_job_status.bind(item, status))
 	var request: Dictionary = params.duplicate()
 	request["_core_chat_job"] = job
@@ -2230,8 +2234,8 @@ func _build_history_list_with_system_prompt(history: ChatHistory, provider: Base
 
 ## Format a chat item, handling system prompt injection for providers that don't support system prompts.
 func _format_with_system_prompt_handling(chat: ChatHistoryItem, provider: BaseProvider, system_prompt: String, already_prepended: bool, agent_mode: bool = false) -> Variant:
-	# Core retains a placeholder until a stopped job's remote cancellation settles.
-	if not chat.source_for_prompt().PendingJob.is_empty():
+	# Core retains this panel's stopped placeholder until remote cancellation settles.
+	if chat.source_for_prompt().has_meta("stopped_left_view_job"):
 		return null
 	# Skip system prompt messages when agent mode is enabled OR provider doesn't support system prompts
 	# (in agent mode, we set provider.system_prompt separately)
@@ -2341,6 +2345,7 @@ func regenerate_response(chi: ChatHistoryItem) -> void:
 		push_warning("Tried to regenerate response while chat %s is mid-request" % history.HistoryId)
 		return
 	var turn_token: int = _begin_chat_turn(history)
+	_turn_report(history, turn_token).submitted_user = chi
 	history.termination_reason = ""
 	history.termination_message = ""
 
@@ -2821,8 +2826,6 @@ func _cancel_chat_turn(history: ChatHistory) -> void:
 	history.request_turn_token += 1
 	history.is_request_active = false
 	_clear_outgoing_queue(history)
-	if report != null and report.left_view_owned and report.submitted_user != null:
-		report.submitted_user.RequestCancelled = true
 	if report != null and not report.silent:
 		_emit_turn_completed(history, report.reply, ChatEventPayloads.OUTCOME_CANCELLED, report.origin, report)
 
@@ -2915,7 +2918,7 @@ func _emit_turn_completed(history: ServiceHistory, reply: ChatHistoryItem, outco
 		origin: Dictionary = {}, report: ChatEventPayloads.TurnReport = null) -> void:
 	chat_turn_completed.emit(ChatEventPayloads.turn_completed(history, reply, outcome, origin))
 	var chat: Chat = SingletonObject.chat
-	if chat != null and report != null and report.left_view_owned:
+	if chat != null and report != null:
 		chat.left_view_turn_finished(history, report, outcome)
 
 
@@ -4072,8 +4075,6 @@ func execute_sequential_chat(text_input: String, turn_token: int, promoted: bool
 		
 		var model_msg_node = create_model_message_node(history, dummy_item)
 		var bot_response: BotResponse = await generate_content_from_provider(history, history_list)
-		if _turn_stopped(history, turn_token):
-			return
 
 		var chi = process_bot_response(bot_response, history.provider)
 		var turn_reply: ChatHistoryItem = chi
@@ -4250,8 +4251,6 @@ func create_message_new(inputs_idx: int) -> void:
 	
 	
 	var bot_response: BotResponse = await generate_content_from_provider(history, history_list)
-	if _turn_stopped(history, run.turn_token):
-		return
 
 	# Create history item from bot response
 	var chi = process_bot_response(bot_response, history.provider)
@@ -4312,7 +4311,7 @@ func continue_response(partial_chi: ChatHistoryItem) -> ChatHistoryItem:
 		return partial_chi
 	var bot_response: BotResponse = await generate_content_from_provider(history, history_list, request, provider)
 
-	if _turn_stopped(history, turn_token) or not bot_response:
+	if not bot_response:
 		return partial_chi
 	partial_chi.add_recorded_cost(bot_response.recorded_cost_usd)
 	if not str(bot_response.error).is_empty():
@@ -6269,7 +6268,10 @@ func _dismiss_status_label(label: RichTextLabel, final_text: String, hold_second
 ## Ordinary sends and Retry share speech admission; provider identity is irrelevant.
 func _speak_chat_reply(history: ChatHistory, reply: ChatHistoryItem, user_text: String,
 		reply_node: Control, turn_token: int, origin: Dictionary, left_view_owned: bool) -> void:
-	if history.Deleted or history.CallerDriven or reply == null or reply.Message.is_empty():
+	if history.Deleted:
+		_voice_on_response_complete()
+		return
+	if history.CallerDriven or reply == null or reply.Message.is_empty():
 		return
 	if SingletonObject.is_cancelled(history.HistoryId) or (turn_token >= 0 and _turn_stopped(history, turn_token)):
 		return
@@ -6278,10 +6280,11 @@ func _speak_chat_reply(history: ChatHistory, reply: ChatHistoryItem, user_text: 
 
 func _voice_speak_response(response_text: String, user_text: String = "", msg_node: Control = null,
 		origin: Dictionary = {}, history: ChatHistory = null, left_view_owned: bool = false) -> void:
-	if _voice_tearing_down or (history != null and history.Deleted):
+	if _voice_tearing_down:
 		return
 	var chat: Chat = SingletonObject.chat
-	if left_view_owned or (history != null and is_instance_valid(chat) and chat.uses_left_view_chat_panel(history)):
+	if left_view_owned or (history != null and (history.Deleted
+			or (is_instance_valid(chat) and chat.uses_left_view_chat_panel(history)))):
 		_voice_on_response_complete()
 		return
 	if not preload("res://Scripts/Services/Voice/VoiceFeatureControl.gd").is_enabled():
@@ -6405,6 +6408,12 @@ func _set_voice_indicator(text: String, color: Color = Color(0.5, 0.5, 0.5), fro
 	if is_instance_valid(_engagement_state_label):
 		_engagement_state_label.text = text
 		_engagement_state_label.add_theme_color_override("font_color", color)
+
+
+func is_recording_voice() -> bool:
+	var capture: AudioToTexts = SingletonObject.AtT
+	var gateway := _voice_gateway as VoiceGatewayClient
+	return (capture != null and capture.is_recording()) or (gateway != null and gateway.is_recording())
 
 
 ## Keep the detector's own playback suppression in sync with the linked view.
@@ -6917,8 +6926,14 @@ func _on_audio_stop_1_pressed() -> void:
 		# Track this history as cancelled so agentic loops can check
 		SingletonObject.cancelled_history_ids.append(history.HistoryId)
 
-		# Invalidate the turn and discard its queue before providers can synchronously settle.
-		_cancel_chat_turn(history)
+		var report := _turn_report(history, history.request_turn_token)
+		if report != null and report.left_view_owned:
+			# The provider may settle synchronously and consume the report during Stop.
+			if report.submitted_user != null:
+				report.submitted_user.RequestCancelled = true
+			if report.pending_core_item != null:
+				report.pending_core_item.set_meta("stopped_left_view_job", true)
+			_clear_outgoing_queue(history)
 
 		# Emit signal with current tab's identity - only matching providers will cancel
 		SingletonObject.stop_all_requests.emit(history.HistoryId)
@@ -6944,6 +6959,7 @@ func _on_audio_stop_1_pressed() -> void:
 		if history.IsAgentChat and not history.AgentDefinitionId.is_empty():
 			SingletonObject.agent_chat_finished.emit(history.HistoryId, history.AgentDefinitionId)
 
+		_cancel_chat_turn(history)
 
 		# Cascade stop to all workers spawned by this chat
 		var registry = SingletonObject.worker_registry

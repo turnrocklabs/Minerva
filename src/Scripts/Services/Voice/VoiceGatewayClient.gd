@@ -74,6 +74,10 @@ var _diagnostic_send_failures := 0
 var _diagnostic_discarded_start := 0
 
 
+func is_recording() -> bool:
+	return _recording
+
+
 func has_pending_dictation() -> bool:
 	return _recording or _stt_stream_operation != null or not _pending_stt_streams.is_empty()
 
