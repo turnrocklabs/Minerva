@@ -213,8 +213,11 @@ func _switch_left_pane_views() -> void:
 		chats._terminate_turn(linked, turn_token, "cancelled", "A stopped turn settled late")
 		var late: Dictionary = chat_view.left_view_speech(PLUGIN_ID, "left:" + PLUGIN_ID + "/fixture",
 			{"op": "speak", "turn_token": turn_token})
-		_check(late.get("error_code") == "stale_turn" and linked.termination_message == "An earlier turn's error"
-			and not chat_view.is_left_view_speaking(), "a superseded turn cannot speak or change termination")
+		var next_report: Object = chats._turn_report(linked, next_token)
+		_check(late.get("error_code") == "stale_turn" and not chat_view.is_left_view_speaking()
+			and linked.termination_reason == "cancelled" and linked.termination_message == "A stopped turn settled late"
+			and next_report != null and next_report.get("termination") == "" and next_report.get("error") == "",
+			"a stale turn cannot speak or change the next report, and its cancellation is recorded in chat history")
 		chats._silence_turn(linked, next_token)
 		chats._release_chat_turn(linked, next_token)
 	await server.call_tool("minerva_left_pane_view", {"view": "chat"})
