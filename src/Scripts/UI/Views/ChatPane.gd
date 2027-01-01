@@ -2600,13 +2600,16 @@ func _settle_box_send(history: ServiceHistory, send_id: int, dropped_reason: Str
 	var batch: Dictionary = _sequential_box_sends.get(send_id, {})
 	_sequential_box_sends.erase(send_id)
 	if not batch.is_empty() and not dropped_reason.is_empty():
-		for entry: ChatOutgoingQueue.Entry in batch.entries:
-			_outgoing_queue.remove(entry)
-			_free_pending_bubble(entry)
-		if dropped_reason != "stopped" and history != null and not history.Deleted and current_chat() == history:
+		var discard_waiting := dropped_reason == "stopped" or history == null or history.Deleted
+		if not discard_waiting and current_chat() == history:
 			var input: TextEdit = get_node_or_null("%txtMainUserInput")
 			if input != null:
 				input.text = batch.text if input.text.is_empty() else batch.text + "\n" + input.text
+				discard_waiting = true
+		if discard_waiting:
+			for entry: ChatOutgoingQueue.Entry in batch.entries:
+				_outgoing_queue.remove(entry)
+				_free_pending_bubble(entry)
 	var history_id := str(history.HistoryId) if history != null else ""
 	if dropped_reason.is_empty():
 		user_message_admitted.emit(history_id, send_id, queued)
@@ -3086,8 +3089,8 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 		return
 	print("[ChatPane] current_tab=%d, AgentModeEnabled=%s, provider=%s" % [current_tab, _history.AgentModeEnabled, _history.provider.provider_name if _history.provider else "null"])
 	var unavailable := ModelResolver.unavailable_message(_history.provider)
-	# Record a waiting Sequential line before the dispatch check refuses its model.
-	if not unavailable.is_empty() and not (promoted and sequential):
+	# Record a promoted message before the dispatch check refuses its model.
+	if not unavailable.is_empty() and not promoted:
 		ModelResolver.show_provider_refusal("model_not_available", unavailable)
 		_settle_box_send(_history, send_id, "model_not_available")
 		return
