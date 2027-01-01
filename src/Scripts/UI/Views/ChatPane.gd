@@ -3962,7 +3962,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 
 		# Add to history for API continuity (but hidden from UI)
 		history.HistoryItemList.append(continuation_chi)
-		if not unverified_notice.is_empty():
+		if not unverified_notice.is_empty() or not history.LeftViewId.is_empty():
 			_note_turn_reply(history, turn_token, continuation_chi)
 
 		# Final update to accumulator
@@ -3984,7 +3984,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 		var final_text: String = continuation_chi.Message if continuation_chi else model_chi.DisplayMessage
 		if not history.CallerDriven and not final_text.is_empty() and is_instance_valid(model_chi.rendered_node) and not _turn_stopped(history, turn_token) and not SingletonObject.is_cancelled(history.HistoryId):
 			var user_text := user_history_item.Message if user_history_item else ""
-			_voice_speak_response(final_text, user_text, model_chi.rendered_node, _turn_origin(history, turn_token))
+			_voice_speak_response(final_text, user_text, model_chi.rendered_node, _turn_origin(history, turn_token), history)
 
 		_terminate_turn(history, turn_token, "completed" if unverified_notice.is_empty() else "error", unverified_notice)
 		finish_with_signal.call()
@@ -6246,14 +6246,15 @@ func _speak_chat_reply(history: ChatHistory, reply: ChatHistoryItem, user_text: 
 		return
 	if SingletonObject.is_cancelled(history.HistoryId) or (turn_token >= 0 and _turn_stopped(history, turn_token)):
 		return
-	if not history.LeftViewId.is_empty():
-		_voice_on_response_complete()
-		return
-	_voice_speak_response(reply.Message, user_text, reply_node, origin)
+	_voice_speak_response(reply.Message, user_text, reply_node, origin, history)
 
 
-func _voice_speak_response(response_text: String, user_text: String = "", msg_node: Control = null, origin: Dictionary = {}) -> void:
+func _voice_speak_response(response_text: String, user_text: String = "", msg_node: Control = null,
+		origin: Dictionary = {}, history: ChatHistory = null) -> void:
 	if _voice_tearing_down:
+		return
+	if history != null and not history.LeftViewId.is_empty():
+		_voice_on_response_complete()
 		return
 	if not preload("res://Scripts/Services/Voice/VoiceFeatureControl.gd").is_enabled():
 		_voice_on_response_complete()
