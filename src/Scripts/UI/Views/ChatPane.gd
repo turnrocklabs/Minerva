@@ -2011,8 +2011,9 @@ func left_view_switch_blocker() -> String:
 	if not get_user_input_text().is_empty():
 		return "The composer has unsent text."
 	var capture: AudioToTexts = SingletonObject.AtT
+	var voice_gateway := _voice_gateway as VoiceGatewayClient
 	if (capture != null and capture.has_pending_dictation()) \
-			or (_voice_gateway != null and _voice_gateway.has_pending_dictation()) \
+			or (voice_gateway != null and voice_gateway.has_pending_dictation()) \
 			or not _gateway_transcriptions.is_empty() or not _voice_utterance_queue.is_empty():
 		return "Dictation is still in progress."
 	var broker: CapabilityBroker = SingletonObject.plugin_capability_broker
