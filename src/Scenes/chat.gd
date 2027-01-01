@@ -339,7 +339,7 @@ func left_view_turn_finished(history: ServiceHistory, report: ChatEventPayloads.
 	if error.is_empty() and reply != null:
 		error = reply.Error
 	var speech_requested := _notify_left_view_chat(history, {"kind": "finished", "answer": message,
-		"error": error, "outcome": outcome, "turn_token": report.token})
+		"error": error, "outcome": outcome, "turn_token": report.token, "caller_driven": history.CallerDriven})
 	if not speech_requested:
 		_finish_left_view_tone(history, report.token, outcome != "cancelled")
 
