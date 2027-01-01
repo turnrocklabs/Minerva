@@ -89,12 +89,13 @@ def violations(root: Path) -> list[str]:
     fixture = root / "src/test/fixtures/spreadsheet_contract/tools.json"
     legacy_tools = {tool["name"] for tool in json.loads(fixture.read_text(encoding="utf-8"))}
     for path in sorted((root / "src/Data").glob("*.dct")):
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            item = json.loads(line)
-            if item.get("type") == "skill":
-                names = {name for value in string_values(item) for name in re.findall(r"\bminerva_\w+\b", value)}
-                for name in sorted(names & legacy_tools):
-                    findings.append(f"{path.relative_to(root)}:{number}: legacy skill tool {name}")
+        with path.open(encoding="utf-8", newline="\n") as records:
+            for number, line in enumerate(records, 1):
+                item = json.loads(line)
+                if item.get("type") == "skill":
+                    names = {name for value in string_values(item) for name in re.findall(r"\bminerva_\w+\b", value)}
+                    for name in sorted(names & legacy_tools):
+                        findings.append(f"{path.relative_to(root)}:{number}: legacy skill tool {name}")
     return findings
 
 

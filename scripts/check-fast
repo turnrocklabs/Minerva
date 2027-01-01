@@ -11,6 +11,7 @@ def main() -> int:
     argparse.ArgumentParser(description=__doc__).parse_args()
     root = Path(__file__).resolve().parents[1]
     checks = [
+        ("docket-jsonl", [sys.executable, "scripts/check_docket_jsonl.py"]),
         ("plugin-docs", [sys.executable, "scripts/check_plugin_docs.py"]),
         ("plugin-docs-tests", [sys.executable, "tests/test_plugin_docs.py"]),
         ("spreadsheet-extraction", [sys.executable, "scripts/check-spreadsheet-extraction.py"]),
