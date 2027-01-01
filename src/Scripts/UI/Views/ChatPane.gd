@@ -4454,7 +4454,8 @@ func _add_plugin_activity_card(item: ChatHistoryItem, reply_node: Control) -> vo
 
 func render_history(chat_history: ChatHistory):
 
-	var report_change := _on_history_agent_mode_changed.bind(chat_history)
+	# The history owns this signal, so the bound value must not retain it.
+	var report_change := _on_history_agent_mode_changed.bind(chat_history.get_instance_id())
 	if not chat_history.agent_mode_changed.is_connected(report_change):
 		chat_history.agent_mode_changed.connect(report_change)
 
@@ -5047,8 +5048,9 @@ signal chat_turn_completed(payload: Dictionary)
 signal chat_directory_changed(payload: Dictionary)
 
 
-func _on_history_agent_mode_changed(_enabled: bool, history: ServiceHistory) -> void:
-	if not _initializing_pane and history in SingletonObject.ChatList:
+func _on_history_agent_mode_changed(_enabled: bool, history_id: int) -> void:
+	var history := instance_from_id(history_id) as ServiceHistory
+	if history != null and not _initializing_pane and history in SingletonObject.ChatList:
 		_emit_directory_change(history, ChatEventPayloads.CHANGE_AGENT_MODE)
 
 

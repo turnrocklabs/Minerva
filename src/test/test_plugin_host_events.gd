@@ -1213,8 +1213,13 @@ func _test_directory_events() -> void:
 			"agent_mode_changed", "agent_mode_changed", "closed", "restored", "closed"], str(delivered_changes))
 	check("D8: the ungranted plugin received none", (await _events(UNGRANTED, DIRECTORY)).is_empty())
 
+	var released: WeakRef = weakref(history)
 	_so.ChatList.erase(history)
+	history = null
 	chat_scene.queue_free()
+	await process_frame
+	await process_frame
+	check("D9: the directory listener does not retain a removed history", released.get_ref() == null)
 	_so.notes_container.free()
 	_so.drawer_notes_container.free()
 	_so.notes_container = previous_notes[0]
