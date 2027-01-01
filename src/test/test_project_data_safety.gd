@@ -62,7 +62,7 @@ func _run() -> void:
 
 	await _save_and_reopen(profile.path_join("project.minproj"))
 	await _switch_left_pane_views()
-	await _keep_chats_created_during_restore(profile.path_join("chat-restore.minproj"))
+	await _keep_saved_chats_during_restore(profile.path_join("chat-restore.minproj"))
 	await _menu._new_project()
 	await _reopen_paired_project(profile.path_join("paired.minproj"))
 	await _menu._new_project()
@@ -180,7 +180,7 @@ func _switch_left_pane_views() -> void:
 		and _singleton.chat.get_left_view() == "chat", "tool preserves the view and microphone while recording")
 
 
-func _keep_chats_created_during_restore(path: String) -> void:
+func _keep_saved_chats_during_restore(path: String) -> void:
 	var existing: Array[Dictionary] = []
 	for title in ["Saved first", "Saved second"]:
 		var history = load("res://Scripts/Models/ChatHistory.gd").new(_singleton.API_MODEL_PROVIDER_SCRIPTS[0].new())
@@ -190,34 +190,36 @@ func _keep_chats_created_during_restore(path: String) -> void:
 		{"type": _editor_script.Type.TEXT, "name": "First text", "content": "first"},
 		{"type": _editor_script.Type.TEXT, "name": "Second text", "content": "second"},
 	]}
-	for by_tool: bool in [false, true]:
-		await _menu._new_project()
-		if not _check(_write(path, JSON.stringify(project)), "write a project with saved chats and editors"):
-			return
-		var attempt := {"during_restore": false}
-		_add_chat_during_restore.call_deferred(attempt, by_tool)
-		if not await _open(path):
-			return
-		var expected := ["Saved first", "Saved second", "Tool chat" if by_tool else "Chat"]
-		var actual: Array = _singleton.ChatList.map(func(chat) -> String: return chat.HistoryName)
-		var selected: int = _singleton.Chats.current_tab
-		var saved_ok: bool = await _menu.save_project()
-		var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
-		var saved_names: Array = saved.get("ChatList", []).map(func(chat: Dictionary) -> String:
-			return chat.get("HistoryName", ""))
-		_check(attempt.during_restore and actual == expected and selected == (1 if by_tool else 2)
-			and saved_ok and saved_names == expected,
-			"chat added by %s during editor restore keeps all chats on the next save" % ("tool" if by_tool else "New Chat"))
+	await _menu._new_project()
+	if not _check(_write(path, JSON.stringify(project)), "write a project with saved chats and editors"):
+		return
+	var attempt := {"during_restore": false, "ui_refused": false, "tool_result": {}}
+	_attempt_chats_during_restore.call_deferred(attempt)
+	if not await _open(path):
+		return
+	var expected := ["Saved first", "Saved second"]
+	var actual: Array = _singleton.ChatList.map(func(chat) -> String: return chat.HistoryName)
+	var selected: int = _singleton.Chats.current_tab
+	var saved_ok: bool = await _menu.save_project()
+	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var saved_names: Array = saved.get("ChatList", []).map(func(chat: Dictionary) -> String:
+		return chat.get("HistoryName", ""))
+	_singleton.Chats._on_new_chat()
+	var after: Array = _singleton.ChatList.map(func(chat) -> String: return chat.HistoryName)
+	_check(attempt.during_restore and attempt.ui_refused
+		and attempt.tool_result.get("error") == "Wait for the project to finish opening."
+		and actual == expected and selected == 1 and saved_ok and saved_names == expected
+		and after == expected + ["Chat"], "New Chat and the tool wait for the restore and preserve saved chats")
 
 
-func _add_chat_during_restore(attempt: Dictionary, by_tool: bool) -> void:
+func _attempt_chats_during_restore(attempt: Dictionary) -> void:
 	# The opener resumes first and reaches the editor's own process_frame wait.
 	await process_frame
 	attempt.during_restore = _singleton.project_opening and _pane.get_open_editors().is_empty()
-	if by_tool:
-		await _singleton.mcp_manager.minerva_server.call_tool("minerva_create_chat", {"name": "Tool chat"})
-	else:
-		_singleton.Chats._on_new_chat()
+	var count: int = _singleton.ChatList.size()
+	_singleton.Chats._on_new_chat()
+	attempt.ui_refused = _singleton.ChatList.size() == count
+	attempt.tool_result = await _singleton.mcp_manager.minerva_server.call_tool("minerva_create_chat", {"name": "Tool chat"})
 
 
 func _reopen_paired_project(path: String) -> void:

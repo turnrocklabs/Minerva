@@ -59,6 +59,9 @@ func handle(plugin_id: String, capability: String, args: Dictionary) -> Dictiona
 		return PluginErrors.success(pane.active_chat_payload())
 	match str(args.get("op", "")):
 		"ensure_chat":
+			var blocker := SingletonObject.project_open_blocker()
+			if not blocker.is_empty():
+				return _refuse(plugin_id, ERROR_NO_CHAT_PANE, blocker)
 			pane.ensure_chat_open()
 			return PluginErrors.success(pane.active_chat_payload())
 		"append":

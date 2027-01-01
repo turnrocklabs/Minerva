@@ -15,6 +15,9 @@ const OpenRouterProviderScript = preload("res://Scripts/Services/Providers/OpenR
 ## trigger changed), which is then the error.
 static func spawn_agent(agent_def: AgentDefinition, initial_message: String = "", _trigger_id: String = "",
 		still_wanted: Callable = Callable()) -> Dictionary:
+	var blocker := SingletonObject.project_open_blocker()
+	if not blocker.is_empty():
+		return {"error": blocker}
 	if not agent_def:
 		push_error("[AgentSpawner] null AgentDefinition")
 		return {"error": "no agent definition"}
@@ -31,6 +34,9 @@ static func spawn_agent(agent_def: AgentDefinition, initial_message: String = ""
 		var unwanted: String = still_wanted.call() if still_wanted.is_valid() else ""
 		if not unwanted.is_empty():
 			return {"error": unwanted}
+		blocker = SingletonObject.project_open_blocker()
+		if not blocker.is_empty():
+			return {"error": blocker}
 
 	# 1. Create provider
 	var model := _resolve_provider(agent_def)

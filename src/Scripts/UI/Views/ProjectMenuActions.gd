@@ -14,9 +14,7 @@ var _exit_during_save_dialog: ConfirmationDialog
 
 
 func _project_open_in_progress() -> bool:
-	if SingletonObject.project_opening:
-		SingletonObject.create_toast_notification("Wait for the project to finish opening.", ToastNotification.Type.WARNING)
-	return SingletonObject.project_opening
+	return not SingletonObject.project_open_blocker(true).is_empty()
 
 func _project_change_blocked() -> bool:
 	if _saving_project or _saving_before_quit:
@@ -428,13 +426,6 @@ func deserialize_project(data: Dictionary) -> int:
 			fallback_notes.HistoryName = notes_item.get("HistoryName", "Notes")
 			SingletonObject.NotesList.append(fallback_notes)
 
-	# A new chat can rebuild the history list from the tabs while editors load.
-	if SingletonObject.Chats:
-		_initialize_chat_pane()
-		var current_chat_tab: int = data.get("active_chatindex", 0)
-		if current_chat_tab >= 0 and current_chat_tab < SingletonObject.Chats.get_tab_count():
-			SingletonObject.Chats.current_tab = current_chat_tab
-
 	# Deserialize editors
 	SingletonObject.editor_container.clear_editor_tabs()
 	var editor_nodes: Array = []
@@ -473,6 +464,9 @@ func deserialize_project(data: Dictionary) -> int:
 	if SingletonObject.ledger_manager:
 		SingletonObject.ledger_manager.deserialize(data.get("Ledger", []))
 
+	if SingletonObject.Chats:
+		_initialize_chat_pane()
+
 	# Initialize notes pane with histories
 	# if SingletonObject.Notes:
 		# _initialize_notes_pane()
@@ -484,6 +478,11 @@ func deserialize_project(data: Dictionary) -> int:
 	var current_notes_tab = data.get("active_notes_index", 0)
 	if SingletonObject.notes_container.get_tab_count() > current_notes_tab:
 		SingletonObject.notes_container.current_tab = current_notes_tab
+
+	var saved_chat_tab: Variant = data.get("active_chatindex", 0)
+	if SingletonObject.Chats and (saved_chat_tab is int or saved_chat_tab is float):
+		if saved_chat_tab >= 0 and saved_chat_tab < SingletonObject.Chats.get_tab_count():
+			SingletonObject.Chats.current_tab = int(saved_chat_tab)
 
 	# Restore notes pane tab
 	var current_notes_history_tab = data.get("active_notes_history_index", 0)

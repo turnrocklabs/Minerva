@@ -204,8 +204,9 @@ func _sync_left_view() -> void:
 
 
 func choose_left_view(key: String, from_tool: bool = false) -> Dictionary:
-	if SingletonObject.project_opening and _left_views.has(key):
-		return {"error": "Wait for the project to finish opening."}
+	var project_blocker := SingletonObject.project_open_blocker()
+	if not project_blocker.is_empty() and _left_views.has(key):
+		return {"error": project_blocker}
 	if key == get_left_view():
 		return {"success": true, "view": key}
 	if key not in ["chat", "autocoder", "hidden"] and not _left_views.has(key):

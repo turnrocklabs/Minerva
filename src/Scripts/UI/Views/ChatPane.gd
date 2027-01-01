@@ -1361,6 +1361,8 @@ func update_ui_after_response_no_signal(user_history_item: ChatHistoryItem, user
 
 ## add new chat
 func _on_new_chat():
+	if not SingletonObject.project_open_blocker(true).is_empty():
+		return
 	# Check if the selected model defaults to static tool mode → redirect to focused chat
 	var selected_id := _provider_option_button.get_selected_id()
 	if selected_id >= SingletonObject.DYNAMIC_MODEL_ID_BASE:
@@ -1422,6 +1424,8 @@ func _on_focused_chat_pressed() -> void:
 
 ## Create a focused chat from the popup's resolved config.
 func _on_focused_chat_create(config: Dictionary) -> void:
+	if not SingletonObject.project_open_blocker(true).is_empty():
+		return
 	# Generate tab name with "Focused" prefix
 	# Use same "Chat N" naming as normal chats
 	var last_chat_number: int = -1
@@ -1533,6 +1537,8 @@ func _build_passthrough_history(entry_key: String, display_name: String, bound_t
 ## flow; W3's launch dialog drives this API). The provider chooser ends up
 ## showing the bound entry and locked on it; the header shows the badge.
 func start_passthrough_chat(entry_key: String, display_name: String, bound_terminal_id: String = "") -> ChatHistory:
+	if not SingletonObject.project_open_blocker(true).is_empty():
+		return null
 	var history := _build_passthrough_history(entry_key, display_name, bound_terminal_id)
 	if history == null:
 		SingletonObject.ErrorDisplay("Passthrough unavailable",
@@ -1890,10 +1896,12 @@ func _on_mcp_server_connected(server_name: String) -> void:
 ## at. They heard the completion and saw nothing appear. Writing into the wrong
 ## conversation is worse than showing nothing, which is why this is decided here
 ## rather than at the seven call sites.
-func ensure_chat_open() -> void:
+func ensure_chat_open() -> bool:
+	if not SingletonObject.project_open_blocker(true).is_empty():
+		return false
 	if SingletonObject.ChatList.is_empty():
 		_create_visible_chat()
-		return
+		return current_chat() != null
 
 	# Prefer an existing VISIBLE chat, moving off a hidden current tab if the
 	# filter left one selected.
@@ -1905,12 +1913,13 @@ func ensure_chat_open() -> void:
 	if first_visible >= 0:
 		if current_tab < 0 or current_tab >= get_tab_count() or is_tab_hidden(current_tab):
 			current_tab = first_visible
-		return
+		return true
 
 	# Nothing is visible: the active view is an empty group (or everything is
 	# archived/deleted). Make a chat the user can see rather than typing into the
 	# dark.
 	_create_visible_chat()
+	return current_chat() != null
 
 
 ## Create a chat and make sure the active view can actually show it.
@@ -1946,6 +1955,8 @@ func show_new_chat(history: ChatHistory) -> bool:
 
 
 func create_view_chat(label: String, plugin_id: String = "", view_id: String = "", prompt: String = "") -> ChatHistory:
+	if not SingletonObject.project_open_blocker(true).is_empty():
+		return null
 	var provider := _provider_option_button.get_selected_provider()
 	if provider == null:
 		provider = SingletonObject.API_MODEL_PROVIDER_SCRIPTS[0].new()
@@ -2206,7 +2217,8 @@ func _on_btn_inspect_pressed():
 
 	# The chat inspected is the one current now; a turn starting on it while
 	# its prompt is built makes this inspection stale.
-	ensure_chat_open()
+	if not ensure_chat_open():
+		return
 	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 	var turn_token := history.request_turn_token
 
@@ -2431,7 +2443,8 @@ func submit_chat(mode: int = 0, plugin_id: String = "") -> int:
 func _on_send_message_button_item_selected(index: int, plugin_id: String = "") -> void:
 
 	# Ensure we have open chat so we can get its history and disable the notes
-	ensure_chat_open()
+	if not ensure_chat_open():
+		return
 	%SendMessageButton.selected = -1
 
 	# Clear any leftover cancelled flag from previous requests
@@ -2514,7 +2527,8 @@ func _settle_box_send(history: ServiceHistory, send_id: int, dropped_reason: Str
 #endregion
 
 func execute_hcp_chat(send_id: int = 0, origin: Dictionary = {}):
-	ensure_chat_open()
+	if not ensure_chat_open():
+		return
 	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 	if not ServiceAccountPrompt.require_account():
 		_settle_box_send(history, send_id, "account_required")
@@ -2913,6 +2927,8 @@ func _blocked_by_trailing_user(last_msg, promoted: bool) -> bool:
 ## call must send it or the message is lost with a receipt that says otherwise.
 func execute_regular_chat(text: String, generation_options: Dictionary = {}, promoted: bool = false, origin: Dictionary = {}) -> void:
 	var send_id := _claim_box_send()
+	if not SingletonObject.project_open_blocker(true).is_empty():
+		return
 	print("[ChatPane] execute_regular_chat called, text length: %d" % text.length())
 	var _history: ChatHistory = SingletonObject.ChatList[current_tab]
 	print("[ChatPane] current_tab=%d, AgentModeEnabled=%s, provider=%s" % [current_tab, _history.AgentModeEnabled, _history.provider.provider_name if _history.provider else "null"])
@@ -2935,8 +2951,8 @@ func execute_regular_chat(text: String, generation_options: Dictionary = {}, pro
 		return
 
 	# A promoted send already has a destination even when its tab is hidden.
-	if not promoted:
-		ensure_chat_open()
+	if not promoted and not ensure_chat_open():
+		return
 
 	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 
@@ -3916,8 +3932,8 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 ## trailing-USER decision (see _blocked_by_trailing_user).
 func execute_sequential_chat(text_input: String, turn_token: int, promoted: bool = false) -> void:
 	if text_input.is_empty(): return
-	if not promoted:
-		ensure_chat_open()
+	if not promoted and not ensure_chat_open():
+		return
 	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 	var last_msg = history.HistoryItemList.back() if not history.HistoryItemList.is_empty() else null
 	# Check if we need to do chain of messages
@@ -4000,8 +4016,8 @@ var _parallel_run: ChatParallelRun = null
 
 func execute_parallel_chat(text_input: String, turn_token: int, promoted: bool = false) -> void:
 	if text_input.is_empty(): return
-	if not promoted:
-		ensure_chat_open()
+	if not promoted and not ensure_chat_open():
+		return
 	var history: ChatHistory = SingletonObject.ChatList[current_tab]
 	var run: = ChatParallelRun.new()
 	run.history = history
@@ -6713,7 +6729,8 @@ func _on_txt_main_user_input_gui_input(event: InputEvent):
 #region Add New HistoryItem
 
 func add_new_system_prompt_item(message: String):
-	ensure_chat_open() # we check if their a chat open first
+	if not ensure_chat_open():
+		return
 	
 	var new_chat_history_item: ChatHistoryItem = ChatHistoryItem.new()# we create the chat item
 	new_chat_history_item.Message = message
@@ -6829,6 +6846,8 @@ func _try_interrupt_plugin_turn(history: ChatHistory) -> bool:
 
 
 func clone_chat(tab_idx: int) -> void:
+	if not SingletonObject.project_open_blocker(true).is_empty():
+		return
 	var chat_to_clone: ChatHistory = SingletonObject.ChatList[tab_idx]
 
 	var selection := ModelResolver.copy_selection(chat_to_clone.provider)

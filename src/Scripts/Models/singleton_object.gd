@@ -94,6 +94,14 @@ var project_opening: bool = false
 # tracks agent + human edits per file via DocumentRegistry. Init in _ready.
 var change_journal: ChangeJournal
 
+func project_open_blocker(notify: bool = false) -> String:
+	if not project_opening:
+		return ""
+	var message := "Wait for the project to finish opening."
+	if notify:
+		create_toast_notification(message, ToastNotification.Type.WARNING)
+	return message
+
 func load_config_file() -> ConfigFile:
 	var err = config_file.load(_config_file_name)
 	if err != OK:

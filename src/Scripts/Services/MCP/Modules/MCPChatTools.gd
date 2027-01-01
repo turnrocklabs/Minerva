@@ -580,6 +580,9 @@ func _resolve_provider_from_model_spec(spec: Dictionary) -> Dictionary:
 
 
 func _create_chat(args: Dictionary, context: ExecutionContext = null) -> Dictionary:
+	var blocker := SingletonObject.project_open_blocker()
+	if not blocker.is_empty():
+		return MCPToolUtils.error(blocker)
 	var name_: String = args.get("name", "Agent Chat")
 
 	# Before creating, check if resource with same name exists
