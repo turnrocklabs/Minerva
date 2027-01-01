@@ -201,6 +201,10 @@ func _sync_left_view() -> void:
 		var view: Dictionary = _left_views[key]
 		_left_mounts[key] = PluginScenePanelHost.instantiate_into(
 			_left_panel, view.plugin, view.panel, null, "left:" + key)
+		if view.definition.state == PluginDefinition.State.INSTALLED:
+			var started := await _view_manager.start_plugin(view.plugin)
+			if started.has("error"):
+				push_warning("Could not start '%s' for its chat view: %s" % [view.plugin, started.error])
 
 
 func choose_left_view(key: String, from_tool: bool = false) -> Dictionary:
