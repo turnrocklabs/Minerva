@@ -4008,7 +4008,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 		var final_text: String = continuation_chi.Message if continuation_chi else model_chi.DisplayMessage
 		if not history.CallerDriven and not final_text.is_empty() and is_instance_valid(model_chi.rendered_node) and not _turn_stopped(history, turn_token) and not SingletonObject.is_cancelled(history.HistoryId):
 			var user_text := user_history_item.Message if user_history_item else ""
-			_voice_speak_response(final_text, user_text, model_chi.rendered_node,
+			_voice_speak_chat_response(final_text, user_text, model_chi.rendered_node,
 				_turn_origin(history, turn_token), history, _turn_uses_left_view(history, turn_token))
 
 		_terminate_turn(history, turn_token, "completed" if unverified_notice.is_empty() else "error", unverified_notice)
@@ -6275,17 +6275,23 @@ func _speak_chat_reply(history: ChatHistory, reply: ChatHistoryItem, user_text: 
 		return
 	if SingletonObject.is_cancelled(history.HistoryId) or (turn_token >= 0 and _turn_stopped(history, turn_token)):
 		return
-	_voice_speak_response(reply.Message, user_text, reply_node, origin, history, left_view_owned)
+	_voice_speak_chat_response(reply.Message, user_text, reply_node, origin, history, left_view_owned)
 
 
-func _voice_speak_response(response_text: String, user_text: String = "", msg_node: Control = null,
-		origin: Dictionary = {}, history: ChatHistory = null, left_view_owned: bool = false) -> void:
+func _voice_speak_chat_response(response_text: String, user_text: String, msg_node: Control,
+		origin: Dictionary, history: ChatHistory, left_view_owned: bool) -> void:
 	if _voice_tearing_down:
 		return
 	var chat: Chat = SingletonObject.chat
-	if left_view_owned or (history != null and (history.Deleted
-			or (is_instance_valid(chat) and chat.uses_left_view_chat_panel(history)))):
+	if left_view_owned or history.Deleted or (is_instance_valid(chat) and chat.uses_left_view_chat_panel(history)):
 		_voice_on_response_complete()
+		return
+	_voice_speak_response(response_text, user_text, msg_node, origin)
+
+
+func _voice_speak_response(response_text: String, user_text: String = "", msg_node: Control = null,
+		origin: Dictionary = {}) -> void:
+	if _voice_tearing_down:
 		return
 	if not preload("res://Scripts/Services/Voice/VoiceFeatureControl.gd").is_enabled():
 		_voice_on_response_complete()
