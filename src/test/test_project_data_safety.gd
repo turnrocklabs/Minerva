@@ -61,6 +61,7 @@ func _run() -> void:
 	_editor_script = load("res://Scripts/UI/Controls/Editor.gd")
 
 	await _save_and_reopen(profile.path_join("project.minproj"))
+	await _switch_left_pane_views()
 	await _keep_chats_created_during_restore(profile.path_join("chat-restore.minproj"))
 	await _menu._new_project()
 	await _reopen_paired_project(profile.path_join("paired.minproj"))
@@ -139,6 +140,44 @@ func _save_and_reopen(path: String) -> void:
 		"panel change survives saving and reopening")
 	displayed = _displayed_picture()
 	_check(displayed != null and displayed.image.get_size() == CHAT_SIZE, "reopened chat picture retains its original dimensions")
+
+
+func _switch_left_pane_views() -> void:
+	var server: RefCounted = _singleton.mcp_manager.minerva_server
+	var view_menu: PopupMenu = current_scene.get_node("VBoxRoot/HBoxContainer/menuMain/View")
+	var chats_menu: PopupMenu = view_menu.get_node("ChatsSubmenu")
+	var views := ["autocoder", PLUGIN_ID + "/fixture", "hidden", "chat"]
+	for view_id: String in views:
+		view_menu.about_to_popup.emit()
+		var index := -1
+		for item in chats_menu.item_count:
+			if chats_menu.get_item_metadata(item) == view_id:
+				index = item
+				break
+		if not _check(index >= 0, "View > Chats offers " + view_id):
+			return
+		chats_menu.id_pressed.emit(chats_menu.get_item_id(index))
+		var active: Dictionary = await server.call_tool("minerva_left_pane_view", {})
+		_check(active.get("view") == view_id, "View > Chats switches to " + view_id)
+
+	for view_id: String in views:
+		var result: Dictionary = await server.call_tool("minerva_left_pane_view", {"view": view_id})
+		var active: Dictionary = await server.call_tool("minerva_left_pane_view", {})
+		_check(result.get("success") == true and active.get("view") == view_id, "tool switches to " + view_id)
+
+	var chats = _singleton.Chats
+	chats.set_user_input_text("Unsent draft")
+	var refused: Dictionary = await server.call_tool("minerva_left_pane_view", {"view": "hidden"})
+	_check(str(refused.get("error", "")).contains("unsent text") and _singleton.chat.get_left_view() == "chat"
+		and chats.get_user_input_text() == "Unsent draft", "tool preserves the view and draft when text is unsent")
+	chats.set_user_input_text("")
+	var recorder: AudioEffectRecord = _singleton.AtT.effect
+	recorder.set_recording_active(true)
+	refused = await server.call_tool("minerva_left_pane_view", {"view": "autocoder"})
+	var still_recording := recorder.is_recording_active()
+	recorder.set_recording_active(false)
+	_check(str(refused.get("error", "")).contains("Dictation") and still_recording
+		and _singleton.chat.get_left_view() == "chat", "tool preserves the view and microphone while recording")
 
 
 func _keep_chats_created_during_restore(path: String) -> void:
@@ -310,7 +349,8 @@ func _register_panel() -> bool:
 		"id": PLUGIN_ID, "name": "Project Safety Fixture", "version": "1.0.0", "host_api_version": "2",
 		"backend": {"transport": "stdio", "entrypoint": "python3",
 			"args": [ProjectSettings.globalize_path("res://test/fixtures/paired_document_roundtrip/backend.py")]},
-		"ui": {"panels": [{"name": "notes", "kind": "godot_scene", "entry_scene": "panel.tscn", "scripts": ["panel.gd"]}]},
+		"ui": {"panels": [{"name": "notes", "kind": "godot_scene", "entry_scene": "panel.tscn", "scripts": ["panel.gd"],
+			"left_view": {"id": "fixture", "label": "Fixture chat"}}]},
 		"data_directory": directory, "autostart": false
 	})
 	return definition != null and _singleton.plugin_manager.get_db().restore(definition)
