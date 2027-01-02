@@ -3596,7 +3596,7 @@ func _add_unexecuted_tool_results(history: ChatHistory, tool_calls: Array, reaso
 			}
 			model_chi.ToolExecutions.append(execution_entry)
 			if model_chi.rendered_node:
-				model_chi.rendered_node.update_tool_execution(tool_id, error_result, true)
+				model_chi.rendered_node.update_tool_execution(model_chi.ToolExecutions.size() - 1)
 
 		# Create hidden tool result history item for API continuity
 		var tool_result_item: ChatHistoryItem = ChatHistoryItem.new()
@@ -3811,10 +3811,11 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 			"result": ""
 		}
 		model_chi.ToolExecutions.append(execution_entry)
+		var execution_index := model_chi.ToolExecutions.size() - 1
 
 		# Update the rendered node to show this tool call
 		if is_instance_valid(model_chi.rendered_node):
-			model_chi.rendered_node.update_tool_execution(tool_id, "", false)
+			model_chi.rendered_node.update_tool_execution(execution_index)
 
 		# Check path permissions before executing
 		var path_error = check_tool_path_permissions(tool_name, tool_args, history.AllowedDirectories)
@@ -3877,7 +3878,7 @@ func handle_tool_calls(history: ChatHistory, tool_calls: Array, current_round: i
 
 		# Update the rendered node with the result
 		if is_instance_valid(model_chi.rendered_node):
-			model_chi.rendered_node.update_tool_execution(tool_id, result_str, is_error)
+			model_chi.rendered_node.update_tool_execution(execution_index)
 
 		# Create tool result history item (hidden - for API continuity only)
 		var tool_result_item: ChatHistoryItem = ChatHistoryItem.new()

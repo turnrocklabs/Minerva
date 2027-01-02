@@ -213,9 +213,14 @@ func _update_loading_append() -> void:
 		message_labels_container.move_child(_append_loading_label, -1)
 		_append_loading_label.visible = true
 	else:
-		# Hide/remove the append loading label
-		if _append_loading_label and is_instance_valid(_append_loading_label):
-			_append_loading_label.visible = false
+		_remove_append_loading_label()
+
+
+func _remove_append_loading_label() -> void:
+	if is_instance_valid(_append_loading_label):
+		message_labels_container.remove_child(_append_loading_label)
+		_append_loading_label.queue_free()
+		_append_loading_label = null
 
 
 ## This function will rerender the messaged using set `history_item`.
@@ -241,14 +246,12 @@ func render() -> void:
 
 	history_item.rendered_node = self
 
-	# Clear tool blocks dictionary before recreating labels
-	# (because _create_code_labels clears message_labels_container children)
+	_remove_append_loading_label()
 	_tool_blocks.clear()
 	_request_metadata_block = null
 
 	_create_code_labels()
 	_create_reasoning_blocks()
-	_create_tool_blocks()
 	_create_request_metadata_block()
 
 	# Labels created above (text parts, tool/reasoning blocks) must pick up the
@@ -265,12 +268,7 @@ func append_agent_round() -> void:
 	_display_bbcode = label.format_markdown(_display_markdown)
 	_update_tokens_cost()
 	_body_index = _reasoning_count
-	var first_unplaced := _create_code_labels()
-	for index in range(first_unplaced, history_item.ToolExecutions.size()):
-		var execution: Dictionary = history_item.ToolExecutions[index]
-		var block: ToolCallBlockScript = _tool_blocks.get(execution.get("call_id", ""))
-		if block == null or block.get_index() >= _body_index:
-			_append_tool_block(execution)
+	_create_code_labels()
 	for child: Node in message_labels_container.get_children().slice(_body_index):
 		if child != _append_loading_label:
 			message_labels_container.remove_child(child)
@@ -669,7 +667,7 @@ func _place_body_child(node: Control) -> void:
 		_body_index += 1
 
 
-func _create_code_labels() -> int:
+func _create_code_labels() -> void:
 	var segments: Array[TextSegment] = _extract_text_segments(TextSegment.new(_display_bbcode))
 	var chat_title: String = "Chat"
 	var chat_node: Node = get_parent()
@@ -698,6 +696,10 @@ func _create_code_labels() -> int:
 	for ts in segments:
 		if ts.syntax:
 			block_number += 1
+			var code_index := str(indexes)
+			var has_saved_expansion := history_item.CodeLabelsState.has(code_index)
+			if has_saved_expansion:
+				first_time_message = false
 			var code_key := [ts.content, ts.syntax, ts.unlabelled_code, indexes]
 			var existing := _body_child()
 			if existing is CodeMarkdownLabel and existing.get_meta("body_code", []) == code_key:
@@ -706,14 +708,13 @@ func _create_code_labels() -> int:
 				continue
 			var temp_UUID: String = ""
 			var temp_expanded: bool = true
-			if history_item.LinkedMemories.has(str(indexes)):
-				temp_UUID = history_item.LinkedMemories.get(str(indexes))
-			if history_item.CodeLabelsState.has(str(indexes)):
-				temp_expanded = history_item.CodeLabelsState.get(str(indexes))
-				first_time_message = false
+			if history_item.LinkedMemories.has(code_index):
+				temp_UUID = history_item.LinkedMemories.get(code_index)
+			if has_saved_expansion:
+				temp_expanded = history_item.CodeLabelsState.get(code_index)
 			elif first_time_message and ts.content.split("\n").size() >= max_lines_expanded_code_segment:
 				temp_expanded = false
-			var node := CodeMarkdownLabel.create(ts.content, ts.syntax, str(indexes), temp_UUID, temp_expanded,
+			var node := CodeMarkdownLabel.create(ts.content, ts.syntax, code_index, temp_UUID, temp_expanded,
 				preview_html, "%s · block %d" % [chat_title, block_number], ts.unlabelled_code)
 			node.created_text_note.connect(update_linked_dict)
 			node.update_expanded.connect(update_expanded)
@@ -723,7 +724,9 @@ func _create_code_labels() -> int:
 		else:
 			# Handle tool block markers in text segments
 			tool_exec_index = _create_text_with_tool_blocks(ts.content, tool_exec_index)
-	return tool_exec_index
+	if history_item.IsToolCall:
+		for index: int in range(tool_exec_index, history_item.ToolExecutions.size()):
+			_place_body_child(_tool_block_at(index))
 
 
 ## Creates text labels with tool blocks interleaved at marker positions.
@@ -734,7 +737,7 @@ func _create_text_with_tool_blocks(text: String, tool_exec_start: int) -> int:
 		_tool_block_regex = RegEx.new()
 		_tool_block_regex.compile(r"\{\{TOOL_BLOCK:(\d+)\}\}")
 
-	var tool_exec_index = tool_exec_start
+	var tool_exec_index: int = tool_exec_start
 	var last_end = 0
 	var matches = _tool_block_regex.search_all(text)
 
@@ -748,7 +751,7 @@ func _create_text_with_tool_blocks(text: String, tool_exec_start: int) -> int:
 		var count = int(match_.get_string(1))
 		for i in range(count):
 			if tool_exec_index < history_item.ToolExecutions.size():
-				_append_tool_block(history_item.ToolExecutions[tool_exec_index])
+				_place_body_child(_tool_block_at(tool_exec_index))
 				tool_exec_index += 1
 
 		last_end = match_.get_end()
@@ -1045,51 +1048,23 @@ func _create_reasoning_blocks(start: int = 0) -> void:
 # Tool Call Block Rendering
 # ============================================================================
 
-## Dictionary mapping tool_id -> ToolCallBlockScript for live updates
-var _tool_blocks: Dictionary = {}
+## One block per ToolExecutions entry. A provider's call IDs can repeat.
+var _tool_blocks: Array[ToolCallBlockScript] = []
 
-func _append_tool_block(execution: Dictionary) -> void:
-	var tool_id: String = execution.get("call_id", "")
-	var block: ToolCallBlockScript = _tool_blocks.get(tool_id)
-	if _body_index < 0 or block == null or block.get_index() < _body_index:
-		block = ToolCallBlockScript.create(execution)
-		_tool_blocks[tool_id] = block
-	_place_body_child(block)
-
-## Create tool call blocks from the history item's ToolExecutions array
-func _create_tool_blocks() -> void:
-	if not history_item.IsToolCall or history_item.ToolExecutions.is_empty():
-		return
-
-	for execution in history_item.ToolExecutions:
-		var tool_id = execution.get("call_id", "")
-
-		if _tool_blocks.has(tool_id):
-			# Update existing block
-			var block: ToolCallBlockScript = _tool_blocks[tool_id]
-			if execution.has("result"):
-				block.set_result(execution.get("result", ""), execution.get("status") == "error")
-		else:
-			_append_tool_block(execution)
+func _tool_block_at(index: int) -> ToolCallBlockScript:
+	while _tool_blocks.size() <= index:
+		_tool_blocks.append(ToolCallBlockScript.create(history_item.ToolExecutions[_tool_blocks.size()]))
+	return _tool_blocks[index]
 
 
-## Update a tool execution with result data (called during live tool execution)
-func update_tool_execution(tool_id: String, result: String, is_error: bool = false) -> void:
-	if _tool_blocks.has(tool_id):
-		# Update existing block
-		var block: ToolCallBlockScript = _tool_blocks[tool_id]
-		block.set_result(result, is_error)
+func update_tool_execution(index: int) -> void:
+	var block := _tool_block_at(index)
+	if block.get_parent() == null:
+		message_labels_container.add_child(block)
+		_apply_font_overrides(block, SingletonObject.chat_font_size)
 	else:
-		# Block doesn't exist yet - find the execution data and create it
-		for execution in history_item.ToolExecutions:
-			if execution.get("call_id") == tool_id:
-				var block := ToolCallBlockScript.create(execution)
-				_tool_blocks[tool_id] = block
-				message_labels_container.add_child(block)
-				_apply_font_overrides(block, SingletonObject.chat_font_size)
-				if not result.is_empty():
-					block.set_result(result, is_error)
-				break
+		var execution: Dictionary = history_item.ToolExecutions[index]
+		block.set_result(execution.get("result", ""), execution.get("status") == "error")
 
 	await get_tree().process_frame
 	_update_sizes()
